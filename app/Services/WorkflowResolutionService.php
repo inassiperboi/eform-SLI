@@ -61,26 +61,31 @@ class WorkflowResolutionService
 
         // Ensure Human Capital Manager is present as final approval if specified in rules
         $hasHcmFinal = false;
+        $hcm = $this->findHumanCapitalManager();
+
         foreach ($steps as $s) {
-            if (str_contains(strtolower($s['verifier_position']), 'human capital manager')) {
+            if (
+                str_contains(strtolower($s['verifier_position']), 'human capital') ||
+                str_contains(strtolower($s['step_name']), 'human capital') ||
+                str_contains(strtolower($s['step_name']), 'hcm') ||
+                ($hcm && $s['user_id'] === $hcm->id)
+            ) {
                 $hasHcmFinal = true;
+                break;
             }
         }
 
-        if (!$hasHcmFinal) {
-            $hcm = $this->findHumanCapitalManager();
-            if ($hcm) {
-                $steps[] = [
-                    'step_order' => $order++,
-                    'step_name' => 'Final Approval Human Capital Manager',
-                    'user_id' => $hcm->id,
-                    'verifier_name' => $hcm->name,
-                    'verifier_employee_id' => $hcm->employee_id ?? 'N/A',
-                    'verifier_position' => $hcm->position?->name ?? 'Human Capital Manager',
-                    'verifier_division' => $hcm->division?->name ?? 'Human Capital',
-                    'status' => FormApproval::STATUS_PENDING,
-                ];
-            }
+        if (!$hasHcmFinal && $hcm) {
+            $steps[] = [
+                'step_order' => $order++,
+                'step_name' => 'Final Approval Human Capital Manager',
+                'user_id' => $hcm->id,
+                'verifier_name' => $hcm->name,
+                'verifier_employee_id' => $hcm->employee_id ?? 'N/A',
+                'verifier_position' => $hcm->position?->name ?? 'Human Capital Manager',
+                'verifier_division' => $hcm->division?->name ?? 'Human Capital',
+                'status' => FormApproval::STATUS_PENDING,
+            ];
         }
 
         return $steps;
@@ -199,11 +204,32 @@ class WorkflowResolutionService
      */
     public function findHumanCapitalManager(): ?User
     {
-        return User::where('is_active', true)
+        // 1. Primary: Exact Human Capital Manager
+        $hcm = User::where('is_active', true)
             ->whereHas('position', function ($q) {
                 $q->where('name', 'like', '%Human Capital Manager%')
                     ->orWhere('name', 'like', '%HCM%')
                     ->orWhere('name', 'like', '%HR Manager%');
+            })->first();
+
+        if ($hcm) {
+            return $hcm;
+        }
+
+        // 2. Representative: Human Capital Staff / Officer (e.g. Rani Andri Permatasari)
+        $hcStaff = User::where('is_active', true)
+            ->whereHas('position', function ($q) {
+                $q->where('name', 'like', '%Human Capital%');
+            })->first();
+
+        if ($hcStaff) {
+            return $hcStaff;
+        }
+
+        // 3. Fallback: Super Administrator / Administrator
+        return User::where('is_active', true)
+            ->whereHas('roles', function ($q) {
+                $q->whereIn('name', ['Super Administrator', 'Administrator']);
             })->first();
     }
 

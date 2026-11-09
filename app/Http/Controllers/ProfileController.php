@@ -33,7 +33,7 @@ class ProfileController extends Controller
         }
 
         if (!empty($validated['new_password'])) {
-            $user->password = Hash::make($validated['new_password']);
+            $user->password = $validated['new_password'];
             AuditLog::log(action: 'CHANGE_PASSWORD', notes: "Pengguna {$user->name} memperbarui kata sandi.");
         }
 

@@ -81,7 +81,7 @@ class MasterUserController extends Controller
             'employee_id' => strtoupper(trim($validated['employee_id'])),
             'username' => strtolower(trim($validated['username'])),
             'email' => strtolower(trim($validated['email'])),
-            'password' => Hash::make($validated['password']),
+            'password' => $validated['password'],
             'division_id' => $validated['division_id'] ?: null,
             'department_id' => $validated['department_id'] ?: null,
             'position_id' => $validated['position_id'] ?: null,
@@ -144,7 +144,7 @@ class MasterUserController extends Controller
         ];
 
         if (!empty($validated['password'])) {
-            $updateData['password'] = Hash::make($validated['password']);
+            $updateData['password'] = $validated['password'];
         }
 
         $user->update($updateData);

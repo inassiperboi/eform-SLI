@@ -80,11 +80,11 @@
             <form action="{{ route('login') }}" method="POST" class="space-y-4">
                 @csrf
                 <div>
-                    <label for="login" class="block text-xs font-semibold text-slate-700 mb-1">Username atau Email</label>
+                    <label for="login" class="block text-xs font-semibold text-slate-700 mb-1">Username / ID Karyawan / Email</label>
                     <div class="relative">
                         <input type="text" id="login" name="login" value="{{ old('login') }}" required autofocus
                             class="w-full px-4 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48] focus:border-transparent transition"
-                            placeholder="Contoh: budi atau budi.setiawan@sli.co.id">
+                            placeholder="Contoh: agustina, 601002, atau agustina@saranalogistikindonesia.com">
                     </div>
                     @error('login')
                         <p class="text-rose-600 text-xs mt-1">{{ $message }}</p>
@@ -92,11 +92,14 @@
                 </div>
 
                 <div>
-                    <label for="password" class="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi</label>
+                    <div class="flex items-center justify-between mb-1">
+                        <label for="password" class="block text-xs font-semibold text-slate-700">Kata Sandi</label>
+                        <span class="text-[11px] text-slate-500">Pola: <span class="font-mono font-semibold text-[#0f2b48]">namadepan + id</span></span>
+                    </div>
                     <div class="relative">
                         <input type="password" id="password" name="password" required
                             class="w-full px-4 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48] focus:border-transparent transition"
-                            placeholder="••••••••">
+                            placeholder="Contoh: agustina601002">
                     </div>
                     @error('password')
                         <p class="text-rose-600 text-xs mt-1">{{ $message }}</p>
@@ -108,7 +111,7 @@
                         <input type="checkbox" name="remember" class="rounded border-slate-300 text-[#0f2b48] focus:ring-[#0f2b48]">
                         <span class="text-slate-600">Ingat sesi saya</span>
                     </label>
-                    <span class="text-slate-400">Password default: <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">password</code></span>
+                    <span class="text-slate-500 text-[11px]">Admin: <code class="bg-slate-100 px-1 py-0.5 rounded text-slate-700">admin</code> / <code class="bg-slate-100 px-1 py-0.5 rounded text-slate-700">adminADM001</code></span>
                 </div>
 
                 <button type="submit"
@@ -122,7 +125,7 @@
         <!-- Quick Login Demo Buttons (Very useful for evaluating multi-role workflow) -->
         <div class="mt-8 pt-6 border-t border-slate-200">
             <div class="flex items-center justify-between mb-3">
-                <span class="text-xs font-bold text-slate-700 uppercase tracking-wider">Akses Cepat Pengujian (Demo Roles)</span>
+                <span class="text-xs font-bold text-slate-700 uppercase tracking-wider">Akses Cepat Login (Akun Pegawai PT SLI)</span>
                 <span class="text-[10px] text-slate-400">1-Klik Langsung Masuk</span>
             </div>
 

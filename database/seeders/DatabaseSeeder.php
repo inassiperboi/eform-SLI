@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\ApprovalWorkflow;
 use App\Models\ApprovalWorkflowStep;
+use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Division;
 use App\Models\FormField;
@@ -13,7 +14,6 @@ use App\Models\Position;
 use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
@@ -73,165 +73,270 @@ class DatabaseSeeder extends Seeder
         $createdRoles['Verifier']->givePermissionTo(['submissions.create', 'submissions.view_own']);
         $createdRoles['Employee']->givePermissionTo(['submissions.create', 'submissions.view_own']);
 
-        // 2. Master Divisions
-        $divFin = Division::create(['code' => 'DIV-FIN', 'name' => 'Divisi Keuangan & Akuntansi', 'description' => 'Pengelolaan keuangan, anggaran, dan akuntansi']);
-        $divLog = Division::create(['code' => 'DIV-LOG', 'name' => 'Divisi Logistik & Operasional Armada', 'description' => 'Operasional gudang, trucking, dan armada']);
-        $divProc = Division::create(['code' => 'DIV-PROC', 'name' => 'Divisi Pengadaan & Fasilitas', 'description' => 'Pengadaan barang jasa dan pemeliharaan fasilitas']);
-        $divHc = Division::create(['code' => 'DIV-HC', 'name' => 'Divisi Human Capital & Legal', 'description' => 'SDM, umum, kepatuhan, dan urusan hukum']);
-        $divMkt = Division::create(['code' => 'DIV-MKT', 'name' => 'Divisi Pemasaran & Komersial', 'description' => 'Penjualan, hubungan klien, dan pemasaran']);
+        // 2. Master Divisions PT Sarana Logistik Indonesia
+        $divisions = [
+            'DIV-DIR' => ['name' => 'Direksi & Dewan Komisaris', 'desc' => 'Pimpinan eksekutif dan dewan pengawas perusahaan'],
+            'DIV-BUS' => ['name' => 'Divisi Bisnis & Logistik', 'desc' => 'Operasional logistik darat, laut, material, armada, dan pengadaan'],
+            'DIV-FAT' => ['name' => 'Divisi Keuangan & Akuntansi (FAT)', 'desc' => 'Treasury, kasir, AP, AR, perpajakan, dan pelaporan keuangan'],
+            'DIV-HC' => ['name' => 'Divisi Human Capital & Umum', 'desc' => 'Pengembangan SDM, hubungan industrial, IT support, dan rumah tangga kantor'],
+            'DIV-MKT' => ['name' => 'Divisi Pemasaran & Komersial', 'desc' => 'Pemasaran retail, kemitraan proyek, penjualan, dan administrasi komersial'],
+            'DIV-AREA' => ['name' => 'Divisi Operasional Area Cabang', 'desc' => 'Operasional dan pemasaran cabang wilayah Merauke dan Timika'],
+            'DIV-PLANT' => ['name' => 'Divisi Operasional & Batching Plant', 'desc' => 'Pengelolaan batching plant beton, armada mixer, dan kendali mutu'],
+        ];
 
-        // 3. Master Departments
-        $depAcc = Department::create(['division_id' => $divFin->id, 'code' => 'DEP-ACC', 'name' => 'Departemen Akuntansi & Pajak']);
-        $depTrs = Department::create(['division_id' => $divFin->id, 'code' => 'DEP-TRS', 'name' => 'Departemen Treasury & Kasir']);
-        
-        $depWh = Department::create(['division_id' => $divLog->id, 'code' => 'DEP-WH', 'name' => 'Departemen Pergudangan / Warehousing']);
-        $depFleet = Department::create(['division_id' => $divLog->id, 'code' => 'DEP-FLEET', 'name' => 'Departemen Pengelolaan Armada']);
+        $divModels = [];
+        foreach ($divisions as $code => $data) {
+            $divModels[$code] = Division::create([
+                'code' => $code,
+                'name' => $data['name'],
+                'description' => $data['desc'],
+            ]);
+        }
 
-        $depPurch = Department::create(['division_id' => $divProc->id, 'code' => 'DEP-PURCH', 'name' => 'Departemen Pembelian']);
-        $depAsset = Department::create(['division_id' => $divProc->id, 'code' => 'DEP-ASSET', 'name' => 'Departemen Manajemen Aset']);
+        // 3. Master Departments (Sesuai Data Resmi PT SLI)
+        $departments = [
+            'DEP-DIR' => ['div' => 'DIV-DIR', 'code' => 'DEP-DIR', 'name' => 'Direksi - SLI'],
+            'DEP-BUS' => ['div' => 'DIV-BUS', 'code' => 'DEP-BUS', 'name' => 'Business - SLI'],
+            'DEP-FAT' => ['div' => 'DIV-FAT', 'code' => 'DEP-FAT', 'name' => 'Finance Accounting - SLI'],
+            'DEP-HC' => ['div' => 'DIV-HC', 'code' => 'DEP-HC', 'name' => 'Human Capital - SLI'],
+            'DEP-MKT' => ['div' => 'DIV-MKT', 'code' => 'DEP-MKT', 'name' => 'Marketing - SLI'],
+            'DEP-MRK' => ['div' => 'DIV-AREA', 'code' => 'DEP-MRK', 'name' => 'Merauke - SLI'],
+            'DEP-PLANT' => ['div' => 'DIV-PLANT', 'code' => 'DEP-PLANT', 'name' => 'Plant - SLI'],
+        ];
 
-        $depHr = Department::create(['division_id' => $divHc->id, 'code' => 'DEP-HR', 'name' => 'Departemen Personalia & Industrial']);
-        $depGa = Department::create(['division_id' => $divHc->id, 'code' => 'DEP-GA', 'name' => 'Departemen General Affairs']);
+        $depModels = [];
+        foreach ($departments as $key => $data) {
+            $depModels[$data['name']] = Department::create([
+                'division_id' => $divModels[$data['div']]->id,
+                'code' => $data['code'],
+                'name' => $data['name'],
+            ]);
+        }
+        // Alias Bisnis - SLI to Business - SLI
+        $depModels['Bisnis - SLI'] = $depModels['Business - SLI'];
 
         // 4. Master Positions
-        $posStaff = Position::create(['code' => 'POS-STF', 'name' => 'Staff', 'level' => 1, 'description' => 'Pelaksana operasional teknis']);
-        $posSpv = Position::create(['code' => 'POS-SPV', 'name' => 'Supervisor', 'level' => 2, 'description' => 'Pengawas lini pertama']);
-        $posAmgr = Position::create(['code' => 'POS-AMGR', 'name' => 'Assistant Manager', 'level' => 3, 'description' => 'Membantu manajer divisi/departemen']);
-        $posMgr = Position::create(['code' => 'POS-MGR', 'name' => 'Manager', 'level' => 4, 'description' => 'Pimpinan operasional departemen']);
-        $posGm = Position::create(['code' => 'POS-GM', 'name' => 'General Manager', 'level' => 5, 'description' => 'Pimpinan tertinggi operasional divisi']);
-        $posHcm = Position::create(['code' => 'POS-HCM', 'name' => 'Human Capital Manager', 'level' => 6, 'description' => 'Pimpinan Divisi SDM dan Approval Akhir Wajib']);
-        $posDir = Position::create(['code' => 'POS-DIR', 'name' => 'Direktur', 'level' => 7, 'description' => 'Dewan Direksi PT SLI']);
+        $positions = [
+            'POS-KOMISARIS' => ['name' => 'KOMISARIS - SLI', 'level' => 8, 'desc' => 'Dewan Komisaris'],
+            'POS-DIRUT' => ['name' => 'DIREKTUR UTAMA - SLI', 'level' => 8, 'desc' => 'Direktur Utama PT SLI'],
+            'POS-DIR' => ['name' => 'DIREKTUR - SLI', 'level' => 7, 'desc' => 'Dewan Direksi'],
+            'POS-GM-BISNIS' => ['name' => 'GENERAL MANAGER BISNIS - SLI', 'level' => 5, 'desc' => 'General Manager Bisnis'],
+            'POS-GM-FAT' => ['name' => 'GENERAL MANAGER FAT - SLI', 'level' => 5, 'desc' => 'General Manager FAT'],
+            'POS-GM-MKT' => ['name' => 'MARKETING GENERAL MANAGER - SLI', 'level' => 5, 'desc' => 'Marketing General Manager'],
+            'POS-HCM' => ['name' => 'HUMAN CAPITAL MANAGER - SLI', 'level' => 6, 'desc' => 'Human Capital Manager (Final Approval)'],
+            'POS-HC-STF' => ['name' => 'HUMAN CAPITAL STAFF - SLI', 'level' => 2, 'desc' => 'Human Capital Staff'],
+            'POS-IA-MGR' => ['name' => 'MANAGER INTERNAL AUDIT - SLI', 'level' => 4, 'desc' => 'Manager Internal Audit'],
+            'POS-FAT-MGR' => ['name' => 'FAT MANAGER - SLI', 'level' => 4, 'desc' => 'FAT Manager'],
+            'POS-LOG-MGR' => ['name' => 'LOGISTIK MANAGER - SLI', 'level' => 4, 'desc' => 'Logistik Manager'],
+            'POS-PROC-MGR' => ['name' => 'PROCUREMENT MANAGER - SLI', 'level' => 4, 'desc' => 'Procurement Manager'],
+            'POS-MKT-RETAIL-MGR' => ['name' => 'MARKETING RETAIL MANAGER - SLI', 'level' => 4, 'desc' => 'Marketing Retail Manager'],
+            'POS-MKT-PROJ-MGR' => ['name' => 'MARKETING PROJECT MANAGER - SLI', 'level' => 4, 'desc' => 'Marketing Project Manager'],
+            'POS-PLANT-MGR' => ['name' => 'MANAGER PLANT - SLI', 'level' => 4, 'desc' => 'Manager Plant'],
+            'POS-LFM-SPV' => ['name' => 'LOGISTIK & FINANCE MERAUKE SPV - SLI', 'level' => 2, 'desc' => 'Logistik & Finance Merauke SPV'],
+            'POS-LOGSEA-SPV' => ['name' => 'LOGISTIK LAUT SPV - SLI', 'level' => 2, 'desc' => 'Logistik Laut SPV'],
+            'POS-LOGLAND-SPV' => ['name' => 'LOGISTIK DARAT SPV - SLI', 'level' => 2, 'desc' => 'Logistik Darat SPV'],
+            'POS-SMPUK-SPV' => ['name' => 'SEMEN & PUPUK SPV - SLI', 'level' => 2, 'desc' => 'Semen & Pupuk SPV'],
+            'POS-MAT-SPV' => ['name' => 'SPV MATERIAL - SLI', 'level' => 2, 'desc' => 'SPV Material'],
+            'POS-APTAX-SPV' => ['name' => 'SPV AP & TAX - SLI', 'level' => 2, 'desc' => 'SPV AP & Tax'],
+            'POS-AR-SPV' => ['name' => 'ACCOUNT RECEIVABLE SPV - SLI', 'level' => 2, 'desc' => 'Account Receivable SPV'],
+            'POS-CASH-SPV' => ['name' => 'SPV CASHIER - SLI', 'level' => 2, 'desc' => 'SPV Cashier'],
+            'POS-INV-SPV' => ['name' => 'RETENSI & INVOICE SPV - SLI', 'level' => 2, 'desc' => 'Retensi & Invoice SPV'],
+            'POS-AUDITMIS-SPV' => ['name' => 'SPV AUDIT & MIS - SLI', 'level' => 2, 'desc' => 'SPV Audit & MIS'],
+            'POS-SALES-SPV' => ['name' => 'SUPERVISOR SALES - SLI', 'level' => 2, 'desc' => 'Supervisor Sales'],
+            'POS-ADM-MKT-SPV' => ['name' => 'ADMIN MARKETING SPV - SLI', 'level' => 2, 'desc' => 'Admin Marketing SPV'],
+            'POS-SEC-DIR' => ['name' => 'SEKRETARIS DIREKTUR - SLI', 'level' => 2, 'desc' => 'Sekretaris Direktur'],
+            'POS-ADM-TAX' => ['name' => 'ADMIN TAX - SLI', 'level' => 1, 'desc' => 'Admin Tax'],
+            'POS-AR-STF' => ['name' => 'ACCOUNT RECEIVABLE STAFF - SLI', 'level' => 1, 'desc' => 'Account Receivable Staff'],
+            'POS-AP-STF' => ['name' => 'ACCOUNT PAYABLE STAFF - SLI', 'level' => 1, 'desc' => 'Account Payable Staff'],
+            'POS-CASH-STF' => ['name' => 'KASIR STAFF - SLI', 'level' => 1, 'desc' => 'Kasir Staff'],
+            'POS-FAT-STF' => ['name' => 'FAT Staff - SLI', 'level' => 1, 'desc' => 'FAT Staff'],
+            'POS-LOGSEA-STF' => ['name' => 'LOGISTIK LAUT STAFF - SLI', 'level' => 1, 'desc' => 'Logistik Laut Staff'],
+            'POS-LOGLAND-STF' => ['name' => 'LOGISTIK DARAT STAFF - SLI', 'level' => 1, 'desc' => 'Logistik Darat Staff'],
+            'POS-SMPUK-STF' => ['name' => 'SEMEN & PUPUK STAFF - SLI', 'level' => 1, 'desc' => 'Semen & Pupuk Staff'],
+            'POS-PUK-STF' => ['name' => 'PUPUK STAFF - SLI', 'level' => 1, 'desc' => 'Pupuk Staff'],
+            'POS-OPSLOG-STF' => ['name' => 'OPERATIONAL LOGISTIK STAFF - SLI', 'level' => 1, 'desc' => 'Operational Logistik Staff'],
+            'POS-CONC-STF' => ['name' => 'CONCRETE & MATERIAL STAFF - SLI', 'level' => 1, 'desc' => 'Concrete & Material Staff'],
+            'POS-TEKNIS-STF' => ['name' => 'STAFF TEKNIS - SLI', 'level' => 1, 'desc' => 'Staff Teknis'],
+            'POS-INS-STF' => ['name' => 'STAFF INSURANCE - SLI', 'level' => 1, 'desc' => 'Staff Insurance'],
+            'POS-MKT-MRK' => ['name' => 'MARKETING AREA MERAUKE - SLI', 'level' => 1, 'desc' => 'Marketing Area Merauke'],
+            'POS-OPS-MRK' => ['name' => 'OPERATIONAL MERAUKE STAFF - SLI', 'level' => 1, 'desc' => 'Operational Merauke Staff'],
+            'POS-MKT-REP' => ['name' => 'MARKETING REPRESENTATIF - SLI', 'level' => 1, 'desc' => 'Marketing Representatif'],
+            'POS-ADM-MRK-STF' => ['name' => 'ADMIN MARKETING MERAUKE STAFF - SLI', 'level' => 1, 'desc' => 'Admin Marketing Merauke Staff'],
+            'POS-ADM-MRK-PUK' => ['name' => 'STAFF ADMIN MARKETING PUPUK AREA MERAUKE - SLI', 'level' => 1, 'desc' => 'Staff Admin Marketing Pupuk Area Merauke'],
+            'POS-MKT-TMK' => ['name' => 'STAFF MARKETING AREA TIMIKA - SLI', 'level' => 1, 'desc' => 'Staff Marketing Area Timika'],
+            'POS-PROJ-STF' => ['name' => 'PROJECT LEADER STAFF - SLI', 'level' => 1, 'desc' => 'Project Leader Staff'],
+            'POS-MKT-SEC' => ['name' => 'MARKETING SECRETARY - SLI', 'level' => 1, 'desc' => 'Marketing Secretary'],
+            'POS-IT-STF' => ['name' => 'IT SUPPORT - SLI', 'level' => 1, 'desc' => 'IT Support'],
+            'POS-GA-STF' => ['name' => 'GA STAFF - SLI', 'level' => 1, 'desc' => 'GA Staff'],
+            'POS-OB-KURIR' => ['name' => 'OFFICE BOY & KURIR - SLI', 'level' => 1, 'desc' => 'Office Boy & Kurir'],
+            'POS-PLANT-STF' => ['name' => 'OPERASIONAL PLANT STAFF - SLI', 'level' => 1, 'desc' => 'Operasional Plant Staff'],
+            'POS-PLANT-ADM' => ['name' => 'ADMIN - SLI', 'level' => 1, 'desc' => 'Admin'],
+            'POS-QC-STF' => ['name' => 'QUALITY CONTROL - SLI', 'level' => 1, 'desc' => 'Quality Control'],
+            'POS-DRIVER-MIXER' => ['name' => 'SUPIR MIXER - SLI', 'level' => 1, 'desc' => 'Supir Mixer'],
+            'POS-SYS-ADMIN' => ['name' => 'ADMINISTRATOR SISTEM - SLI', 'level' => 3, 'desc' => 'Administrator Sistem Dokumen'],
+            'POS-SYS-SUPER' => ['name' => 'SUPER ADMINISTRATOR - SLI', 'level' => 8, 'desc' => 'Super Administrator'],
+        ];
 
-        // 5. Users
-        $password = Hash::make('password');
+        $posModels = [];
+        foreach ($positions as $code => $data) {
+            $posModels[$data['name']] = Position::create([
+                'code' => $code,
+                'name' => $data['name'],
+                'level' => $data['level'],
+                'description' => $data['desc'],
+            ]);
+        }
 
-        // Super Admin
+        // Helper function: nama depan + id (unhashed plain text)
+        $buildPassword = function (string $name, string $employeeId): string {
+            $words = preg_split('/\s+/', trim($name));
+            $firstWord = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', $words[0] ?? 'sli'));
+
+            if (strlen($firstWord) <= 3 && isset($words[1])) {
+                $candidate = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', $words[1]));
+                if (!empty($candidate)) {
+                    $firstWord = $candidate;
+                }
+            }
+
+            $cleanId = strtolower(trim($employeeId));
+            return $firstWord . $cleanId;
+        };
+
+        // 5. System Administrators
+        // Super Administrator
         $superadmin = User::create([
             'name' => 'Super Administrator SLI',
-            'employee_id' => 'SLI-0001',
+            'employee_id' => 'SLI-001',
             'username' => 'superadmin',
-            'email' => 'superadmin@sli.co.id',
-            'password' => $password,
-            'division_id' => $divHc->id,
-            'department_id' => $depHr->id,
-            'position_id' => $posDir->id,
+            'email' => 'superadmin@saranalogistikindonesia.com',
+            'password' => 'superadminSLI-001', // Plain-text unhashed
+            'division_id' => $divModels['DIV-HC']->id,
+            'department_id' => $depModels['Human Capital - SLI']->id,
+            'position_id' => $posModels['SUPER ADMINISTRATOR - SLI']->id,
             'phone' => '08110000001',
             'is_active' => true,
         ]);
         $superadmin->assignRole('Super Administrator');
 
-        // Administrator
+        // Administrator Dokumen
         $admin = User::create([
-            'name' => 'Administrator Dokumen',
-            'employee_id' => 'SLI-0002',
+            'name' => 'Administrator Dokumen SLI',
+            'employee_id' => 'ADM-001',
             'username' => 'admin',
-            'email' => 'admin@sli.co.id',
-            'password' => $password,
-            'division_id' => $divHc->id,
-            'department_id' => $depGa->id,
-            'position_id' => $posAmgr->id,
+            'email' => 'admin@saranalogistikindonesia.com',
+            'password' => 'adminADM-001', // Plain-text unhashed
+            'division_id' => $divModels['DIV-HC']->id,
+            'department_id' => $depModels['Human Capital - SLI']->id,
+            'position_id' => $posModels['ADMINISTRATOR SISTEM - SLI']->id,
             'phone' => '08110000002',
             'is_active' => true,
         ]);
         $admin->assignRole('Administrator');
 
-        // Human Capital Manager (Mandatory Final Verifier)
-        $hcmUser = User::create([
-            'name' => 'Ibu Ratna Dewi, S.Psi., M.M.',
-            'employee_id' => 'SLI-HC-001',
-            'username' => 'hcm',
-            'email' => 'ratna.dewi@sli.co.id',
-            'password' => $password,
-            'division_id' => $divHc->id,
-            'department_id' => $depHr->id,
-            'position_id' => $posHcm->id,
-            'phone' => '08110000003',
-            'is_active' => true,
-        ]);
-        $hcmUser->assignRole('Verifier');
+        // 6. Real Employees Dataset (58 Employees)
+        $employeesData = [
+            // Batching Plant Group (902xxx)
+            ['id' => '902016', 'dept' => 'Plant - SLI', 'pos' => 'OPERASIONAL PLANT STAFF - SLI', 'email' => 'anselmus.amotey@saranalogistikindonesia.com', 'name' => 'ANSELMUS AMOTEY', 'user' => 'anselmus', 'role' => 'Employee'],
+            ['id' => '902006', 'dept' => 'Plant - SLI', 'pos' => 'OPERASIONAL PLANT STAFF - SLI', 'email' => 'edisiswoyo@saranalogistikindonesia.com', 'name' => 'EDI SISWOYO', 'user' => 'edisiswoyo', 'role' => 'Employee'],
+            ['id' => '902002', 'dept' => 'Plant - SLI', 'pos' => 'OPERASIONAL PLANT STAFF - SLI', 'email' => 'irwan902002@saranalogistikindonesia.com', 'name' => 'MUH. IRWAN', 'user' => 'irwan902002', 'role' => 'Employee'],
+            ['id' => '902032', 'dept' => 'Plant - SLI', 'pos' => 'MANAGER PLANT - SLI', 'email' => 'anwarsyaputra@saranalogistikindonesia.com', 'name' => 'MUHAMMAD ANWAR SYAPUTRA', 'user' => 'anwarsyaputra', 'role' => 'Verifier'],
+            ['id' => '902031', 'dept' => 'Plant - SLI', 'pos' => 'ADMIN - SLI', 'email' => 'rusdianto@saranalogistikindonesia.com', 'name' => 'MUHAMMAD RUSDIANTO', 'user' => 'rusdianto', 'role' => 'Employee'],
+            ['id' => '902030', 'dept' => 'Plant - SLI', 'pos' => 'QUALITY CONTROL - SLI', 'email' => 'sonigunawan@saranalogistikindonesia.com', 'name' => 'SONI GUNAWAN', 'user' => 'sonigunawan', 'role' => 'Employee'],
+            ['id' => '902009', 'dept' => 'Plant - SLI', 'pos' => 'OPERASIONAL PLANT STAFF - SLI', 'email' => 'syamsuddin@saranalogistikindonesia.com', 'name' => 'SYAMSUDDIN', 'user' => 'syamsuddin', 'role' => 'Employee'],
+            ['id' => '902027', 'dept' => 'Plant - SLI', 'pos' => 'SUPIR MIXER - SLI', 'email' => 'yosephwaewoda@saranalogistikindonesia.com', 'name' => 'YOSEPH INOVASIUS WAE WODA', 'user' => 'yosephwaewoda', 'role' => 'Employee'],
 
-        // GM Logistics
-        $gmLog = User::create([
-            'name' => 'Bapak Bambang Santoso, S.T.',
-            'employee_id' => 'SLI-LOG-001',
-            'username' => 'gm.logistics',
-            'email' => 'bambang.santoso@sli.co.id',
-            'password' => $password,
-            'division_id' => $divLog->id,
-            'department_id' => $depWh->id,
-            'position_id' => $posGm->id,
-            'phone' => '08110000004',
-            'is_active' => true,
-        ]);
-        $gmLog->assignRole('Verifier');
+            // Business - SLI Group
+            ['id' => '601002', 'dept' => 'Bisnis - SLI', 'pos' => 'LOGISTIK & FINANCE MERAUKE SPV - SLI', 'email' => 'agustina@saranalogistikindonesia.com', 'name' => 'AGUSTINA ANGGRAENI', 'user' => 'agustina', 'role' => 'Verifier'],
+            ['id' => '401040', 'dept' => 'Business - SLI', 'pos' => 'LOGISTIK LAUT SPV - SLI', 'email' => 'ahmadkhusaeri@saranalogistikindonesia.com', 'name' => 'AHMAD KHUSAERI', 'user' => 'ahmadkhusaeri', 'role' => 'Verifier'],
+            ['id' => '601004', 'dept' => 'Business - SLI', 'pos' => 'OPERATIONAL MERAUKE STAFF - SLI', 'email' => 'apriananggita@saranalogistikindonesia.com', 'name' => 'APRIAN ANGGITA ADI SAPUTRA', 'user' => 'apriananggita', 'role' => 'Employee'],
+            ['id' => '401007', 'dept' => 'Business - SLI', 'pos' => 'LOGISTIK DARAT SPV - SLI', 'email' => 'ayunur@saranalogistikindonesia.com', 'name' => 'AYU NUR ANISA', 'user' => 'ayunur', 'role' => 'Verifier'],
+            ['id' => '401039', 'dept' => 'Business - SLI', 'pos' => 'LOGISTIK LAUT STAFF - SLI', 'email' => 'diah.ks@saranalogistikindonesia.com', 'name' => 'DIAH KARTIKA SARI', 'user' => 'diah.ks', 'role' => 'Employee'],
+            ['id' => '401026', 'dept' => 'Business - SLI', 'pos' => 'SEMEN & PUPUK STAFF - SLI', 'email' => 'febriantika@saranalogistikindonesia.com', 'name' => 'FEBRI ANTIKA SARI', 'user' => 'febriantika', 'role' => 'Employee'],
+            ['id' => '401013', 'dept' => 'Business - SLI', 'pos' => 'PUPUK STAFF - SLI', 'email' => 'fithaayuningtyas@saranalogistikindonesia.com', 'name' => 'FITHA AYUNINGTYAS', 'user' => 'fithaayuningtyas', 'role' => 'Employee'],
+            ['id' => '401008', 'dept' => 'Business - SLI', 'pos' => 'SPV MATERIAL - SLI', 'email' => 'ireneakhsa@saranalogistikindonesia.com', 'name' => 'IRENE AKHSA KURNIAWAN', 'user' => 'ireneakhsa', 'role' => 'Verifier'],
+            ['id' => '401018', 'dept' => 'Business - SLI', 'pos' => 'SEMEN & PUPUK SPV - SLI', 'email' => 'azrulfaizal@saranalogistikindonesia.com', 'name' => 'MOH. AZRUL FAIZAL', 'user' => 'azrulfaizal', 'role' => 'Verifier'],
+            ['id' => '401020', 'dept' => 'Business - SLI', 'pos' => 'LOGISTIK DARAT STAFF - SLI', 'email' => 'nuraini@saranalogistikindonesia.com', 'name' => 'NUR\'AINI OCTAVIA PRAYITNO', 'user' => 'nuraini', 'role' => 'Employee'],
+            ['id' => '401002', 'dept' => 'Business - SLI', 'pos' => 'GENERAL MANAGER BISNIS - SLI', 'email' => 'odysseus@saranalogistikindonesia.com', 'name' => 'ODYSSEUS SANTOSO', 'user' => 'odysseus', 'role' => 'Verifier'],
+            ['id' => '401043', 'dept' => 'Business - SLI', 'pos' => 'PROCUREMENT MANAGER - SLI', 'email' => 'rahendra.w@saranalogistikindonesia.com', 'name' => 'RAHENDRA WARDHANA', 'user' => 'rahendra.w', 'role' => 'Verifier'],
+            ['id' => '401033', 'dept' => 'Business - SLI', 'pos' => 'CONCRETE & MATERIAL STAFF - SLI', 'email' => 'rina.ds@saranalogistikindonesia.com', 'name' => 'RINA DEWI SETYOWATI', 'user' => 'rina.ds', 'role' => 'Employee'],
+            ['id' => '401014', 'dept' => 'Business - SLI', 'pos' => 'OPERATIONAL LOGISTIK STAFF - SLI', 'email' => 'suriyanto@saranalogistikindonesia.com', 'name' => 'SURIYANTO', 'user' => 'suriyanto', 'role' => 'Employee'],
+            ['id' => '401036', 'dept' => 'Business - SLI', 'pos' => 'STAFF TEKNIS - SLI', 'email' => 'wendra.lm@saranalogistikindonesia.com', 'name' => 'WENDRA LAMBANG MAULANA', 'user' => 'wendra.lm', 'role' => 'Employee'],
+            ['id' => '401009', 'dept' => 'Business - SLI', 'pos' => 'LOGISTIK MANAGER - SLI', 'email' => 'yanuarprasetyo@saranalogistikindonesia.com', 'name' => 'YANUAR PRASETYO', 'user' => 'yanuarprasetyo', 'role' => 'Verifier'],
+            ['id' => '401041', 'dept' => 'Business - SLI', 'pos' => 'STAFF INSURANCE - SLI', 'email' => 'zoraya.cs@saranalogistikindonesia.com', 'name' => 'ZORAYA CAESARICA SAEBO', 'user' => 'zoraya.cs', 'role' => 'Employee'],
 
-        // GM Finance
-        $gmFin = User::create([
-            'name' => 'Bapak Hendra Wijaya, S.E., Ak.',
-            'employee_id' => 'SLI-FIN-001',
-            'username' => 'gm.finance',
-            'email' => 'hendra.wijaya@sli.co.id',
-            'password' => $password,
-            'division_id' => $divFin->id,
-            'department_id' => $depAcc->id,
-            'position_id' => $posGm->id,
-            'phone' => '08110000005',
-            'is_active' => true,
-        ]);
-        $gmFin->assignRole('Verifier');
+            // Direksi - SLI Group
+            ['id' => '101001', 'dept' => 'Direksi - SLI', 'pos' => 'DIREKTUR UTAMA - SLI', 'email' => 'antonidavid@saranalogistikindonesia.com', 'name' => 'ANTONI DAVID', 'user' => 'antonidavid', 'role' => 'Verifier'],
+            ['id' => '101003', 'dept' => 'Direksi - SLI', 'pos' => 'DIREKTUR - SLI', 'email' => 'lieyin@saranalogistikindonesia.com', 'name' => 'ENDANG HARTANTI', 'user' => 'lieyin', 'role' => 'Verifier'],
+            ['id' => '101002', 'dept' => 'Direksi - SLI', 'pos' => 'KOMISARIS - SLI', 'email' => 'wiwienindarto@saranalogistikindonesia.com', 'name' => 'WIWIEN INDARTO', 'user' => 'wiwienindarto', 'role' => 'Verifier'],
 
-        // Manager Warehouse (Logistics)
-        $mgrWh = User::create([
-            'name' => 'Bapak Dedi Pratama',
-            'employee_id' => 'SLI-LOG-002',
-            'username' => 'mgr.warehouse',
-            'email' => 'dedi.pratama@sli.co.id',
-            'password' => $password,
-            'division_id' => $divLog->id,
-            'department_id' => $depWh->id,
-            'position_id' => $posMgr->id,
-            'phone' => '08110000006',
-            'is_active' => true,
-        ]);
-        $mgrWh->assignRole('Verifier');
+            // Finance Accounting - SLI Group
+            ['id' => '301023', 'dept' => 'Finance Accounting - SLI', 'pos' => 'SPV AP & TAX - SLI', 'email' => 'asaandriani@saranalogistikindonesia.com', 'name' => 'ASA ANDRIANI', 'user' => 'asaandriani', 'role' => 'Verifier'],
+            ['id' => '301005', 'dept' => 'Finance Accounting - SLI', 'pos' => 'SPV CASHIER - SLI', 'email' => 'binarcahya@saranalogistikindonesia.com', 'name' => 'BINAR CAHYA NINGRUM', 'user' => 'binarcahya', 'role' => 'Verifier'],
+            ['id' => '301028', 'dept' => 'Finance Accounting - SLI', 'pos' => 'SEKRETARIS DIREKTUR - SLI', 'email' => 'charina.ga@saranalogistikindonesia.com', 'name' => 'CHARINA GIOVANI ANGGASTA', 'user' => 'charina.ga', 'role' => 'Employee'],
+            ['id' => '301036', 'dept' => 'Finance Accounting - SLI', 'pos' => 'ADMIN TAX - SLI', 'email' => 'denik.na@saranalogistikindonesia.com', 'name' => 'DENIK NUR ALFIONITA', 'user' => 'denik.na', 'role' => 'Employee'],
+            ['id' => '301033', 'dept' => 'Finance Accounting - SLI', 'pos' => 'ACCOUNT RECEIVABLE STAFF - SLI', 'email' => 'dila.fj@saranalogistikindonesia.com', 'name' => 'DILA LAILATUL FAJRIAH', 'user' => 'dila.fj', 'role' => 'Employee'],
+            ['id' => '301007', 'dept' => 'Finance Accounting - SLI', 'pos' => 'ACCOUNT RECEIVABLE SPV - SLI', 'email' => 'hettypuspita@saranalogistikindonesia.com', 'name' => 'HETTY PUSPITA YULIANI', 'user' => 'hettypuspita', 'role' => 'Verifier'],
+            ['id' => '301031', 'dept' => 'Finance Accounting - SLI', 'pos' => 'MANAGER INTERNAL AUDIT - SLI', 'email' => 'imelda.i@saranalogistikindonesia.com', 'name' => 'IMELDA INGKIRIWANG', 'user' => 'imelda.i', 'role' => 'Verifier'],
+            ['id' => '902026', 'dept' => 'Finance Accounting - SLI', 'pos' => 'FAT Staff - SLI', 'email' => 'ira.rm@saranalogistikindonesia.com', 'name' => 'IRA RESZITA MUANDARI', 'user' => 'ira.rm', 'role' => 'Employee'],
+            ['id' => '301017', 'dept' => 'Finance Accounting - SLI', 'pos' => 'FAT MANAGER - SLI', 'email' => 'nicole.cv@saranalogistikindonesia.com', 'name' => 'NICOLE CHRISTIA VERENA', 'user' => 'nicole.cv', 'role' => 'Verifier'],
+            ['id' => '301004', 'dept' => 'Finance Accounting - SLI', 'pos' => 'SPV AUDIT & MIS - SLI', 'email' => 'nuronkarimatun@saranalogistikindonesia.com', 'name' => 'NURON KARIMATUN NITSAK', 'user' => 'nuronkarimatun', 'role' => 'Verifier'],
+            ['id' => '301026', 'dept' => 'Finance Accounting - SLI', 'pos' => 'ACCOUNT PAYABLE STAFF - SLI', 'email' => 'riska@saranalogistikindonesia.com', 'name' => 'RISKA', 'user' => 'riska', 'role' => 'Employee'],
+            ['id' => '301003', 'dept' => 'Finance Accounting - SLI', 'pos' => 'GENERAL MANAGER FAT - SLI', 'email' => 'sherly@saranalogistikindonesia.com', 'name' => 'SIAN LIE', 'user' => 'sianlie', 'role' => 'Verifier'],
+            ['id' => '301027', 'dept' => 'Finance Accounting - SLI', 'pos' => 'KASIR STAFF - SLI', 'email' => 'trifena@saranalogistikindonesia.com', 'name' => 'TRIFENA MARGARETHA FIRMANSYAH', 'user' => 'trifena', 'role' => 'Employee'],
 
-        // Employee 1: Warehouse Staff
-        $empBudi = User::create([
-            'name' => 'Budi Setiawan',
-            'employee_id' => 'SLI-EMP-101',
-            'username' => 'budi',
-            'email' => 'budi.setiawan@sli.co.id',
-            'password' => $password,
-            'division_id' => $divLog->id,
-            'department_id' => $depWh->id,
-            'position_id' => $posStaff->id,
-            'phone' => '08110000010',
-            'is_active' => true,
-        ]);
-        $empBudi->assignRole('Employee');
+            // Human Capital - SLI Group
+            ['id' => '201011', 'dept' => 'Human Capital - SLI', 'pos' => 'IT SUPPORT - SLI', 'email' => 'inas.nz@saranalogistikindonesia.com', 'name' => 'INAS NAJAH ZHAHIRAH', 'user' => 'inas.nz', 'role' => 'Administrator'],
+            ['id' => '201012', 'dept' => 'Human Capital - SLI', 'pos' => 'GA STAFF - SLI', 'email' => 'khoirul.a@saranalogistikindonesia.com', 'name' => 'MOHAMMAD KHOIRUL AZMAN', 'user' => 'khoirul.a', 'role' => 'Employee'],
+            ['id' => '201006', 'dept' => 'Human Capital - SLI', 'pos' => 'HUMAN CAPITAL STAFF - SLI', 'email' => 'rani.ap@saranalogistikindonesia.com', 'name' => 'RANI ANDRI PERMATASARI', 'user' => 'rani.ap', 'role' => 'Verifier'],
+            ['id' => '201004-1', 'dept' => 'Human Capital - SLI', 'pos' => 'OFFICE BOY & KURIR - SLI', 'email' => 'wahyuertanto@saranalogistikindonesia.com', 'name' => 'WAHYU ERTANTO', 'user' => 'wahyuertanto', 'role' => 'Employee'],
 
-        // Employee 2: Finance Staff
-        $empSiti = User::create([
-            'name' => 'Siti Rahmawati',
-            'employee_id' => 'SLI-EMP-102',
-            'username' => 'siti',
-            'email' => 'siti.rahmawati@sli.co.id',
-            'password' => $password,
-            'division_id' => $divFin->id,
-            'department_id' => $depAcc->id,
-            'position_id' => $posStaff->id,
-            'phone' => '08110000011',
-            'is_active' => true,
-        ]);
-        $empSiti->assignRole('Employee');
+            // Marketing - SLI Group
+            ['id' => '601007', 'dept' => 'Marketing - SLI', 'pos' => 'MARKETING AREA MERAUKE - SLI', 'email' => 'ahmadyafis@saranalogistikindonesia.com', 'name' => 'AHMAD YAFIS', 'user' => 'ahmadyafis', 'role' => 'Employee'],
+            ['id' => '501015', 'dept' => 'Marketing - SLI', 'pos' => 'PROJECT LEADER STAFF - SLI', 'email' => 'arie.f@saranalogistikindonesia.com', 'name' => 'ARIE FAUZI KURNIAWAN', 'user' => 'arie.f', 'role' => 'Employee'],
+            ['id' => '701004', 'dept' => 'Marketing - SLI', 'pos' => 'STAFF MARKETING AREA TIMIKA - SLI', 'email' => 'edimirzal@saranalogistikindonesia.com', 'name' => 'EDI MIRZAL', 'user' => 'edimirzal', 'role' => 'Employee'],
+            ['id' => '501019', 'dept' => 'Marketing - SLI', 'pos' => 'MARKETING RETAIL MANAGER - SLI', 'email' => 'indra.mh@saranalogistikindonesia.com', 'name' => 'INDRA MANSYAH HUTAPEA', 'user' => 'indra.mh', 'role' => 'Verifier'],
+            ['id' => '501011', 'dept' => 'Marketing - SLI', 'pos' => 'SUPERVISOR SALES - SLI', 'email' => 'm.nasrulsalahudin@saranalogistikindonesia.com', 'name' => 'M. NASRUL SALAHUDIN', 'user' => 'nasrul', 'role' => 'Verifier'],
+            ['id' => '501004', 'dept' => 'Marketing - SLI', 'pos' => 'MARKETING SECRETARY - SLI', 'email' => 'magdalenadwi@saranalogistikindonesia.com', 'name' => 'MAGDALENA DWI SETIARINI', 'user' => 'magdalenadwi', 'role' => 'Employee'],
+            ['id' => '601001', 'dept' => 'Marketing - SLI', 'pos' => 'MARKETING REPRESENTATIF - SLI', 'email' => 'irwan@saranalogistikindonesia.com', 'name' => 'MUH. IRWAN', 'user' => 'irwan', 'role' => 'Employee'],
+            ['id' => '301006', 'dept' => 'Marketing - SLI', 'pos' => 'RETENSI & INVOICE SPV - SLI', 'email' => 'muzayyinah@saranalogistikindonesia.com', 'name' => 'MUZAYYINAH', 'user' => 'muzayyinah', 'role' => 'Verifier'],
+            ['id' => '501005', 'dept' => 'Marketing - SLI', 'pos' => 'ADMIN MARKETING SPV - SLI', 'email' => 'rosianidharma@saranalogistikindonesia.com', 'name' => 'ROSIANI DHARMA RINI', 'user' => 'rosianidharma', 'role' => 'Verifier'],
+            ['id' => '601003', 'dept' => 'Marketing - SLI', 'pos' => 'ADMIN MARKETING MERAUKE STAFF - SLI', 'email' => 'sitirohani@saranalogistikindonesia.com', 'name' => 'SITI ROHANI', 'user' => 'sitirohani', 'role' => 'Employee'],
+            ['id' => '501014', 'dept' => 'Marketing - SLI', 'pos' => 'MARKETING GENERAL MANAGER - SLI', 'email' => 'wahyufirmansyah@saranalogistikindonesia.com', 'name' => 'WAHYU FIRMANSYAH', 'user' => 'wahyufirmansyah', 'role' => 'Verifier'],
+            ['id' => '501018', 'dept' => 'Marketing - SLI', 'pos' => 'MARKETING PROJECT MANAGER - SLI', 'email' => 'yosia.dd@saranalogistikindonesia.com', 'name' => 'YOSIA DEVVLENVAL DARMADJI', 'user' => 'yosia.dd', 'role' => 'Verifier'],
 
-        // 6. System Settings
+            // Merauke - SLI Group
+            ['id' => '601008', 'dept' => 'Merauke - SLI', 'pos' => 'STAFF ADMIN MARKETING PUPUK AREA MERAUKE - SLI', 'email' => 'rohmadi.angga.a@saranalogistikindonesia.com', 'name' => 'ROHMADI ANGGA ARFIANTO', 'user' => 'rohmadi.angga.a', 'role' => 'Employee'],
+        ];
+
+        foreach ($employeesData as $emp) {
+            $plainPassword = $buildPassword($emp['name'], $emp['id']);
+            $department = $depModels[$emp['dept']] ?? null;
+            $divisionId = $department?->division_id;
+
+            $user = User::create([
+                'name' => $emp['name'],
+                'employee_id' => $emp['id'],
+                'username' => $emp['user'],
+                'email' => $emp['email'],
+                'password' => $plainPassword, // Plain text unhashed
+                'division_id' => $divisionId,
+                'department_id' => $department?->id,
+                'position_id' => $posModels[$emp['pos']]->id ?? null,
+                'phone' => '08' . rand(110000000, 199999999),
+                'is_active' => true,
+            ]);
+
+            $user->assignRole($emp['role']);
+        }
+
+        // 7. System Settings
         SystemSetting::set('company_name', 'PT Sarana Logistik Indonesia (SLI)', 'Nama resmi entitas perusahaan');
         SystemSetting::set('company_tagline', 'Integrated Supply Chain & Nationwide Logistics Solutions', 'Tagline perusahaan');
         SystemSetting::set('company_address', 'Gedung Logistik Center Lt. 4, Kawasan Industri Maritim, Jakarta Utara 14350', 'Alamat kantor pusat');
         SystemSetting::set('auto_gm_lookup', 'division', 'Metode penentuan GM: division / department_parent');
 
-        // 7. Seed Sample Dynamic Forms
+        // 8. Seed Dynamic Forms
         // FORM 1: Form Permintaan Barang (FPB)
         $formFpb = FormType::create([
             'code' => 'FPB',
@@ -292,7 +397,8 @@ class DatabaseSeeder extends Seeder
                 ['label' => 'Gudang Maritim Tj. Priok (Jakarta)', 'value' => 'wh_priok'],
                 ['label' => 'Hub Logistik Cakung (Jakarta Timur)', 'value' => 'hub_cakung'],
                 ['label' => 'Kantor Pusat SLI Jakarta', 'value' => 'hq_jakarta'],
-                ['label' => 'Depo Surabaya', 'value' => 'depo_sby'],
+                ['label' => 'Area Merauke (Papua Selatan)', 'value' => 'area_mrk'],
+                ['label' => 'Area Timika (Papua Tengah)', 'value' => 'area_tmk'],
             ],
             'is_required' => true,
             'column_width' => 'col-span-6',
@@ -306,7 +412,7 @@ class DatabaseSeeder extends Seeder
             'name' => 'rekan_koordinasi',
             'type' => 'employee_selector',
             'placeholder' => 'Pilih rekan kerja untuk serah terima...',
-            'scope_division' => true, // Enforce same-division rule!
+            'scope_division' => true,
             'is_required' => false,
             'column_width' => 'col-span-6',
             'section_name' => 'Informasi Kebutuhan',
@@ -341,35 +447,27 @@ class DatabaseSeeder extends Seeder
             'order_index' => 7,
         ]);
 
-        // Approval Workflow for FPB
+        // Workflow FPB
         $wfFpb = ApprovalWorkflow::create([
             'form_type_id' => $formFpb->id,
             'name' => 'Workflow Permintaan Barang SLI',
-            'description' => 'Tahapan: Manager Departemen -> GM Divisi Terkait -> HCM Final Approval',
+            'description' => 'Tahapan: GM Divisi Terkait -> HCM Final Approval',
             'is_active' => true,
         ]);
 
         ApprovalWorkflowStep::create([
             'approval_workflow_id' => $wfFpb->id,
             'step_order' => 1,
-            'step_name' => 'Review Manager Departemen',
-            'approver_type' => 'department_manager',
-            'is_mandatory' => false, // optional if submitter has no dept mgr
-        ]);
-
-        ApprovalWorkflowStep::create([
-            'approval_workflow_id' => $wfFpb->id,
-            'step_order' => 2,
             'step_name' => 'Persetujuan General Manager Divisi',
-            'approver_type' => 'gm_division', // Auto-lookup GM
+            'approver_type' => 'gm_division',
             'is_mandatory' => true,
         ]);
 
         ApprovalWorkflowStep::create([
             'approval_workflow_id' => $wfFpb->id,
-            'step_order' => 3,
+            'step_order' => 2,
             'step_name' => 'Final Approval Human Capital Manager',
-            'approver_type' => 'hcm_final', // Auto-lookup HCM
+            'approver_type' => 'hcm_final',
             'is_mandatory' => true,
         ]);
 
@@ -377,13 +475,12 @@ class DatabaseSeeder extends Seeder
             'form_type_id' => $formFpb->id,
             'paper_size' => 'A4',
             'orientation' => 'portrait',
-            'margin_top' => 12,
-            'margin_bottom' => 12,
-            'margin_left' => 15,
-            'margin_right' => 15,
+            'footer_text' => 'Dokumen ini sah dan diterbitkan secara digital oleh Sistem DMS PT Sarana Logistik Indonesia.',
             'show_company_header' => true,
             'show_approval_signatures' => true,
-            'footer_text' => 'PT Sarana Logistik Indonesia - Dokumen Resmi Formulir Permintaan Barang',
+            'show_qr_code' => true,
+            'custom_html' => '<div style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 15px; color: #0f2b48;">FORM PERMINTAAN BARANG (FPB)</div>{{fields_table}}',
+            'is_active' => true,
         ]);
 
         // FORM 2: Form Perjalanan Dinas (FPD)
@@ -391,7 +488,7 @@ class DatabaseSeeder extends Seeder
             'code' => 'FPD',
             'name' => 'Form Perjalanan Dinas',
             'category' => 'Operasional & Bisnis',
-            'description' => 'Formulir pengajuan penugasan perjalanan dinas luar kota dan estimasi uang muka operasional.',
+            'description' => 'Surat perintah dan pengajuan biaya dinas luar kota, kunjungan depo, dan inspeksi armada.',
             'document_number_prefix' => 'SLI/FPD',
             'version' => 1,
             'is_active' => true,
@@ -400,14 +497,31 @@ class DatabaseSeeder extends Seeder
 
         FormField::create([
             'form_type_id' => $formFpd->id,
-            'label' => 'Kota / Lokasi Tujuan Penugasan',
+            'label' => 'Kota / Lokasi Tujuan Dinas',
             'name' => 'kota_tujuan',
             'type' => 'text',
-            'placeholder' => 'Contoh: Surabaya, Semarang, Balikpapan',
+            'placeholder' => 'Contoh: Surabaya, Semarang, Merauke, Timika...',
             'is_required' => true,
-            'column_width' => 'col-span-12',
+            'column_width' => 'col-span-6',
             'section_name' => 'Detail Perjalanan',
             'order_index' => 1,
+        ]);
+
+        FormField::create([
+            'form_type_id' => $formFpd->id,
+            'label' => 'Moda Transportasi Utama',
+            'name' => 'moda_transportasi',
+            'type' => 'select',
+            'options' => [
+                ['label' => 'Pesawat Terbang (Komersial)', 'value' => 'pesawat'],
+                ['label' => 'Kereta Api Eksekutif', 'value' => 'kereta'],
+                ['label' => 'Mobil Operasional Perusahaan', 'value' => 'mobil_dinas'],
+                ['label' => 'Kapal Laut / Ferry', 'value' => 'kapal'],
+            ],
+            'is_required' => true,
+            'column_width' => 'col-span-6',
+            'section_name' => 'Detail Perjalanan',
+            'order_index' => 2,
         ]);
 
         FormField::create([
@@ -418,31 +532,14 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Detail Perjalanan',
-            'order_index' => 2,
-        ]);
-
-        FormField::create([
-            'form_type_id' => $formFpd->id,
-            'label' => 'Tanggal Kembali',
-            'name' => 'tanggal_kembali',
-            'type' => 'date',
-            'is_required' => true,
-            'column_width' => 'col-span-6',
-            'section_name' => 'Detail Perjalanan',
             'order_index' => 3,
         ]);
 
         FormField::create([
             'form_type_id' => $formFpd->id,
-            'label' => 'Moda Transportasi Utama',
-            'name' => 'moda_transportasi',
-            'type' => 'select',
-            'options' => [
-                ['label' => 'Pesawat Terbang', 'value' => 'pesawat'],
-                ['label' => 'Kereta Api Eksekutif', 'value' => 'kereta'],
-                ['label' => 'Kendaraan Dinas / Operasional SLI', 'value' => 'kendaraan_dinas'],
-                ['label' => 'Mobil Sewa / Travel', 'value' => 'sewa_mobil'],
-            ],
+            'label' => 'Tanggal Kembali / Kepulangan',
+            'name' => 'tanggal_kembali',
+            'type' => 'date',
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Detail Perjalanan',
@@ -500,21 +597,20 @@ class DatabaseSeeder extends Seeder
             'form_type_id' => $formFpd->id,
             'paper_size' => 'A4',
             'orientation' => 'portrait',
-            'margin_top' => 15,
-            'margin_bottom' => 15,
-            'margin_left' => 15,
-            'margin_right' => 15,
+            'footer_text' => 'Dokumen tugas resmi diterbitkan oleh PT Sarana Logistik Indonesia.',
             'show_company_header' => true,
             'show_approval_signatures' => true,
-            'footer_text' => 'PT Sarana Logistik Indonesia - Surat Tugas & Pengajuan Perjalanan Dinas',
+            'show_qr_code' => true,
+            'custom_html' => '<div style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 15px; color: #0f2b48;">SURAT TUGAS & PERJALANAN DINAS</div>{{fields_table}}',
+            'is_active' => true,
         ]);
 
         // FORM 3: Form Pengajuan Cuti (FPC)
         $formFpc = FormType::create([
             'code' => 'FPC',
-            'name' => 'Form Pengajuan Cuti Pegawai',
-            'category' => 'SDM & Kepegawaian',
-            'description' => 'Formulir pengajuan cuti tahunan, cuti khusus, atau izin meninggalkan dinas.',
+            'name' => 'Form Pengajuan Cuti',
+            'category' => 'Human Capital',
+            'description' => 'Permohonan cuti tahunan, cuti melahirkan, cuti sakit, atau keperluan khusus pegawai.',
             'document_number_prefix' => 'SLI/FPC',
             'version' => 1,
             'is_active' => true,
@@ -523,31 +619,19 @@ class DatabaseSeeder extends Seeder
 
         FormField::create([
             'form_type_id' => $formFpc->id,
-            'label' => 'Kategori Cuti',
-            'name' => 'kategori_cuti',
-            'type' => 'select',
+            'label' => 'Jenis Cuti yang Diajukan',
+            'name' => 'jenis_cuti',
+            'type' => 'radio',
             'options' => [
-                ['label' => 'Cuti Tahunan', 'value' => 'tahunan'],
-                ['label' => 'Cuti Sakit (Disertai Surat Dokter)', 'value' => 'sakit'],
-                ['label' => 'Cuti Alasan Penting / Keluarga', 'value' => 'alasan_penting'],
-                ['label' => 'Cuti Melahirkan / Gugur Kandungan', 'value' => 'melahirkan'],
+                ['label' => 'Cuti Tahunan (Hak Regular)', 'value' => 'tahunan'],
+                ['label' => 'Cuti Sakit (Wajib Surat Dokter)', 'value' => 'sakit'],
+                ['label' => 'Cuti Khusus (Menikah/Duka/Keluarga)', 'value' => 'khusus'],
+                ['label' => 'Cuti Melahirkan / Bersalin', 'value' => 'melahirkan'],
             ],
             'is_required' => true,
-            'column_width' => 'col-span-6',
+            'column_width' => 'col-span-12',
             'section_name' => 'Informasi Cuti',
             'order_index' => 1,
-        ]);
-
-        FormField::create([
-            'form_type_id' => $formFpc->id,
-            'label' => 'Jumlah Hari Kerja Cuti',
-            'name' => 'jumlah_hari',
-            'type' => 'number',
-            'placeholder' => 'Contoh: 3',
-            'is_required' => true,
-            'column_width' => 'col-span-6',
-            'section_name' => 'Informasi Cuti',
-            'order_index' => 2,
         ]);
 
         FormField::create([
@@ -558,7 +642,7 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Informasi Cuti',
-            'order_index' => 3,
+            'order_index' => 2,
         ]);
 
         FormField::create([
@@ -569,50 +653,50 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Informasi Cuti',
+            'order_index' => 3,
+        ]);
+
+        FormField::create([
+            'form_type_id' => $formFpc->id,
+            'label' => 'Jumlah Hari Kerja Efektif',
+            'name' => 'jumlah_hari',
+            'type' => 'number',
+            'placeholder' => 'Contoh: 3',
+            'is_required' => true,
+            'column_width' => 'col-span-6',
+            'section_name' => 'Informasi Cuti',
             'order_index' => 4,
         ]);
 
         FormField::create([
             'form_type_id' => $formFpc->id,
-            'label' => 'Alasan Pengajuan Cuti',
-            'name' => 'alasan_cuti',
-            'type' => 'textarea',
-            'placeholder' => 'Jelaskan keperluan cuti...',
-            'is_required' => true,
-            'column_width' => 'col-span-12',
+            'label' => 'Pegawai Pengganti Sementara (Handover Task)',
+            'name' => 'pegawai_pengganti',
+            'type' => 'employee_selector',
+            'placeholder' => 'Pilih rekan divisi untuk pendelegasian tugas...',
+            'scope_division' => true,
+            'is_required' => false,
+            'column_width' => 'col-span-6',
             'section_name' => 'Informasi Cuti',
             'order_index' => 5,
         ]);
 
         FormField::create([
             'form_type_id' => $formFpc->id,
-            'label' => 'Pegawai Pengganti Sementara (Handover)',
-            'name' => 'pejabat_pengganti',
-            'type' => 'employee_selector',
-            'placeholder' => 'Pilih rekan yang membackup tugas...',
-            'scope_division' => true,
+            'label' => 'Alasan dan Kontak Darurat Selama Cuti',
+            'name' => 'alasan_cuti',
+            'type' => 'textarea',
+            'placeholder' => 'Cantumkan nomor telepon/WhatsApp aktif yang dapat dihubungi jika ada situasi darurat...',
             'is_required' => true,
-            'column_width' => 'col-span-6',
-            'section_name' => 'Pelimpahan Tugas & Kontak',
+            'column_width' => 'col-span-12',
+            'section_name' => 'Informasi Cuti',
             'order_index' => 6,
-        ]);
-
-        FormField::create([
-            'form_type_id' => $formFpc->id,
-            'label' => 'Nomor Telepon Selama Cuti',
-            'name' => 'telepon_cuti',
-            'type' => 'text',
-            'placeholder' => '08xxxxxxxxxx',
-            'is_required' => true,
-            'column_width' => 'col-span-6',
-            'section_name' => 'Pelimpahan Tugas & Kontak',
-            'order_index' => 7,
         ]);
 
         $wfFpc = ApprovalWorkflow::create([
             'form_type_id' => $formFpc->id,
-            'name' => 'Workflow Cuti Pegawai',
-            'description' => 'GM Divisi -> Human Capital Manager Final Approval',
+            'name' => 'Workflow Cuti Pegawai SLI',
+            'description' => 'Tahapan: GM Divisi -> HCM Final Approval',
             'is_active' => true,
         ]);
 
@@ -636,13 +720,18 @@ class DatabaseSeeder extends Seeder
             'form_type_id' => $formFpc->id,
             'paper_size' => 'A4',
             'orientation' => 'portrait',
-            'margin_top' => 15,
-            'margin_bottom' => 15,
-            'margin_left' => 15,
-            'margin_right' => 15,
+            'footer_text' => 'Dokumen Human Capital PT Sarana Logistik Indonesia.',
             'show_company_header' => true,
             'show_approval_signatures' => true,
-            'footer_text' => 'PT Sarana Logistik Indonesia - Formulir Hak Cuti Karyawan',
+            'show_qr_code' => true,
+            'custom_html' => '<div style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 15px; color: #0f2b48;">SURAT PENGAJUAN CUTI PEGAWAI</div>{{fields_table}}',
+            'is_active' => true,
         ]);
+
+        // Audit Trail System Init
+        AuditLog::log(
+            action: 'SYSTEM_INITIALIZATION',
+            notes: 'Inisialisasi sistem SLI DMS, master data 58 pegawai resmi, akun administrator, dan formulir dinamis berhasil dilakukan.'
+        );
     }
 }
