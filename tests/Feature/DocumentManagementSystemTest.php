@@ -269,4 +269,46 @@ class DocumentManagementSystemTest extends TestCase
         $this->assertNotNull($log->created_at);
         $this->assertNotNull($log->action);
     }
+
+    public function test_leave_request_auto_calculates_days_and_routes_first_to_replacement_employee(): void
+    {
+        $employee = User::where('username', 'nuraini')->first(); // Submitter (Logistik Darat)
+        $pengganti = User::where('username', 'ayunur')->first(); // Replacement colleague
+        $gmBisnis = User::where('username', 'odysseus')->first(); // GM Bisnis
+        $hcm = User::where('username', 'rani.ap')->first(); // Human Capital
+        $formFpc = FormType::where('code', 'FPC')->first();
+
+        $this->actingAs($employee);
+
+        // Submit FPC: 2026-11-10 to 2026-11-12 (3 days inclusive)
+        $response = $this->post(route('forms.submit', $formFpc->id), [
+            'action' => 'submit',
+            'submission_title' => 'Pengajuan Cuti Tahunan Nuraini',
+            'jenis_cuti' => 'tahunan',
+            'tanggal_mulai' => '2026-11-10',
+            'tanggal_selesai' => '2026-11-12',
+            'pegawai_pengganti' => $pengganti->id,
+            'alasan_cuti' => 'Keperluan keluarga penting',
+        ]);
+
+        $submission = FormSubmission::where('user_id', $employee->id)->latest()->first();
+        $this->assertNotNull($submission);
+
+        // 1. Verify jumlah_hari was automatically calculated: 3 days (10, 11, 12 Nov)
+        $valHari = $submission->values()->where('field_name', 'jumlah_hari')->first();
+        $this->assertEquals('3', $valHari->value, "Jumlah hari harus otomatis terhitung 3 hari!");
+
+        // 2. Verify workflow has 3 sequential steps:
+        // Step 1: Pegawai Pengganti (Ayu Nur Anisa)
+        // Step 2: GM Bisnis (Odysseus Santoso)
+        // Step 3: Human Capital Manager (Rani Andri Permatasari)
+        $approvals = $submission->approvals()->orderBy('step_order')->get();
+        $this->assertCount(3, $approvals);
+
+        $this->assertEquals($pengganti->id, $approvals[0]->user_id, "Tahap 1 wajib ke Pegawai Pengganti terlebih dahulu!");
+        $this->assertStringContainsString('Pengganti', $approvals[0]->step_name);
+
+        $this->assertEquals($gmBisnis->id, $approvals[1]->user_id, "Tahap 2 harus ke GM Divisi!");
+        $this->assertEquals($hcm->id, $approvals[2]->user_id, "Tahap 3 harus Final Approval HCM!");
+    }
 }

@@ -658,10 +658,10 @@ class DatabaseSeeder extends Seeder
 
         FormField::create([
             'form_type_id' => $formFpc->id,
-            'label' => 'Jumlah Hari Kerja Efektif',
+            'label' => 'Total Hari Cuti (Terhitung Otomatis)',
             'name' => 'jumlah_hari',
             'type' => 'number',
-            'placeholder' => 'Contoh: 3',
+            'placeholder' => 'Terhitung otomatis dari rentang tanggal cuti',
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Informasi Cuti',
@@ -670,12 +670,12 @@ class DatabaseSeeder extends Seeder
 
         FormField::create([
             'form_type_id' => $formFpc->id,
-            'label' => 'Pegawai Pengganti Sementara (Handover Task)',
+            'label' => 'Pegawai Pengganti Sementara (Wajib - Approval Serah Terima Tugas)',
             'name' => 'pegawai_pengganti',
             'type' => 'employee_selector',
-            'placeholder' => 'Pilih rekan divisi untuk pendelegasian tugas...',
+            'placeholder' => 'Pilih rekan divisi untuk serah terima tugas & approval...',
             'scope_division' => true,
-            'is_required' => false,
+            'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Informasi Cuti',
             'order_index' => 5,
@@ -696,13 +696,21 @@ class DatabaseSeeder extends Seeder
         $wfFpc = ApprovalWorkflow::create([
             'form_type_id' => $formFpc->id,
             'name' => 'Workflow Cuti Pegawai SLI',
-            'description' => 'Tahapan: GM Divisi -> HCM Final Approval',
+            'description' => 'Tahapan: Pegawai Pengganti (Handover) -> GM Divisi -> HCM Final Approval',
             'is_active' => true,
         ]);
 
         ApprovalWorkflowStep::create([
             'approval_workflow_id' => $wfFpc->id,
             'step_order' => 1,
+            'step_name' => 'Persetujuan Serah Terima Tugas (Pegawai Pengganti)',
+            'approver_type' => 'replacement_employee',
+            'is_mandatory' => true,
+        ]);
+
+        ApprovalWorkflowStep::create([
+            'approval_workflow_id' => $wfFpc->id,
+            'step_order' => 2,
             'step_name' => 'Persetujuan General Manager Divisi',
             'approver_type' => 'gm_division',
             'is_mandatory' => true,
@@ -710,7 +718,7 @@ class DatabaseSeeder extends Seeder
 
         ApprovalWorkflowStep::create([
             'approval_workflow_id' => $wfFpc->id,
-            'step_order' => 2,
+            'step_order' => 3,
             'step_name' => 'Final Approval Human Capital Manager',
             'approver_type' => 'hcm_final',
             'is_mandatory' => true,

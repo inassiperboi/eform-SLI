@@ -119,11 +119,12 @@
                 <div>
                     <label class="block font-semibold text-slate-700 mb-1">Metode Penentuan Pejabat Verifier <span class="text-rose-500">*</span></label>
                     <select name="approver_type" x-model="approverType" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
-                        <option value="gm_division">1. Otomatis: General Manager Divisi Pengaju (GM)</option>
-                        <option value="hcm_final">2. Otomatis: Human Capital Manager (Final Approval Wajib)</option>
-                        <option value="department_manager">3. Otomatis: Manager Departemen Pengaju</option>
-                        <option value="specific_position">4. Berdasarkan Jabatan & Divisi Tertentu</option>
-                        <option value="specific_user">5. Pejabat Tertentu (Spesifik User)</option>
+                        <option value="replacement_employee">1. Dinamis: Pegawai Pengganti yang Dipilih di Formulir (Handover Cuti)</option>
+                        <option value="gm_division">2. Otomatis: General Manager Divisi Pengaju (GM)</option>
+                        <option value="hcm_final">3. Otomatis: Human Capital Manager (Final Approval Wajib)</option>
+                        <option value="department_manager">4. Otomatis: Manager Departemen Pengaju</option>
+                        <option value="specific_position">5. Berdasarkan Jabatan & Divisi Tertentu</option>
+                        <option value="specific_user">6. Pejabat Tertentu (Spesifik User)</option>
                     </select>
                 </div>
 

@@ -225,6 +225,25 @@ class SubmissionService
             }
 
             $rawVal = $formData[$field->name] ?? null;
+
+            // Auto-calculate jumlah_hari if tanggal_mulai & tanggal_selesai are present
+            if ($field->name === 'jumlah_hari') {
+                $tglMulai = $formData['tanggal_mulai'] ?? null;
+                $tglSelesai = $formData['tanggal_selesai'] ?? null;
+                if ($tglMulai && $tglSelesai) {
+                    try {
+                        $start = \Carbon\Carbon::parse($tglMulai)->startOfDay();
+                        $end = \Carbon\Carbon::parse($tglSelesai)->startOfDay();
+                        if ($end->gte($start)) {
+                            // Inclusive day count: diff + 1
+                            $rawVal = (string)($start->diffInDays($end) + 1);
+                        }
+                    } catch (\Exception $e) {
+                        // ignore and use rawVal
+                    }
+                }
+            }
+
             $storedValue = is_array($rawVal) ? json_encode($rawVal) : (string)$rawVal;
 
             FormSubmissionValue::updateOrCreate(

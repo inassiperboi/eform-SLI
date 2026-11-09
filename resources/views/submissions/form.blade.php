@@ -130,16 +130,25 @@
 
                             @case('number')
                                 <input type="number" name="{{ $field->name }}" 
+                                       id="field_{{ $field->name }}"
                                        value="{{ $fieldVal }}" 
                                        placeholder="{{ $field->placeholder }}" 
                                        {{ $field->is_required ? 'required' : '' }}
-                                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                                       @if($field->name === 'jumlah_hari') readonly @endif
+                                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48] @if($field->name === 'jumlah_hari') bg-blue-50/60 font-bold text-[#0f2b48] border-blue-200 cursor-not-allowed @endif">
+                                @if($field->name === 'jumlah_hari')
+                                    <div class="flex items-center space-x-1.5 mt-1 text-[11px] text-blue-700 bg-blue-50/70 px-2 py-1 rounded-lg border border-blue-200">
+                                        <svg class="w-3.5 h-3.5 flex-shrink-0 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                        <span><strong>Otomatis Terhitung:</strong> Jumlah hari cuti dihitung otomatis dari rentang Tanggal Mulai s/d Tanggal Selesai (inklusif).</span>
+                                    </div>
+                                @endif
                                 @break
 
                             @case('currency')
                                 <div class="relative">
                                     <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-xs font-bold text-slate-400">Rp</span>
                                     <input type="number" name="{{ $field->name }}" 
+                                           id="field_{{ $field->name }}"
                                            value="{{ $fieldVal }}" 
                                            placeholder="{{ $field->placeholder ?: '0' }}" 
                                            {{ $field->is_required ? 'required' : '' }}
@@ -149,6 +158,7 @@
 
                             @case('date')
                                 <input type="date" name="{{ $field->name }}" 
+                                       id="field_{{ $field->name }}"
                                        value="{{ $fieldVal }}" 
                                        {{ $field->is_required ? 'required' : '' }}
                                        class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
@@ -241,6 +251,7 @@
 
                             @case('employee_selector')
                                 <select name="{{ $field->name }}" 
+                                        id="field_{{ $field->name }}"
                                         {{ $field->is_required ? 'required' : '' }}
                                         class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
                                     <option value="">-- Pilih Pegawai --</option>
@@ -250,7 +261,14 @@
                                         </option>
                                     @endforeach
                                 </select>
-                                <span class="text-[10px] text-blue-600">Terbatas pada pegawai dalam divisi Anda: {{ $user->division?->name }}</span>
+                                @if($field->name === 'pegawai_pengganti')
+                                    <div class="flex items-start space-x-1.5 mt-1.5 text-[11px] text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
+                                        <svg class="w-4 h-4 flex-shrink-0 text-amber-600 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+                                        <span><strong>Alur Persetujuan Handover:</strong> Pegawai pengganti yang dipilih wajib memeriksa dan menandatangani/menyetujui serah terima tugas (Tahap 1) terlebih dahulu sebelum diteruskan ke General Manager.</span>
+                                    </div>
+                                @else
+                                    <span class="text-[10px] text-blue-600">Terbatas pada pegawai dalam divisi Anda: {{ $user->division?->name }}</span>
+                                @endif
                                 @break
 
                             @case('department_selector')
@@ -396,4 +414,41 @@
     </form>
 
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const tglMulai = document.querySelector('input[name="tanggal_mulai"]');
+    const tglSelesai = document.querySelector('input[name="tanggal_selesai"]');
+    const jmlHari = document.querySelector('input[name="jumlah_hari"]');
+
+    function updateCalculatedDays() {
+        if (!tglMulai || !tglSelesai || !jmlHari) return;
+        const startVal = tglMulai.value;
+        const endVal = tglSelesai.value;
+
+        if (startVal && endVal) {
+            const startDate = new Date(startVal + 'T00:00:00');
+            const endDate = new Date(endVal + 'T00:00:00');
+
+            if (endDate >= startDate) {
+                const diffTime = endDate - startDate;
+                const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24)) + 1; // Inclusive count
+                jmlHari.value = diffDays;
+            } else {
+                jmlHari.value = 0;
+            }
+        }
+    }
+
+    if (tglMulai && tglSelesai && jmlHari) {
+        tglMulai.addEventListener('change', updateCalculatedDays);
+        tglSelesai.addEventListener('change', updateCalculatedDays);
+        tglMulai.addEventListener('input', updateCalculatedDays);
+        tglSelesai.addEventListener('input', updateCalculatedDays);
+
+        // Calculate initially if dates are pre-filled
+        updateCalculatedDays();
+    }
+});
+</script>
 @endsection

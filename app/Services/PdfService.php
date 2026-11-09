@@ -180,7 +180,16 @@ class PdfService
                     $displayVal = implode(', ', $decoded);
                 }
             } else {
-                $displayVal = nl2br(htmlspecialchars((string)$val->value));
+                if (in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi']) && is_numeric($val->value)) {
+                    $empUser = User::find($val->value);
+                    if ($empUser) {
+                        $displayVal = htmlspecialchars($empUser->name . ' (' . $empUser->employee_id . ' - ' . ($empUser->position?->name ?? 'Staff') . ')');
+                    } else {
+                        $displayVal = nl2br(htmlspecialchars((string)$val->value));
+                    }
+                } else {
+                    $displayVal = nl2br(htmlspecialchars((string)$val->value));
+                }
             }
 
             $html .= "<tr>

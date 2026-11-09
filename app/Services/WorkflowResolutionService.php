@@ -42,6 +42,9 @@ class WorkflowResolutionService
             $approver = $this->findApproverForStep($stepConfig, $submitter, $submission);
 
             if (!$approver && $stepConfig->is_mandatory) {
+                if (in_array($stepConfig->approver_type, ['replacement_employee', 'pegawai_pengganti', 'form_field_employee'])) {
+                    throw new Exception("Pegawai pengganti tugas (Handover) wajib dipilih pada formulir sebelum mengajukan permohonan cuti.");
+                }
                 throw new Exception("Pejabat berwenang untuk tahapan '{$stepConfig->step_name}' belum ditentukan atau tidak aktif dalam sistem.");
             }
 
@@ -158,6 +161,7 @@ class WorkflowResolutionService
     protected function findApproverForStep(ApprovalWorkflowStep $step, User $submitter, FormSubmission $submission): ?User
     {
         return match ($step->approver_type) {
+            'replacement_employee', 'pegawai_pengganti', 'form_field_employee' => $this->findReplacementEmployeeFromSubmission($submission),
             'gm_division' => $this->findGeneralManagerForUser($submitter),
             'hcm_final' => $this->findHumanCapitalManager(),
             'department_manager' => $this->findDepartmentManagerForUser($submitter),
@@ -165,6 +169,26 @@ class WorkflowResolutionService
             'specific_user' => $step->user_id ? User::where('id', $step->user_id)->where('is_active', true)->first() : null,
             default => null,
         };
+    }
+
+    /**
+     * Dynamically resolve replacement employee chosen in form submission
+     */
+    public function findReplacementEmployeeFromSubmission(FormSubmission $submission): ?User
+    {
+        $val = $submission->values()
+            ->whereIn('field_name', ['pegawai_pengganti', 'replacement_employee', 'handover_to', 'rekan_koordinasi'])
+            ->first();
+
+        if ($val && !empty($val->value)) {
+            $identifier = trim($val->value);
+            return User::where('id', $identifier)
+                ->orWhere('employee_id', $identifier)
+                ->orWhere('username', $identifier)
+                ->first();
+        }
+
+        return null;
     }
 
     /**

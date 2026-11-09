@@ -229,7 +229,20 @@
                                             </div>
                                         @endif
                                     @else
-                                        {!! nl2br(e($val->value)) !!}
+                                        @php
+                                            $employeeUser = null;
+                                            if (in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi']) && is_numeric($val->value)) {
+                                                $employeeUser = \App\Models\User::find($val->value);
+                                            }
+                                        @endphp
+                                        @if($employeeUser)
+                                            <div class="inline-flex items-center space-x-2 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+                                                <span class="font-bold text-slate-900">{{ $employeeUser->name }}</span>
+                                                <span class="text-[11px] text-slate-500 font-mono">({{ $employeeUser->employee_id }} - {{ $employeeUser->position?->name ?? 'Pegawai' }})</span>
+                                            </div>
+                                        @else
+                                            {!! nl2br(e($val->value)) !!}
+                                        @endif
                                     @endif
                                 </td>
                             </tr>
