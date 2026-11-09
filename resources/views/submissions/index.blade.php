@@ -1,0 +1,188 @@
+@extends('layouts.app', ['breadcrumb' => 'Pengajuan Saya'])
+
+@section('content')
+<div class="space-y-6">
+
+    <!-- Header & Action -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <h1 class="text-xl font-black text-slate-900">Daftar Pengajuan Dokumen</h1>
+            <p class="text-xs text-slate-500 mt-1">Kelola dan pantau seluruh status formulir yang pernah Anda buat atau ajukan.</p>
+        </div>
+        <a href="{{ route('submissions.create') }}" 
+           class="px-5 py-2.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center space-x-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+            <span>Buat Pengajuan Baru</span>
+        </a>
+    </div>
+
+    <!-- Filter Tabs & Search Bar -->
+    <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-4">
+        <!-- Tabs -->
+        <div class="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3 text-xs font-semibold">
+            <a href="{{ route('submissions.index') }}" 
+               class="px-3.5 py-1.5 rounded-xl transition {{ empty($status) ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+                Semua Dokumen
+            </a>
+            <a href="{{ route('submissions.index', ['status' => 'draft']) }}" 
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'draft' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+                Draft
+            </a>
+            <a href="{{ route('submissions.index', ['status' => 'waiting']) }}" 
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'waiting' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+                Menunggu Approval
+            </a>
+            <a href="{{ route('submissions.index', ['status' => 'approved']) }}" 
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'approved' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+                Disetujui / Selesai
+            </a>
+            <a href="{{ route('submissions.index', ['status' => 'rejected']) }}" 
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'rejected' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+                Ditolak
+            </a>
+            <a href="{{ route('submissions.index', ['status' => 'void']) }}" 
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'void' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+                Dibatalkan (Void)
+            </a>
+        </div>
+
+        <!-- Search Form -->
+        <form method="GET" action="{{ route('submissions.index') }}" class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            @if($status)
+                <input type="hidden" name="status" value="{{ $status }}">
+            @endif
+            <div class="sm:col-span-8">
+                <input type="text" name="search" value="{{ $search }}" 
+                       placeholder="Cari berdasarkan nomor dokumen, judul, atau formulir..." 
+                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+            </div>
+            <div class="sm:col-span-4 flex items-center space-x-2">
+                <button type="submit" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl">
+                    Cari Dokumen
+                </button>
+                @if($search || $status)
+                    <a href="{{ route('submissions.index') }}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-xl">
+                        Reset Filter
+                    </a>
+                @endif
+            </div>
+        </form>
+    </div>
+
+    <!-- Table Card -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+        @if($submissions->isEmpty())
+            <div class="p-12 text-center text-xs text-slate-400">
+                <svg class="w-12 h-12 text-slate-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                <div class="text-sm font-semibold text-slate-700">Tidak ada dokumen ditemukan</div>
+                <p class="mt-1">Coba sesuaikan filter pencarian atau buat pengajuan baru.</p>
+            </div>
+        @else
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                    <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                        <tr>
+                            <th class="py-3.5 px-4">No. Dokumen & Judul</th>
+                            <th class="py-3.5 px-4">Jenis Formulir</th>
+                            <th class="py-3.5 px-4">Waktu Pengajuan (WIB)</th>
+                            <th class="py-3.5 px-4">Posisi Verifikasi Terkini</th>
+                            <th class="py-3.5 px-4">Status</th>
+                            <th class="py-3.5 px-4 text-right">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        @foreach($submissions as $sub)
+                        <tr class="hover:bg-slate-50/70 transition">
+                            <td class="py-3 px-4">
+                                <a href="{{ route('submissions.show', $sub->id) }}" class="font-bold text-slate-900 font-mono hover:text-blue-700">
+                                    {{ $sub->document_number ?? 'DRAFT (Belum Bernomor)' }}
+                                </a>
+                                <div class="text-[11px] text-slate-500 truncate max-w-sm">{{ $sub->title }}</div>
+                            </td>
+                            <td class="py-3 px-4">
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                    {{ $sub->formType->code }}
+                                </span>
+                                <div class="text-[11px] text-slate-600 mt-0.5">{{ $sub->formType->name }}</div>
+                            </td>
+                            <td class="py-3 px-4 font-mono text-[11px] text-slate-600">
+                                {{ $sub->submitted_at ? $sub->submitted_at->format('d M Y, H:i') . ' WIB' : ($sub->created_at->format('d M Y, H:i') . ' (Draft)') }}
+                            </td>
+                            <td class="py-3 px-4">
+                                @if(in_array($sub->status, ['waiting_approval', 'in_review']))
+                                    @if($sub->currentApproval)
+                                        <div class="font-semibold text-slate-800 text-[11px]">{{ $sub->currentApproval->step_name }}</div>
+                                        <div class="text-[10px] text-slate-500 font-medium">Verifier: {{ $sub->currentApproval->verifier_name }}</div>
+                                    @else
+                                        <span class="text-slate-400">Dalam antrean</span>
+                                    @endif
+                                @elseif(in_array($sub->status, ['approved', 'completed']))
+                                    <span class="text-emerald-700 font-semibold text-[11px]">Selesai (Semua Verifier Menyetujui)</span>
+                                @elseif($sub->status === 'rejected')
+                                    <span class="text-rose-600 font-semibold text-[11px]">Ditolak</span>
+                                @elseif($sub->status === 'draft')
+                                    <span class="text-slate-400 text-[11px]">Belum diajukan</span>
+                                @elseif($sub->status === 'void')
+                                    <span class="text-zinc-500 font-mono text-[11px]">Dokumen Dibatalkan</span>
+                                @endif
+                            </td>
+                            <td class="py-3 px-4">
+                                @php
+                                    $badgeClass = match($sub->status) {
+                                        'completed', 'approved' => 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                                        'waiting_approval', 'submitted' => 'bg-amber-100 text-amber-800 border-amber-200',
+                                        'in_review' => 'bg-blue-100 text-blue-800 border-blue-200',
+                                        'rejected' => 'bg-rose-100 text-rose-800 border-rose-200',
+                                        'draft' => 'bg-slate-100 text-slate-700 border-slate-200',
+                                        'void' => 'bg-zinc-200 text-zinc-700 border-zinc-300',
+                                        default => 'bg-slate-100 text-slate-700'
+                                    };
+                                    $statusLabel = match($sub->status) {
+                                        'completed', 'approved' => 'Approved / Selesai',
+                                        'waiting_approval', 'submitted' => 'Menunggu Approval',
+                                        'in_review' => 'Sedang Diverifikasi',
+                                        'rejected' => 'Ditolak',
+                                        'draft' => 'Draft',
+                                        'void' => 'Void',
+                                        default => ucfirst($sub->status)
+                                    };
+                                @endphp
+                                <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $badgeClass }}">
+                                    {{ $statusLabel }}
+                                </span>
+                            </td>
+                            <td class="py-3 px-4 text-right space-x-1.5">
+                                <a href="{{ route('submissions.show', $sub->id) }}" 
+                                   class="inline-flex items-center px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">
+                                    <span>Detail</span>
+                                </a>
+
+                                @if($sub->canBeEditedBy(auth()->user()))
+                                    <a href="{{ route('submissions.edit', $sub->id) }}" 
+                                       class="inline-flex items-center px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-lg text-xs transition">
+                                        <span>Lanjutkan Draft</span>
+                                    </a>
+                                @endif
+
+                                @if($sub->canDownloadPdf())
+                                    <a href="{{ route('submissions.pdf', $sub->id) }}" 
+                                       class="inline-flex items-center px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition">
+                                        <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                        <span>PDF</span>
+                                    </a>
+                                @endif
+                            </td>
+                        </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-4 py-3 border-t border-slate-200">
+                {{ $submissions->links() }}
+            </div>
+        @endif
+    </div>
+
+</div>
+@endsection

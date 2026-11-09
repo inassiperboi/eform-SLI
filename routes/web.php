@@ -1,0 +1,136 @@
+<?php
+
+use App\Http\Controllers\Admin\AuditTrailController;
+use App\Http\Controllers\Admin\MasterDepartmentController;
+use App\Http\Controllers\Admin\MasterDivisionController;
+use App\Http\Controllers\Admin\MasterPositionController;
+use App\Http\Controllers\Admin\MasterRoleController;
+use App\Http\Controllers\Admin\MasterUserController;
+use App\Http\Controllers\Admin\MonitoringController;
+use App\Http\Controllers\ApprovalWorkflowController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FormBuilderController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\PdfTemplateController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\SubmissionController;
+use App\Http\Controllers\VerifierController;
+use Illuminate\Support\Facades\Route;
+
+// Guest Routes
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/quick-login', [AuthController::class, 'quickLogin'])->name('quick-login');
+});
+
+// Authenticated Routes
+Route::middleware('auth')->group(function () {
+    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+    // Dashboard
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/', function () {
+        return redirect()->route('dashboard');
+    });
+
+    // Profile
+    Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
+    Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+
+    // Notification Center
+    Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::post('/notifications/{notification}/read', [NotificationController::class, 'markAsRead'])->name('notifications.read');
+    Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
+    Route::get('/api/notifications/unread-count', [NotificationController::class, 'unreadCount'])->name('notifications.unread-count');
+
+    // Submissions (Employee)
+    Route::get('/submissions', [SubmissionController::class, 'index'])->name('submissions.index');
+    Route::get('/submissions/create', [SubmissionController::class, 'create'])->name('submissions.create');
+    Route::get('/forms/{formType}/apply/{submission?}', [SubmissionController::class, 'form'])->name('forms.apply');
+    Route::post('/forms/{formType}/submit', [SubmissionController::class, 'store'])->name('forms.submit');
+    Route::get('/submissions/{submission}', [SubmissionController::class, 'show'])->name('submissions.show');
+    Route::get('/submissions/{submission}/edit', [SubmissionController::class, 'edit'])->name('submissions.edit');
+    Route::delete('/submissions/{submission}', [SubmissionController::class, 'destroy'])->name('submissions.destroy');
+    Route::get('/submissions/{submission}/pdf', [SubmissionController::class, 'downloadPdf'])->name('submissions.pdf');
+    Route::get('/submissions/{submission}/pdf-preview', [SubmissionController::class, 'streamPdf'])->name('submissions.pdf-stream');
+    Route::post('/submissions/{submission}/void', [SubmissionController::class, 'void'])->name('submissions.void');
+
+    // Verifier Menu & Actions
+    Route::prefix('verifier')->name('verifier.')->group(function () {
+        Route::get('/pending', [VerifierController::class, 'index'])->name('index');
+        Route::get('/history', [VerifierController::class, 'history'])->name('history');
+        Route::get('/{submission}/review', [VerifierController::class, 'review'])->name('review');
+        Route::post('/{submission}/approve', [VerifierController::class, 'approve'])->name('approve');
+        Route::post('/{submission}/reject', [VerifierController::class, 'reject'])->name('reject');
+    });
+
+    // Administrator Routes
+    Route::prefix('admin')->name('admin.')->group(function () {
+        // Form Builder
+        Route::get('/forms', [FormBuilderController::class, 'index'])->name('forms.index');
+        Route::get('/forms/create', [FormBuilderController::class, 'create'])->name('forms.create');
+        Route::post('/forms', [FormBuilderController::class, 'store'])->name('forms.store');
+        Route::get('/forms/{formType}/builder', [FormBuilderController::class, 'builder'])->name('forms.builder');
+        Route::put('/forms/{formType}', [FormBuilderController::class, 'update'])->name('forms.update');
+        Route::post('/forms/{formType}/fields', [FormBuilderController::class, 'storeField'])->name('forms.fields.store');
+        Route::put('/fields/{field}', [FormBuilderController::class, 'updateField'])->name('forms.fields.update');
+        Route::delete('/fields/{field}', [FormBuilderController::class, 'deleteField'])->name('forms.fields.delete');
+        Route::post('/forms/{formType}/reorder', [FormBuilderController::class, 'reorder'])->name('forms.reorder');
+        Route::get('/forms/{formType}/preview', [FormBuilderController::class, 'preview'])->name('forms.preview');
+
+        // Approval Workflows
+        Route::get('/workflows', [ApprovalWorkflowController::class, 'index'])->name('workflows.index');
+        Route::post('/workflows', [ApprovalWorkflowController::class, 'create'])->name('workflows.create');
+        Route::get('/workflows/{workflow}/edit', [ApprovalWorkflowController::class, 'edit'])->name('workflows.edit');
+        Route::put('/workflows/{workflow}', [ApprovalWorkflowController::class, 'update'])->name('workflows.update');
+        Route::post('/workflows/{workflow}/steps', [ApprovalWorkflowController::class, 'addStep'])->name('workflows.steps.store');
+        Route::delete('/workflow-steps/{step}', [ApprovalWorkflowController::class, 'deleteStep'])->name('workflows.steps.delete');
+        Route::post('/workflows/reassign', [ApprovalWorkflowController::class, 'reassign'])->name('workflows.reassign');
+
+        // PDF Template Builder
+        Route::get('/pdf-templates', [PdfTemplateController::class, 'index'])->name('pdf-templates.index');
+        Route::get('/pdf-templates/{formType}/edit', [PdfTemplateController::class, 'edit'])->name('pdf-templates.edit');
+        Route::put('/pdf-templates/{formType}', [PdfTemplateController::class, 'update'])->name('pdf-templates.update');
+        Route::get('/pdf-templates/{formType}/preview', [PdfTemplateController::class, 'preview'])->name('pdf-templates.preview');
+
+        // Master User
+        Route::resource('users', MasterUserController::class);
+        Route::post('/users/{user}/toggle', [MasterUserController::class, 'toggleStatus'])->name('users.toggle');
+
+        // Master Division
+        Route::get('/divisions', [MasterDivisionController::class, 'index'])->name('divisions.index');
+        Route::post('/divisions', [MasterDivisionController::class, 'store'])->name('divisions.store');
+        Route::put('/divisions/{division}', [MasterDivisionController::class, 'update'])->name('divisions.update');
+        Route::post('/divisions/{division}/toggle', [MasterDivisionController::class, 'toggleStatus'])->name('divisions.toggle');
+
+        // Master Department
+        Route::get('/departments', [MasterDepartmentController::class, 'index'])->name('departments.index');
+        Route::post('/departments', [MasterDepartmentController::class, 'store'])->name('departments.store');
+        Route::put('/departments/{department}', [MasterDepartmentController::class, 'update'])->name('departments.update');
+        Route::post('/departments/{department}/toggle', [MasterDepartmentController::class, 'toggleStatus'])->name('departments.toggle');
+
+        // Master Position
+        Route::get('/positions', [MasterPositionController::class, 'index'])->name('positions.index');
+        Route::post('/positions', [MasterPositionController::class, 'store'])->name('positions.store');
+        Route::put('/positions/{position}', [MasterPositionController::class, 'update'])->name('positions.update');
+        Route::post('/positions/{position}/toggle', [MasterPositionController::class, 'toggleStatus'])->name('positions.toggle');
+
+        // Roles & Permissions
+        Route::get('/roles', [MasterRoleController::class, 'index'])->name('roles.index');
+        Route::post('/roles', [MasterRoleController::class, 'store'])->name('roles.store');
+        Route::post('/roles/{role}/permissions', [MasterRoleController::class, 'updatePermissions'])->name('roles.permissions');
+
+        // Monitoring
+        Route::get('/monitoring/submissions', [MonitoringController::class, 'allSubmissions'])->name('monitoring.submissions');
+        Route::get('/monitoring/approvals', [MonitoringController::class, 'approvalMonitoring'])->name('monitoring.approvals');
+
+        // Audit Trail
+        Route::get('/audit-trail', [AuditTrailController::class, 'index'])->name('audit.index');
+
+        // Settings
+        Route::get('/settings', [MonitoringController::class, 'settings'])->name('settings.index');
+        Route::post('/settings', [MonitoringController::class, 'updateSettings'])->name('settings.update');
+    });
+});
