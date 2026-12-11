@@ -10,7 +10,7 @@
             <p class="text-xs text-slate-500 mt-1">Kelola dan pantau seluruh status formulir yang pernah Anda buat atau ajukan.</p>
         </div>
         <a href="{{ route('submissions.create') }}" 
-           class="px-5 py-2.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center space-x-2">
+           class="px-5 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center space-x-2">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
             <span>Buat Pengajuan Baru</span>
         </a>
@@ -21,27 +21,27 @@
         <!-- Tabs -->
         <div class="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3 text-xs font-semibold">
             <a href="{{ route('submissions.index') }}" 
-               class="px-3.5 py-1.5 rounded-xl transition {{ empty($status) ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+               class="px-3.5 py-1.5 rounded-xl transition {{ empty($status) ? 'bg-[#007c36] text-white shadow-xs' : 'text-slate-600 hover:bg-[#f7f5ef]' }}">
                 Semua Dokumen
             </a>
             <a href="{{ route('submissions.index', ['status' => 'draft']) }}" 
-               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'draft' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'draft' ? 'bg-[#007c36] text-white shadow-xs' : 'text-slate-600 hover:bg-[#f7f5ef]' }}">
                 Draft
             </a>
             <a href="{{ route('submissions.index', ['status' => 'waiting']) }}" 
-               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'waiting' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'waiting' ? 'bg-[#007c36] text-white shadow-xs' : 'text-slate-600 hover:bg-[#f7f5ef]' }}">
                 Menunggu Approval
             </a>
             <a href="{{ route('submissions.index', ['status' => 'approved']) }}" 
-               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'approved' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'approved' ? 'bg-[#007c36] text-white shadow-xs' : 'text-slate-600 hover:bg-[#f7f5ef]' }}">
                 Disetujui / Selesai
             </a>
             <a href="{{ route('submissions.index', ['status' => 'rejected']) }}" 
-               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'rejected' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'rejected' ? 'bg-[#007c36] text-white shadow-xs' : 'text-slate-600 hover:bg-[#f7f5ef]' }}">
                 Ditolak
             </a>
             <a href="{{ route('submissions.index', ['status' => 'void']) }}" 
-               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'void' ? 'bg-[#0f2b48] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100' }}">
+               class="px-3.5 py-1.5 rounded-xl transition {{ $status === 'void' ? 'bg-[#007c36] text-white shadow-xs' : 'text-slate-600 hover:bg-[#f7f5ef]' }}">
                 Dibatalkan (Void)
             </a>
         </div>
@@ -54,14 +54,14 @@
             <div class="sm:col-span-8">
                 <input type="text" name="search" value="{{ $search }}" 
                        placeholder="Cari berdasarkan nomor dokumen, judul, atau formulir..." 
-                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
             </div>
             <div class="sm:col-span-4 flex items-center space-x-2">
                 <button type="submit" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl">
                     Cari Dokumen
                 </button>
                 @if($search || $status)
-                    <a href="{{ route('submissions.index') }}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-xl">
+                    <a href="{{ route('submissions.index') }}" class="px-3 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-xl">
                         Reset Filter
                     </a>
                 @endif
@@ -100,13 +100,13 @@
                                 <div class="text-[11px] text-slate-500 truncate max-w-sm">{{ $sub->title }}</div>
                             </td>
                             <td class="py-3 px-4">
-                                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-[#f7f5ef] text-slate-700 border border-slate-200">
                                     {{ $sub->formType->code }}
                                 </span>
                                 <div class="text-[11px] text-slate-600 mt-0.5">{{ $sub->formType->name }}</div>
                             </td>
                             <td class="py-3 px-4 font-mono text-[11px] text-slate-600">
-                                {{ $sub->submitted_at ? $sub->submitted_at->format('d M Y, H:i') . ' WIB' : ($sub->created_at->format('d M Y, H:i') . ' (Draft)') }}
+                                {{ $sub->submitted_at ? $sub->submitted_at->format('d/m/Y H:i') . ' WIB' : ($sub->created_at->format('d/m/Y H:i') . ' (Draft)') }}
                             </td>
                             <td class="py-3 px-4">
                                 @if(in_array($sub->status, ['waiting_approval', 'in_review']))
@@ -133,9 +133,9 @@
                                         'waiting_approval', 'submitted' => 'bg-amber-100 text-amber-800 border-amber-200',
                                         'in_review' => 'bg-blue-100 text-blue-800 border-blue-200',
                                         'rejected' => 'bg-rose-100 text-rose-800 border-rose-200',
-                                        'draft' => 'bg-slate-100 text-slate-700 border-slate-200',
+                                        'draft' => 'bg-[#f7f5ef] text-slate-700 border-slate-200',
                                         'void' => 'bg-zinc-200 text-zinc-700 border-zinc-300',
-                                        default => 'bg-slate-100 text-slate-700'
+                                        default => 'bg-[#f7f5ef] text-slate-700'
                                     };
                                     $statusLabel = match($sub->status) {
                                         'completed', 'approved' => 'Approved / Selesai',
@@ -153,7 +153,7 @@
                             </td>
                             <td class="py-3 px-4 text-right space-x-1.5">
                                 <a href="{{ route('submissions.show', $sub->id) }}" 
-                                   class="inline-flex items-center px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">
+                                   class="inline-flex items-center px-2.5 py-1 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">
                                     <span>Detail</span>
                                 </a>
 

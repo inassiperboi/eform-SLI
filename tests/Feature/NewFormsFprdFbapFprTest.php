@@ -1,0 +1,344 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\FormApproval;
+use App\Models\FormSubmission;
+use App\Models\FormType;
+use App\Models\User;
+use App\Services\ApprovalService;
+use App\Services\PdfService;
+use App\Services\SubmissionService;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class NewFormsFprdFbapFprTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected User $employee;
+    protected User $rahendra;
+    protected User $gmBisnis;
+    protected User $financeManager;
+    protected User $hcm;
+    protected User $bodEndang;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(DatabaseSeeder::class);
+
+        $this->employee = User::where('username', 'rina.ds')->firstOrFail();
+        $this->rahendra = User::where('username', 'rahendra.w')->firstOrFail();
+        $this->gmBisnis = User::where('username', 'odysseus')->firstOrFail();
+        $this->financeManager = User::where('username', 'nicole.cv')->firstOrFail();
+        $this->hcm = User::where('username', 'imelda.i')->firstOrFail();
+        $this->bodEndang = User::where('username', 'lieyin')->firstOrFail();
+    }
+
+    public function test_three_new_forms_are_seeded_with_templates_and_workflows(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->first();
+        $fbap = FormType::where('code', 'FBAP')->first();
+        $fpr = FormType::where('code', 'FPR')->first();
+
+        $this->assertNotNull($fprd);
+        $this->assertEquals('FORM-FAT-001/REV1', $fprd->form_identifier);
+        $this->assertTrue($fprd->fields()->count() >= 15);
+        $this->assertNotNull($fprd->workflow);
+        $this->assertNotNull($fprd->pdfTemplate);
+
+        $this->assertNotNull($fbap);
+        $this->assertEquals('FORM-HC-026-REV02', $fbap->form_identifier);
+        $this->assertTrue($fbap->fields()->count() >= 6);
+        $this->assertNotNull($fbap->workflow);
+        $this->assertNotNull($fbap->pdfTemplate);
+
+        $this->assertNotNull($fpr);
+        $this->assertEquals('FORM-RESIGN-HC-001', $fpr->form_identifier);
+        $this->assertTrue($fpr->fields()->count() >= 4);
+        $this->assertNotNull($fpr->workflow);
+        $this->assertNotNull($fpr->pdfTemplate);
+    }
+
+    public function test_fprd_project_without_excess_skips_bod_and_renders_pdf(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+
+        $this->actingAs($this->employee)->get(route('forms.apply', $fprd->id))
+            ->assertOk()
+            ->assertSee('FORM-FAT-001/REV1')
+            ->assertSee('Form Pengajuan dan Realisasi Dana');
+
+        $submissionService = app(SubmissionService::class);
+        $submission = $submissionService->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-2026-0984',
+            'project_nama' => 'Proyek Wika Serpan',
+            'project_nilai' => '150000000',
+            'project_nama_perusahaan' => 'PT Wika',
+            'project_jabatan' => 'Site Manager',
+            'project_keperluan' => 'Koordinasi lapangan',
+            'project_lokasi' => 'Surabaya',
+            'project_nominal' => '1000000',
+            'pengajuan_tanggal' => '06/12/2026',
+            'pengajuan_nominal' => '1000000',
+            'pengajuan_rincian' => 'Jamuan makan proyek',
+            'dibayarkan_kepada' => 'Rina Dewi',
+            'transfer_bank' => 'BCA',
+            'transfer_atas_nama' => 'Rina Dewi Setyowati',
+            'transfer_no_rekening' => '1234567890',
+        ], null, 'Pengajuan Dana Proyek Wika');
+
+        $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
+        $this->assertEquals([
+            $this->gmBisnis->id,
+            $this->financeManager->id,
+            $this->hcm->id,
+        ], $approverIds);
+
+        $approvalService = app(ApprovalService::class);
+        foreach ($submission->approvals()->orderBy('step_order')->get() as $step) {
+            $approver = User::findOrFail($step->user_id);
+            $approvalService->approve($submission->fresh(), $approver, 'Disetujui.');
+        }
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+
+        $html = app(PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString('FORM PENGAJUAN DAN REALISASI DANA', $html);
+        $this->assertStringContainsString('SO-2026-0984', $html);
+        $this->assertStringContainsString('Rp 1.000.000,00', $html);
+        $this->assertStringContainsString('FORM-FAT-001/REV1', $html);
+
+        $pdfBytes = Pdf::loadHTML($html)->output();
+        $this->assertNotEmpty($pdfBytes);
+    }
+
+    public function test_fprd_non_project_and_excess_realisasi_include_bod_approval(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+
+        // Non-project overhead example matching user reference
+        $submission = $submissionService->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'NON_PROJECT',
+            'tahap_dana' => ['PENGAJUAN', 'REALISASI'],
+            'non_project_nama_perusahaan' => 'Bapak Yudi Harsono',
+            'non_project_jabatan' => 'KAM AP 5 PT SIG',
+            'non_project_keperluan' => 'Bingkisan untuk tim SIG Makassar',
+            'non_project_lokasi' => 'Sidoarjo',
+            'non_project_nominal' => '901600',
+            'pengajuan_tanggal' => '06/12/2026',
+            'pengajuan_nominal' => '901600',
+            'pengajuan_rincian' => 'Bingkisan untuk tim SIG Makassar',
+            'realisasi_tanggal' => '06/12/2026',
+            'realisasi_nominal' => '901600',
+            'realisasi_rincian' => 'Bingkisan untuk tim SIG Makassar',
+            'dibayarkan_kepada' => 'Yudi Harsono',
+            'transfer_bank' => 'BCA',
+            'transfer_atas_nama' => 'Yudi Harsono',
+            'transfer_no_rekening' => '1500631267',
+        ], null, 'Bingkisan Tim SIG Makassar');
+
+        $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
+        $this->assertEquals([
+            $this->gmBisnis->id,
+            $this->financeManager->id,
+            $this->hcm->id,
+            $this->bodEndang->id,
+        ], $approverIds);
+
+        // Also verify PROJECT with realisasi > pengajuan triggers BOD
+        $excessProj = $submissionService->submit($this->employee, $fprd, [
+            'departemen' => 'MKT',
+            'jenis_pengeluaran' => 'LAIN_LAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN', 'REALISASI'],
+            'project_nomor_so' => 'SO-2026-100',
+            'pengajuan_nominal' => '500000',
+            'realisasi_nominal' => '750000',
+            'dibayarkan_kepada' => 'Vendor A',
+            'transfer_bank' => 'Mandiri',
+            'transfer_atas_nama' => 'Vendor A',
+            'transfer_no_rekening' => '99887766',
+        ], null, 'Realisasi Melebihi Pengajuan');
+
+        $excessIds = $excessProj->approvals()->orderBy('step_order')->pluck('user_id')->all();
+        $this->assertContains($this->bodEndang->id, $excessIds);
+    }
+
+    public function test_fbap_routes_atasan_then_bod_and_renders_indonesian_narrative_and_bod_slots(): void
+    {
+        $fbap = FormType::where('code', 'FBAP')->firstOrFail();
+
+        $this->actingAs($this->rahendra)->get(route('forms.apply', $fbap->id))
+            ->assertOk()
+            ->assertSee('Form Berita Acara Penyimpangan');
+
+        $submissionService = app(SubmissionService::class);
+        $submission = $submissionService->submit($this->rahendra, $fbap, [
+            'tanggal_berita_acara' => '07/12/2026',
+            'penyimpangan_berupa' => 'Membuat surat jalan pengganti (SJ) untuk mendukung dokumen tagihan proyek Wika Serpan',
+            'penyimpangan_karena' => 'SO: 0984 Qty 1.200 ton est pengiriman habis dalam 1 bulan',
+            'seharusnya_sop' => 'SO yang sudah terbit dikirim sesuai planning dan DN diinput sesuai SJ real kiriman',
+            'solusi' => 'DN diinput sesuai dengan SJ real kiriman; SJ pengganti dibuat untuk administrasi (SJ)',
+            'cc_departemen' => 'FAT / Marketing',
+            'cc_pic' => 'P. Yosi, P. Firman, B. Nicole, B. Sherly, B. Hetty',
+        ], null, 'Berita Acara Penyimpangan Wika Serpan');
+
+        // Must route ONLY Mengetahui Atasan (GM Bisnis) -> Menyetujui BOD (Endang), WITHOUT adding HCM
+        $approvals = $submission->approvals()->orderBy('step_order')->get();
+        $this->assertCount(2, $approvals);
+        $this->assertEquals($this->gmBisnis->id, $approvals[0]->user_id);
+        $this->assertEquals($this->bodEndang->id, $approvals[1]->user_id);
+
+        $approvalService = app(ApprovalService::class);
+        $approvalService->approve($submission->fresh(), $this->gmBisnis, 'Mengetahui.');
+        $approvalService->approve($submission->fresh(), $this->bodEndang, 'Disetujui BOD.');
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+
+        $html = app(PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString('BERITA ACARA PENYIMPANGAN', $html);
+        $this->assertStringContainsString('FORM-HC-026-REV02', $html);
+        $this->assertStringContainsString('Senin', $html);
+        $this->assertStringContainsString('Desember', $html);
+        $this->assertStringContainsString('Antoni David', $html);
+        $this->assertStringContainsString('Wiwien Indarto', $html);
+        $this->assertStringContainsString('Endang Hartanti', $html);
+        $this->assertStringContainsString('[VERIFIKASI VALID]', $html);
+
+        $pdfBytes = Pdf::loadHTML($html)->output();
+        $this->assertNotEmpty($pdfBytes);
+    }
+
+    public function test_fpr_resignation_uses_hormat_saya_atasan_then_hr_and_honors_optional_level2(): void
+    {
+        $fpr = FormType::where('code', 'FPR')->firstOrFail();
+
+        $this->actingAs($this->employee)->get(route('forms.apply', $fpr->id))
+            ->assertOk()
+            ->assertSee('Form Pengunduran Diri');
+
+        $submissionService = app(SubmissionService::class);
+        $submission = $submissionService->submit($this->employee, $fpr, [
+            'tanggal_efektif_resign' => '31/12/2026',
+            'masa_kerja' => '2 Tahun 6 Bulan',
+            'alasan_pengunduran_diri' => 'Melanjutkan pendidikan dan keperluan keluarga.',
+            'catatan_serah_terima' => 'Serah terima tugas dan aset kepada rekan divisi.',
+        ], null, 'Pengunduran Diri Rina');
+
+        $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
+        $this->assertEquals([
+            $this->gmBisnis->id,
+            $this->hcm->id,
+        ], $approverIds);
+
+        $approvalService = app(ApprovalService::class);
+        $approvalService->approve($submission->fresh(), $this->gmBisnis, 'Mengetahui atasan.');
+        $approvalService->approve($submission->fresh(), $this->hcm, 'Disetujui HR.');
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+
+        $html = app(PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString('FORMULIR PENGUNDURAN DIRI KARYAWAN', $html);
+        $this->assertStringContainsString('Hormat saya,', $html);
+        $this->assertStringContainsString('RINA DEWI SETYOWATI', $html);
+        $this->assertStringContainsString('Mengetahui, Atasan', $html);
+        $this->assertStringContainsString('HR &amp; Regulatory', $html);
+        $this->assertStringContainsString('31/12/2026', $html);
+
+        $pdfBytes = Pdf::loadHTML($html)->output();
+        $this->assertNotEmpty($pdfBytes);
+
+        // Verify optional Level 2 skip on FPR omits Atasan column cleanly
+        $this->employee->forceFill(['skip_level2_approval' => true])->save();
+        $skipSub = $submissionService->submit($this->employee->fresh(), $fpr, [
+            'tanggal_efektif_resign' => '15/01/2027',
+            'alasan_pengunduran_diri' => 'Keperluan pribadi.',
+        ], null, 'Pengunduran Diri Tanpa Level 2');
+
+        $this->assertEquals([$this->hcm->id], $skipSub->approvals()->pluck('user_id')->all());
+        $skipHtml = app(PdfService::class)->renderHtml($skipSub);
+        $this->assertStringContainsString('Hormat saya,', $skipHtml);
+        $this->assertStringNotContainsString('Mengetahui, Atasan', $skipHtml);
+    }
+
+    public function test_perjalanan_dinas_supports_other_transport_option_with_textbox(): void
+    {
+        $fpd = FormType::where('code', 'FPD')->firstOrFail();
+        $fbpd = FormType::where('code', 'FBPD')->firstOrFail();
+
+        $this->actingAs($this->employee)->get(route('forms.apply', $fpd->id))
+            ->assertOk()
+            ->assertSee('Lain-lain (Sebutkan)')
+            ->assertSee('moda_transportasi_lainnya');
+
+        $this->actingAs($this->employee)->get(route('forms.apply', $fbpd->id))
+            ->assertOk()
+            ->assertSee('transportasi_lainnya');
+
+        $submissionService = app(SubmissionService::class);
+
+        // Missing text when "lainnya" is selected on FPD should throw friendly exception
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage('Harap sebutkan keterangan moda transportasi lainnya.');
+        $submissionService->submit($this->employee, $fpd, [
+            'kota_tujuan' => 'Malang',
+            'moda_transportasi' => 'lainnya',
+            'moda_transportasi_lainnya' => '',
+            'tanggal_berangkat' => '15/12/2026',
+            'tanggal_kembali' => '16/12/2026',
+            'estimasi_biaya' => '750000',
+            'maksud_tujuan' => 'Kunjungan pelanggan.',
+        ], null, 'Dinas Malang Tanpa Keterangan');
+    }
+
+    public function test_perjalanan_dinas_saves_and_renders_other_transport_text_in_pdf(): void
+    {
+        $fpd = FormType::where('code', 'FPD')->firstOrFail();
+        $fbpd = FormType::where('code', 'FBPD')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+
+        $fpdSub = $submissionService->submit($this->employee, $fpd, [
+            'kota_tujuan' => 'Malang',
+            'moda_transportasi' => 'lainnya',
+            'moda_transportasi_lainnya' => 'Travel Surabaya - Malang',
+            'tanggal_berangkat' => '15/12/2026',
+            'tanggal_kembali' => '16/12/2026',
+            'estimasi_biaya' => '750000',
+            'maksud_tujuan' => 'Kunjungan pelanggan.',
+        ], null, 'Dinas Malang Travel');
+
+        $fpdHtml = app(PdfService::class)->renderHtml($fpdSub);
+        $this->assertStringContainsString('Lain-lain (Sebutkan)', $fpdHtml);
+        $this->assertStringContainsString('Travel Surabaya - Malang', $fpdHtml);
+
+        $fbpdSub = $submissionService->submit($this->employee, $fbpd, [
+            'tempat_tujuan' => 'Lampung',
+            'uraian_tugas' => 'Koordinasi depo.',
+            'tanggal_berangkat' => '15/12/2026',
+            'jam_berangkat' => '08:00',
+            'tanggal_kembali' => '17/12/2026',
+            'jam_kembali' => '18:00',
+            'transportasi' => ['lainnya'],
+            'transportasi_lainnya' => 'Kapal Ferry Merak - Bakauheni',
+            'penginapan' => ['hotel'],
+            'passport' => 'tidak_perlu',
+        ], null, 'Biaya Dinas Lampung');
+
+        $fbpdHtml = app(PdfService::class)->renderHtml($fbpdSub);
+        $this->assertStringContainsString('Kapal Ferry Merak - Bakauheni', $fbpdHtml);
+    }
+}

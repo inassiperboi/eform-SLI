@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Admin\AnnouncementController;
+use App\Http\Controllers\Admin\AnnualLeaveController;
 use App\Http\Controllers\Admin\AuditTrailController;
 use App\Http\Controllers\Admin\MasterDepartmentController;
 use App\Http\Controllers\Admin\MasterDivisionController;
@@ -11,6 +13,7 @@ use App\Http\Controllers\ApprovalWorkflowController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FormBuilderController;
+use App\Http\Controllers\HcDocumentConfirmationController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PdfTemplateController;
 use App\Http\Controllers\ProfileController;
@@ -55,15 +58,29 @@ Route::middleware('auth')->group(function () {
     Route::delete('/submissions/{submission}', [SubmissionController::class, 'destroy'])->name('submissions.destroy');
     Route::get('/submissions/{submission}/pdf', [SubmissionController::class, 'downloadPdf'])->name('submissions.pdf');
     Route::get('/submissions/{submission}/pdf-preview', [SubmissionController::class, 'streamPdf'])->name('submissions.pdf-stream');
+    Route::get('/submissions/{submission}/attachments/{attachment}/download', [SubmissionController::class, 'downloadAttachment'])->name('submissions.attachments.download');
+    Route::get('/submissions/{submission}/attachments/{attachment}/preview', [SubmissionController::class, 'previewAttachment'])->name('submissions.attachments.preview');
     Route::post('/submissions/{submission}/void', [SubmissionController::class, 'void'])->name('submissions.void');
+    Route::post('/submissions/{submission}/send-to-hc', [HcDocumentConfirmationController::class, 'store'])->name('submissions.send-to-hc');
 
     // Verifier Menu & Actions
     Route::prefix('verifier')->name('verifier.')->group(function () {
         Route::get('/pending', [VerifierController::class, 'index'])->name('index');
+        Route::get('/handover', [VerifierController::class, 'handover'])->name('handover');
         Route::get('/history', [VerifierController::class, 'history'])->name('history');
         Route::get('/{submission}/review', [VerifierController::class, 'review'])->name('review');
         Route::post('/{submission}/approve', [VerifierController::class, 'approve'])->name('approve');
         Route::post('/{submission}/reject', [VerifierController::class, 'reject'])->name('reject');
+    });
+
+    // Announcements (Authenticated User Viewing & Dismissal)
+    Route::post('/announcements/{announcement}/dismiss', [AnnouncementController::class, 'dismiss'])->name('announcements.dismiss');
+    Route::get('/announcements/{announcement}/attachment', [AnnouncementController::class, 'attachment'])->name('announcements.attachment');
+
+    // Human Capital (HC) Document Confirmation & Checking
+    Route::prefix('hc')->name('hc.')->group(function () {
+        Route::get('/confirmations', [HcDocumentConfirmationController::class, 'index'])->name('confirmations.index');
+        Route::post('/confirmations/{confirmation}/review', [HcDocumentConfirmationController::class, 'review'])->name('confirmations.review');
     });
 
     // Administrator Routes
@@ -74,6 +91,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/forms', [FormBuilderController::class, 'store'])->name('forms.store');
         Route::get('/forms/{formType}/builder', [FormBuilderController::class, 'builder'])->name('forms.builder');
         Route::put('/forms/{formType}', [FormBuilderController::class, 'update'])->name('forms.update');
+        Route::post('/forms/{formType}/toggle', [FormBuilderController::class, 'toggleStatus'])->name('forms.toggle');
+        Route::delete('/forms/{formType}', [FormBuilderController::class, 'destroy'])->name('forms.destroy');
         Route::post('/forms/{formType}/fields', [FormBuilderController::class, 'storeField'])->name('forms.fields.store');
         Route::put('/fields/{field}', [FormBuilderController::class, 'updateField'])->name('forms.fields.update');
         Route::delete('/fields/{field}', [FormBuilderController::class, 'deleteField'])->name('forms.fields.delete');
@@ -95,9 +114,23 @@ Route::middleware('auth')->group(function () {
         Route::put('/pdf-templates/{formType}', [PdfTemplateController::class, 'update'])->name('pdf-templates.update');
         Route::get('/pdf-templates/{formType}/preview', [PdfTemplateController::class, 'preview'])->name('pdf-templates.preview');
 
+        // Announcements Management (Pengumuman Perusahaan / Departemen)
+        Route::get('/announcements', [AnnouncementController::class, 'index'])->name('announcements.index');
+        Route::post('/announcements', [AnnouncementController::class, 'store'])->name('announcements.store');
+        Route::put('/announcements/{announcement}', [AnnouncementController::class, 'update'])->name('announcements.update');
+        Route::post('/announcements/{announcement}/toggle', [AnnouncementController::class, 'toggle'])->name('announcements.toggle');
+        Route::delete('/announcements/{announcement}', [AnnouncementController::class, 'destroy'])->name('announcements.destroy');
+
         // Master User
         Route::resource('users', MasterUserController::class);
         Route::post('/users/{user}/toggle', [MasterUserController::class, 'toggleStatus'])->name('users.toggle');
+
+        // Annual Leave Management (Manajemen Cuti Tahunan Pegawai)
+        Route::get('/annual-leaves', [AnnualLeaveController::class, 'index'])->name('annual-leaves.index');
+        Route::post('/annual-leaves/adjust-global', [AnnualLeaveController::class, 'adjustGlobal'])->name('annual-leaves.adjust-global');
+        Route::post('/annual-leaves/adjust-selected', [AnnualLeaveController::class, 'adjustSelected'])->name('annual-leaves.adjust-selected');
+        Route::post('/annual-leaves/mass-holiday', [AnnualLeaveController::class, 'massHoliday'])->name('annual-leaves.mass-holiday');
+        Route::get('/annual-leaves/export', [AnnualLeaveController::class, 'export'])->name('annual-leaves.export');
 
         // Master Division
         Route::get('/divisions', [MasterDivisionController::class, 'index'])->name('divisions.index');

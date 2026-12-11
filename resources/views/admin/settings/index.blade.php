@@ -20,7 +20,7 @@
                     {{ ucwords(str_replace('_', ' ', $setting->key)) }}
                 </label>
                 <input type="text" name="{{ $setting->key }}" value="{{ old($setting->key, $setting->value) }}"
-                       class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                       class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
                 @if($setting->description)
                     <p class="text-[10px] text-slate-400 mt-0.5">{{ $setting->description }}</p>
                 @endif
@@ -28,7 +28,7 @@
             @endforeach
 
             <div class="pt-4 border-t border-slate-100 flex items-center justify-end">
-                <button type="submit" class="px-6 py-2.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl shadow-md transition">
+                <button type="submit" class="px-6 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl shadow-md transition">
                     Simpan Pengaturan
                 </button>
             </div>

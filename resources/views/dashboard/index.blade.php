@@ -4,7 +4,7 @@
 <div class="space-y-8">
 
     <!-- Welcome Banner with User Profile Summary -->
-    <div class="bg-gradient-to-r from-[#0a1d31] via-[#0f2b48] to-[#1e436a] rounded-2xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+    <div class="bg-gradient-to-r from-[#02240f] via-[#007c36] to-[#084d26] rounded-2xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
         <div class="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div class="space-y-2">
                 <div class="flex items-center space-x-2">
@@ -17,18 +17,18 @@
                     Selamat Datang, {{ auth()->user()->name }}
                 </h1>
                 <p class="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-                    Sistem Manajemen Administrasi & Persetujuan Dokumen PT Sarana Logistik Indonesia. Kelola formulir dinamis, lacak alur approval berjenjang, dan unduh dokumen resmi.
+                    Sistem Manajemen Administrasi & Persetujuan Dokumen PT Sarana Logistik Indonesia.
                 </p>
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
-                <a href="{{ route('submissions.create') }}" 
+                <a href="{{ route('submissions.create') }}"
                    class="px-5 py-2.5 bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-xl text-xs shadow-md transition flex items-center space-x-2">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
                     <span>Buat Pengajuan Baru</span>
                 </a>
                 @if(auth()->user()->isVerifier() && $pendingApprovalsCount > 0)
-                <a href="{{ route('verifier.index') }}" 
+                <a href="{{ route('verifier.index') }}"
                    class="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold rounded-xl text-xs shadow-md transition flex items-center space-x-2 animate-bounce">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                     <span>Verifikasi Menunggu ({{ $pendingApprovalsCount }})</span>
@@ -50,7 +50,7 @@
 
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
             <!-- Total Pengajuan -->
-            <a href="{{ route('submissions.index') }}" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#0f2b48] hover:shadow-md transition">
+            <a href="{{ route('submissions.index') }}" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#007c36] hover:shadow-md transition">
                 <div class="flex items-center justify-between text-slate-400 mb-3">
                     <span class="text-xs font-semibold text-slate-600">Total Pengajuan</span>
                     <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -62,10 +62,10 @@
             </a>
 
             <!-- Total Draft -->
-            <a href="{{ route('submissions.index', ['status' => 'draft']) }}" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#0f2b48] hover:shadow-md transition">
+            <a href="{{ route('submissions.index', ['status' => 'draft']) }}" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-[#007c36] hover:shadow-md transition">
                 <div class="flex items-center justify-between text-slate-400 mb-3">
                     <span class="text-xs font-semibold text-slate-600">Draft Dokumen</span>
-                    <div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
+                    <div class="w-8 h-8 rounded-lg bg-[#f7f5ef] text-slate-600 flex items-center justify-center">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                     </div>
                 </div>
@@ -166,11 +166,11 @@
                                 </span>
                             </td>
                             <td class="py-3 px-4 text-slate-600 font-mono text-[11px]">
-                                {{ $pa->received_at ? $pa->received_at->format('d M Y, H:i') . ' WIB' : '-' }}
+                                {{ $pa->received_at ? $pa->received_at->format('d/m/Y H:i') . ' WIB' : '-' }}
                             </td>
                             <td class="py-3 px-4 text-right">
-                                <a href="{{ route('verifier.review', $pa->submission_id) }}" 
-                                   class="inline-flex items-center px-3 py-1 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-semibold rounded-lg shadow-xs">
+                                <a href="{{ route('verifier.review', $pa->form_submission_id) }}"
+                                   class="inline-flex items-center px-3 py-1 bg-[#007c36] hover:bg-[#00632b] text-white font-semibold rounded-lg shadow-xs">
                                     <span>Tinjau & Verifikasi</span>
                                     <svg class="w-3.5 h-3.5 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
                                 </a>
@@ -196,10 +196,10 @@
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
             @foreach($availableForms as $form)
-            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs hover:border-[#0f2b48] hover:shadow-md transition flex flex-col justify-between group">
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs hover:border-[#007c36] hover:shadow-md transition flex flex-col justify-between group">
                 <div>
                     <div class="flex items-center justify-between mb-3">
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200">
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#f7f5ef] text-slate-700 border border-slate-200">
                             {{ $form->category }}
                         </span>
                         <span class="text-[10px] font-mono font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
@@ -207,7 +207,7 @@
                         </span>
                     </div>
 
-                    <h3 class="text-base font-bold text-slate-900 group-hover:text-[#0f2b48] transition">{{ $form->name }}</h3>
+                    <h3 class="text-base font-bold text-slate-900 group-hover:text-[#007c36] transition">{{ $form->name }}</h3>
                     <p class="text-xs text-slate-500 mt-2 line-clamp-2 leading-relaxed">
                         {{ $form->description ?: 'Formulir administrasi resmi PT Sarana Logistik Indonesia.' }}
                     </p>
@@ -215,8 +215,8 @@
 
                 <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
                     <span class="text-[11px] text-slate-400">{{ $form->fields_count }} input field</span>
-                    <a href="{{ route('forms.apply', $form->id) }}" 
-                       class="inline-flex items-center px-3 py-1.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-semibold rounded-xl shadow-xs transition">
+                    <a href="{{ route('forms.apply', $form->id) }}"
+                       class="inline-flex items-center px-3 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-semibold rounded-xl shadow-xs transition">
                         <span>Isi Formulir</span>
                         <svg class="w-3.5 h-3.5 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
                     </a>
@@ -275,9 +275,9 @@
                                             'waiting_approval', 'submitted' => 'bg-amber-100 text-amber-800 border-amber-200',
                                             'in_review' => 'bg-blue-100 text-blue-800 border-blue-200',
                                             'rejected' => 'bg-rose-100 text-rose-800 border-rose-200',
-                                            'draft' => 'bg-slate-100 text-slate-700 border-slate-200',
+                                            'draft' => 'bg-[#f7f5ef] text-slate-700 border-slate-200',
                                             'void' => 'bg-zinc-200 text-zinc-700 border-zinc-300',
-                                            default => 'bg-slate-100 text-slate-700'
+                                            default => 'bg-[#f7f5ef] text-slate-700'
                                         };
                                         $statusLabel = match($sub->status) {
                                             'completed', 'approved' => 'Approved / Selesai',
@@ -324,7 +324,7 @@
                         @foreach($recentNotifications as $notif)
                         <div class="p-3 rounded-xl border border-slate-100 hover:bg-slate-50 transition text-xs {{ $notif->is_read ? 'opacity-70' : 'bg-blue-50/40 border-blue-100 font-medium' }}">
                             <div class="flex items-center justify-between text-[10px] text-slate-400 mb-1">
-                                <span class="font-bold text-[#0f2b48]">{{ $notif->title }}</span>
+                                <span class="font-bold text-[#007c36]">{{ $notif->title }}</span>
                                 <span class="font-mono">{{ $notif->created_at->diffForHumans() }}</span>
                             </div>
                             <p class="text-slate-600 line-clamp-2 text-[11px]">{{ $notif->message }}</p>
@@ -361,7 +361,7 @@
                 <h2 class="text-lg font-bold text-slate-900 mt-1">Statistik Master Data & Monitoring Perusahaan</h2>
             </div>
             <div class="flex items-center space-x-2">
-                <a href="{{ route('admin.monitoring.submissions') }}" class="px-3 py-1.5 bg-[#0f2b48] text-white rounded-lg text-xs font-semibold hover:bg-[#1a3c63]">
+                <a href="{{ route('admin.monitoring.submissions') }}" class="px-3 py-1.5 bg-[#007c36] text-white rounded-lg text-xs font-semibold hover:bg-[#00632b]">
                     Monitoring Seluruh Dokumen
                 </a>
                 <a href="{{ route('admin.audit.index') }}" class="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-300">
@@ -428,7 +428,7 @@
                                 {{ $al->user_name }} <span class="text-[10px] text-slate-400">({{ $al->user_nip }})</span>
                             </td>
                             <td class="py-2.5 px-3">
-                                <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700">
+                                <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#f7f5ef] text-slate-700">
                                     {{ $al->action }}
                                 </span>
                             </td>

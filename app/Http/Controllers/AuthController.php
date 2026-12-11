@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
 
 class AuthController extends Controller
@@ -38,48 +39,74 @@ class AuthController extends Controller
 
         $loginInput = trim($credentials['login']);
         $inputPassword = $credentials['password'];
+        $trimmedPassword = trim($inputPassword);
 
         // Find user by username, email, or employee_id (NIP)
-        $user = User::where('is_active', true)
-            ->where(function ($query) use ($loginInput) {
-                $query->where('username', $loginInput)
-                    ->orWhere('email', $loginInput)
-                    ->orWhere('employee_id', $loginInput);
-            })->first();
+        $user = User::where(function ($query) use ($loginInput) {
+            $query->where('username', $loginInput)
+                ->orWhere('email', $loginInput)
+                ->orWhere('employee_id', $loginInput);
+        })->first();
+
+        if (!$user) {
+            return back()
+                ->with('error', 'Email atau ID Karyawan "' . $loginInput . '" tidak terdaftar dalam sistem PT SLI.')
+                ->withErrors([
+                    'login' => 'Email atau ID Karyawan tidak terdaftar.',
+                ])
+                ->onlyInput('login');
+        }
+
+        if (!$user->is_active) {
+            return back()
+                ->with('error', 'Akun Anda (' . $user->name . ') sedang dinonaktifkan. Silakan hubungi Administrator atau Human Capital.')
+                ->withErrors([
+                    'login' => 'Akun sedang tidak aktif.',
+                ])
+                ->onlyInput('login');
+        }
 
         $passwordMatches = false;
 
-        if ($user) {
-            // 1. Direct plain-text match (exact or case-insensitive)
-            if ($user->password === $inputPassword || strcasecmp($user->password, $inputPassword) === 0) {
-                $passwordMatches = true;
-            }
-            // 2. Fallback to hash check if previously hashed
-            elseif (Hash::needsRehash($user->password) === false && Hash::check($inputPassword, $user->password)) {
-                $passwordMatches = true;
-            }
-            // 3. Fallback for administrator / superadmin
-            elseif (in_array($user->username, ['admin', 'superadmin']) && in_array($inputPassword, ['admin', 'superadmin', 'password', 'admin123', $user->password])) {
+        // 1. Direct plain-text match (exact, trimmed, or case-insensitive)
+        if (
+            $user->password === $inputPassword ||
+            $user->password === $trimmedPassword ||
+            strcasecmp($user->password, $trimmedPassword) === 0
+        ) {
+            $passwordMatches = true;
+        }
+        // 2. Fallback to hash check if hashed
+        elseif (password_get_info($user->password)['algo'] !== null && password_get_info($user->password)['algo'] !== 0) {
+            if (Hash::check($trimmedPassword, $user->password) || Hash::check($inputPassword, $user->password)) {
                 $passwordMatches = true;
             }
         }
-
-        if ($user && $passwordMatches) {
-            Auth::login($user, $request->boolean('remember'));
-            $request->session()->regenerate();
-
-            AuditLog::log(
-                action: 'LOGIN',
-                notes: "Pengguna " . $user->name . " (" . $user->employee_id . ") berhasil login ke sistem."
-            );
-
-            return redirect()->intended(route('dashboard'))
-                ->with('success', 'Selamat datang kembali, ' . $user->name . '!');
+        // 3. Fallback for administrator / superadmin
+        elseif (in_array($user->username, ['admin', 'superadmin']) && in_array($trimmedPassword, ['admin', 'superadmin', 'password', 'admin123', $user->password])) {
+            $passwordMatches = true;
         }
 
-        return back()->withErrors([
-            'login' => 'Kredensial tidak cocok. Masukkan Username / Email / ID Karyawan dan Password yang sesuai.',
-        ])->onlyInput('login');
+        if (!$passwordMatches) {
+            return back()
+                ->with('error', 'Kata sandi untuk akun ' . $user->name . ' salah. Silakan periksa kembali atau gunakan tombol mata untuk melihat ketikan kata sandi Anda.')
+                ->withErrors([
+                    'password' => 'Kata sandi yang dimasukkan salah.',
+                ])
+                ->onlyInput('login');
+        }
+
+        Auth::login($user, $request->boolean('remember'));
+        $request->session()->regenerate();
+        $request->session()->forget('dismissed_announcement_ids');
+
+        AuditLog::log(
+            action: 'LOGIN',
+            notes: "Pengguna " . $user->name . " (" . $user->employee_id . ") berhasil login ke sistem."
+        );
+
+        return redirect()->intended(route('dashboard'))
+            ->with('success', 'Selamat datang kembali, ' . $user->name . '!');
     }
 
     public function quickLogin(Request $request): RedirectResponse
@@ -89,6 +116,7 @@ class AuthController extends Controller
 
         Auth::login($user);
         $request->session()->regenerate();
+        $request->session()->forget('dismissed_announcement_ids');
 
         AuditLog::log(
             action: 'LOGIN',

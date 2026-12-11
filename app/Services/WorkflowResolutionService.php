@@ -39,6 +39,14 @@ class WorkflowResolutionService
         $order = 1;
 
         foreach ($workflow->steps as $stepConfig) {
+            // Respect per-employee optional skip configuration for Stage 2 and Stage 3
+            if ($stepConfig->approver_type === 'gm_division' && $submitter->skip_level2_approval) {
+                continue;
+            }
+            if ($stepConfig->approver_type === 'hcm_final' && $submitter->skip_level3_approval) {
+                continue;
+            }
+
             $approver = $this->findApproverForStep($stepConfig, $submitter, $submission);
 
             if (!$approver && $stepConfig->is_mandatory) {
@@ -49,9 +57,19 @@ class WorkflowResolutionService
             }
 
             if ($approver) {
+                // Avoid duplicate consecutive/existing step for conditional BOD when Level 2 already routed to the exact same BOD
+                if ($stepConfig->approver_type === 'bod_fprd_conditional') {
+                    $alreadyIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $approver->id);
+                    if ($alreadyIncluded) {
+                        continue;
+                    }
+                }
+
+                $stepName = $this->resolveStepDisplayName($stepConfig->approver_type, $stepConfig->step_name, $approver);
+
                 $steps[] = [
                     'step_order' => $order++,
-                    'step_name' => $stepConfig->step_name,
+                    'step_name' => $stepName,
                     'user_id' => $approver->id,
                     'verifier_name' => $approver->name,
                     'verifier_employee_id' => $approver->employee_id ?? 'N/A',
@@ -62,33 +80,39 @@ class WorkflowResolutionService
             }
         }
 
-        // Ensure Human Capital Manager is present as final approval if specified in rules
-        $hasHcmFinal = false;
-        $hcm = $this->findHumanCapitalManager();
+        // Append Level 3 / Final Approval only if Level 3 is not skipped and workflow has no explicit final approval (HCM or BOD Final)
+        $workflowHasBodFinal = $workflow->steps->contains('approver_type', 'bod_final');
+        if (!$submitter->skip_level3_approval && !$workflowHasBodFinal) {
+            $hasFinalApproval = false;
+            $level3Approver = $this->resolveLevel3Approver($submitter);
 
-        foreach ($steps as $s) {
-            if (
-                str_contains(strtolower($s['verifier_position']), 'human capital') ||
-                str_contains(strtolower($s['step_name']), 'human capital') ||
-                str_contains(strtolower($s['step_name']), 'hcm') ||
-                ($hcm && $s['user_id'] === $hcm->id)
-            ) {
-                $hasHcmFinal = true;
-                break;
+            foreach ($steps as $s) {
+                $stepNameLower = strtolower($s['step_name']);
+                $posLower = strtolower($s['verifier_position']);
+                if (
+                    str_contains($posLower, 'human capital') ||
+                    str_contains($stepNameLower, 'human capital') ||
+                    str_contains($stepNameLower, 'hcm') ||
+                    str_contains($stepNameLower, 'final approval') ||
+                    str_contains($stepNameLower, 'level 3')
+                ) {
+                    $hasFinalApproval = true;
+                    break;
+                }
             }
-        }
 
-        if (!$hasHcmFinal && $hcm) {
-            $steps[] = [
-                'step_order' => $order++,
-                'step_name' => 'Final Approval Human Capital Manager',
-                'user_id' => $hcm->id,
-                'verifier_name' => $hcm->name,
-                'verifier_employee_id' => $hcm->employee_id ?? 'N/A',
-                'verifier_position' => $hcm->position?->name ?? 'Human Capital Manager',
-                'verifier_division' => $hcm->division?->name ?? 'Human Capital',
-                'status' => FormApproval::STATUS_PENDING,
-            ];
+            if (!$hasFinalApproval && $level3Approver) {
+                $steps[] = [
+                    'step_order' => $order++,
+                    'step_name' => $this->resolveStepDisplayName('hcm_final', 'Final Approval Human Capital Manager', $level3Approver),
+                    'user_id' => $level3Approver->id,
+                    'verifier_name' => $level3Approver->name,
+                    'verifier_employee_id' => $level3Approver->employee_id ?? 'N/A',
+                    'verifier_position' => $level3Approver->position?->name ?? 'Human Capital Manager',
+                    'verifier_division' => $level3Approver->division?->name ?? 'Human Capital',
+                    'status' => FormApproval::STATUS_PENDING,
+                ];
+            }
         }
 
         return $steps;
@@ -96,8 +120,8 @@ class WorkflowResolutionService
 
     /**
      * Default SLI Workflow:
-     * 1. General Manager (Auto from submitter's division)
-     * 2. Human Capital Manager (Mandatory Final)
+     * 1. Level 2 Approver (Configurable per employee: GM Divisi / BOD / Optional)
+     * 2. Level 3 Final Approver (Configurable per employee: HCM / Optional)
      */
     protected function resolveDefaultSliWorkflow(FormSubmission $submission): array
     {
@@ -105,38 +129,50 @@ class WorkflowResolutionService
         $steps = [];
         $order = 1;
 
-        // Step 1: General Manager of Submitter's Division
-        $gm = $this->findGeneralManagerForUser($submitter);
-        if ($gm && $gm->id !== $submitter->id) {
-            $steps[] = [
-                'step_order' => $order++,
-                'step_name' => 'Persetujuan General Manager (' . ($gm->division?->name ?? 'Divisi') . ')',
-                'user_id' => $gm->id,
-                'verifier_name' => $gm->name,
-                'verifier_employee_id' => $gm->employee_id ?? 'N/A',
-                'verifier_position' => $gm->position?->name ?? 'General Manager',
-                'verifier_division' => $gm->division?->name ?? 'Divisi Terkait',
-                'status' => FormApproval::STATUS_PENDING,
-            ];
+        // Step 1: Level 2 Approver (GM Divisi / BOD / Custom) unless skipped
+        if (!$submitter->skip_level2_approval) {
+            $level2Approver = $this->resolveLevel2Approver($submitter);
+            if ($level2Approver && $level2Approver->id !== $submitter->id) {
+                $steps[] = [
+                    'step_order' => $order++,
+                    'step_name' => $this->resolveStepDisplayName(
+                        'gm_division',
+                        'Persetujuan General Manager (' . ($level2Approver->division?->name ?? 'Divisi') . ')',
+                        $level2Approver
+                    ),
+                    'user_id' => $level2Approver->id,
+                    'verifier_name' => $level2Approver->name,
+                    'verifier_employee_id' => $level2Approver->employee_id ?? 'N/A',
+                    'verifier_position' => $level2Approver->position?->name ?? 'General Manager',
+                    'verifier_division' => $level2Approver->division?->name ?? 'Divisi Terkait',
+                    'status' => FormApproval::STATUS_PENDING,
+                ];
+            }
         }
 
-        // Step 2: Human Capital Manager (Mandatory Final Approval)
-        $hcm = $this->findHumanCapitalManager();
-        if ($hcm) {
-            $steps[] = [
-                'step_order' => $order++,
-                'step_name' => 'Final Approval Human Capital Manager',
-                'user_id' => $hcm->id,
-                'verifier_name' => $hcm->name,
-                'verifier_employee_id' => $hcm->employee_id ?? 'N/A',
-                'verifier_position' => $hcm->position?->name ?? 'Human Capital Manager',
-                'verifier_division' => $hcm->division?->name ?? 'Human Capital',
-                'status' => FormApproval::STATUS_PENDING,
-            ];
+        // Step 2: Level 3 Final Approval (HCM / Custom) unless skipped
+        if (!$submitter->skip_level3_approval) {
+            $level3Approver = $this->resolveLevel3Approver($submitter);
+            if ($level3Approver) {
+                $steps[] = [
+                    'step_order' => $order++,
+                    'step_name' => $this->resolveStepDisplayName(
+                        'hcm_final',
+                        'Final Approval Human Capital Manager',
+                        $level3Approver
+                    ),
+                    'user_id' => $level3Approver->id,
+                    'verifier_name' => $level3Approver->name,
+                    'verifier_employee_id' => $level3Approver->employee_id ?? 'N/A',
+                    'verifier_position' => $level3Approver->position?->name ?? 'Human Capital Manager',
+                    'verifier_division' => $level3Approver->division?->name ?? 'Human Capital',
+                    'status' => FormApproval::STATUS_PENDING,
+                ];
+            }
         }
 
-        if (empty($steps)) {
-            // Fallback to active administrator if neither GM nor HCM exists in seed
+        if (empty($steps) && !($submitter->skip_level2_approval && $submitter->skip_level3_approval)) {
+            // Fallback to active administrator only when steps were not intentionally skipped
             $admin = User::whereHas('roles', function ($q) {
                 $q->whereIn('name', ['Super Administrator', 'Administrator']);
             })->where('is_active', true)->first();
@@ -162,13 +198,168 @@ class WorkflowResolutionService
     {
         return match ($step->approver_type) {
             'replacement_employee', 'pegawai_pengganti', 'form_field_employee' => $this->findReplacementEmployeeFromSubmission($submission),
-            'gm_division' => $this->findGeneralManagerForUser($submitter),
-            'hcm_final' => $this->findHumanCapitalManager(),
+            'gm_division' => $this->resolveLevel2Approver($submitter),
+            'hcm_final' => $this->resolveLevel3Approver($submitter),
+            'finance_manager' => $this->findFinanceManager(),
+            'bod_final' => $this->findBodApprover($submitter),
+            'bod_fprd_conditional' => $this->resolveFprdConditionalBod($submitter, $submission),
             'department_manager' => $this->findDepartmentManagerForUser($submitter),
             'specific_position' => $this->findByPositionAndDivision($step->position_id, $step->division_id ?? $submitter->division_id),
             'specific_user' => $step->user_id ? User::where('id', $step->user_id)->where('is_active', true)->first() : null,
             default => null,
         };
+    }
+
+    /**
+     * Resolve BOD approver for FPRD when category is NON_PROJECT or realisasi > pengajuan.
+     */
+    protected function resolveFprdConditionalBod(User $submitter, FormSubmission $submission): ?User
+    {
+        $submission->loadMissing('values');
+        $kategori = strtoupper(trim((string) ($submission->getValue('kategori_biaya') ?? '')));
+        $pengajuanNominal = FormSubmission::parseNumericValue($submission->getValue('pengajuan_nominal') ?? 0);
+        $realisasiNominal = FormSubmission::parseNumericValue($submission->getValue('realisasi_nominal') ?? 0);
+
+        $requiresBod = ($kategori === 'NON_PROJECT') || ($realisasiNominal > $pengajuanNominal);
+
+        if (!$requiresBod) {
+            return null;
+        }
+
+        return $this->findBodApprover($submitter);
+    }
+
+    /**
+     * Format descriptive step name while preserving stage identity for timeline and PDF signatures.
+     */
+    protected function resolveStepDisplayName(string $approverType, string $configuredStepName, User $approver): string
+    {
+        $posName = $approver->position?->name ?? 'Pejabat Penyetuju';
+        $posLower = strtolower($posName);
+
+        if ($approverType === 'gm_division') {
+            if (str_contains($posLower, 'general manager')) {
+                return $configuredStepName;
+            }
+
+            if (str_contains($posLower, 'direktur') || str_contains(strtolower((string) ($approver->division?->name ?? '')), 'direksi')) {
+                return "Persetujuan Atasan Level 2 - BOD ({$posName})";
+            }
+
+            return "Persetujuan Atasan Level 2 ({$posName})";
+        }
+
+        if ($approverType === 'hcm_final') {
+            if (
+                $approver->employee_id === '301031' ||
+                str_contains($posLower, 'human capital') ||
+                str_contains($posLower, 'hr')
+            ) {
+                return $configuredStepName;
+            }
+
+            return "Final Approval Level 3 ({$posName})";
+        }
+
+        return $configuredStepName;
+    }
+
+    /**
+     * Resolve Stage 2 approver (Atasan / GM / BOD) honoring per-employee configuration and optional skip.
+     */
+    public function resolveLevel2Approver(User $submitter): ?User
+    {
+        if ($submitter->skip_level2_approval) {
+            return null;
+        }
+
+        if ($submitter->approver_level2_id) {
+            $configured = User::with(['position', 'division'])
+                ->where('id', $submitter->approver_level2_id)
+                ->where('is_active', true)
+                ->first();
+
+            if ($configured && $configured->id !== $submitter->id) {
+                return $configured;
+            }
+        }
+
+        // Backward-compatible automatic resolution for unconfigured or factory users
+        $posLower = strtolower((string) ($submitter->position?->name ?? ''));
+        $usernameLower = strtolower((string) ($submitter->username ?? ''));
+        $empIdUpper = strtoupper((string) ($submitter->employee_id ?? ''));
+
+        $requiresBod = str_contains($posLower, 'general manager')
+            || in_array($usernameLower, ['nuronkarimatun', 'charina.ga', 'imelda.i'], true)
+            || in_array($empIdUpper, ['301004', '301028', '301031'], true);
+
+        if ($requiresBod) {
+            $bod = $this->findBodApprover($submitter);
+            if ($bod) {
+                return $bod;
+            }
+        }
+
+        $gm = $this->findGeneralManagerForUser($submitter);
+        if ($gm && $gm->id === $submitter->id) {
+            return $this->findBodApprover($submitter);
+        }
+
+        return $gm;
+    }
+
+    /**
+     * Resolve Stage 3 final approver (HCM / Direksi / Custom) honoring per-employee configuration and optional skip.
+     */
+    public function resolveLevel3Approver(User $submitter): ?User
+    {
+        if ($submitter->skip_level3_approval) {
+            return null;
+        }
+
+        if ($submitter->approver_level3_id) {
+            $configured = User::with(['position', 'division'])
+                ->where('id', $submitter->approver_level3_id)
+                ->where('is_active', true)
+                ->first();
+
+            if ($configured) {
+                return $configured;
+            }
+        }
+
+        return $this->findHumanCapitalManager();
+    }
+
+    /**
+     * Find default active Board of Directors approver (Endang Hartanti / Direksi).
+     */
+    public function findBodApprover(?User $excludeUser = null): ?User
+    {
+        $query = User::with(['position', 'division'])->where('is_active', true);
+        if ($excludeUser) {
+            $query->where('id', '!=', $excludeUser->id);
+        }
+
+        $primary = (clone $query)
+            ->where(function ($q) {
+                $q->where('username', 'lieyin')
+                    ->orWhere('employee_id', '101003');
+            })->first();
+
+        if ($primary) {
+            return $primary;
+        }
+
+        return (clone $query)
+            ->where(function ($q) {
+                $q->whereHas('position', function ($pq) {
+                    $pq->where('level', '>=', 7)
+                        ->orWhere('name', 'like', '%Direktur%');
+                })->orWhereHas('division', function ($dq) {
+                    $dq->where('name', 'like', '%Direksi%');
+                });
+            })->first();
     }
 
     /**
@@ -224,36 +415,80 @@ class WorkflowResolutionService
     }
 
     /**
-     * Find active Human Capital Manager
+     * Find active Human Capital Manager / HR Manager (Imelda Ingkiriwang)
      */
     public function findHumanCapitalManager(): ?User
     {
-        // 1. Primary: Exact Human Capital Manager
+        // 1. Primary: Imelda Ingkiriwang (HR Manager - SLI)
         $hcm = User::where('is_active', true)
-            ->whereHas('position', function ($q) {
-                $q->where('name', 'like', '%Human Capital Manager%')
-                    ->orWhere('name', 'like', '%HCM%')
-                    ->orWhere('name', 'like', '%HR Manager%');
+            ->where(function ($q) {
+                $q->where('employee_id', '301031')
+                    ->orWhere('name', 'like', '%IMELDA INGKIRIWANG%');
             })->first();
 
         if ($hcm) {
             return $hcm;
         }
 
-        // 2. Representative: Human Capital Staff / Officer (e.g. Rani Andri Permatasari)
+        // 2. Position match: HR Manager / Human Capital Manager
+        $hcm = User::where('is_active', true)
+            ->whereHas('position', function ($q) {
+                $q->where('name', 'like', '%HR Manager%')
+                    ->orWhere('name', 'like', '%Human Capital Manager%')
+                    ->orWhere('name', 'like', '%HCM%');
+            })->first();
+
+        if ($hcm) {
+            return $hcm;
+        }
+
+        // 3. Representative: Human Capital Staff / Officer
         $hcStaff = User::where('is_active', true)
             ->whereHas('position', function ($q) {
-                $q->where('name', 'like', '%Human Capital%');
+                $q->where('name', 'like', '%Human Capital%')
+                    ->orWhere('name', 'like', '%HR%');
             })->first();
 
         if ($hcStaff) {
             return $hcStaff;
         }
 
-        // 3. Fallback: Super Administrator / Administrator
+        // 4. Fallback: Super Administrator / Administrator
         return User::where('is_active', true)
             ->whereHas('roles', function ($q) {
                 $q->whereIn('name', ['Super Administrator', 'Administrator']);
+            })->first();
+    }
+
+    /**
+     * Find active Finance / FAT Manager (Nicole Christia Verena)
+     */
+    public function findFinanceManager(): ?User
+    {
+        $fatManager = User::where('is_active', true)
+            ->where(function ($q) {
+                $q->where('employee_id', '301017')
+                    ->orWhere('username', 'nicole.cv')
+                    ->orWhere('name', 'like', '%NICOLE CHRISTIA VERENA%');
+            })->first();
+
+        if ($fatManager) {
+            return $fatManager;
+        }
+
+        $fatManager = User::where('is_active', true)
+            ->whereHas('position', function ($q) {
+                $q->where('name', 'like', '%FAT Manager%')
+                    ->orWhere('name', 'like', '%Finance Manager%');
+            })->first();
+
+        if ($fatManager) {
+            return $fatManager;
+        }
+
+        return User::where('is_active', true)
+            ->whereHas('position', function ($q) {
+                $q->where('name', 'like', '%General Manager FAT%');
             })->first();
     }
 

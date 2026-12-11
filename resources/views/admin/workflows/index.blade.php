@@ -43,10 +43,10 @@
     <!-- Workflows List Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         @foreach($workflows as $wf)
-        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs hover:border-[#0f2b48] hover:shadow-md transition flex flex-col justify-between group">
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs hover:border-[#007c36] hover:shadow-md transition flex flex-col justify-between group">
             <div>
                 <div class="flex items-center justify-between mb-3">
-                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 font-mono">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#f7f5ef] text-slate-700 font-mono">
                         {{ $wf->formType->code }}
                     </span>
                     <span class="text-xs font-semibold {{ $wf->is_active ? 'text-emerald-600' : 'text-slate-400' }}">
@@ -54,7 +54,7 @@
                     </span>
                 </div>
 
-                <h3 class="text-base font-bold text-slate-900 group-hover:text-[#0f2b48] transition">{{ $wf->name }}</h3>
+                <h3 class="text-base font-bold text-slate-900 group-hover:text-[#007c36] transition">{{ $wf->name }}</h3>
                 <div class="text-[11px] text-blue-600 font-semibold mt-0.5">{{ $wf->formType->name }}</div>
                 <p class="text-xs text-slate-500 mt-2 line-clamp-2 leading-relaxed">
                     {{ $wf->description ?: 'Alur persetujuan resmi dokumen internal.' }}
@@ -77,7 +77,7 @@
             <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
                 <span class="text-xs text-slate-400">Total: {{ $wf->steps->count() }} Tahapan</span>
                 <a href="{{ route('admin.workflows.edit', $wf->id) }}" 
-                   class="px-4 py-1.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-bold rounded-xl shadow-xs transition">
+                   class="px-4 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-xs transition">
                     Konfigurasi Tahap &rarr;
                 </a>
             </div>

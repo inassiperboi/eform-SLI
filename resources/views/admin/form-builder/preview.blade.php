@@ -51,10 +51,74 @@
                         <select disabled class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400">
                             <option>-- Pilih {{ $f->label }} --</option>
                         </select>
+                    @elseif($f->type === 'date')
+                        <input type="text" disabled class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400 font-mono" placeholder="{{ $f->placeholder ?: 'dd/mm/yyyy' }}">
+                    @elseif($f->type === 'date_range')
+                        <div class="grid grid-cols-2 gap-2">
+                            <input type="text" disabled class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400 font-mono" placeholder="dd/mm/yyyy">
+                            <input type="text" disabled class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400 font-mono" placeholder="dd/mm/yyyy">
+                        </div>
+                    @elseif($f->type === 'time')
+                        <div class="relative flex items-center" data-time24-picker>
+                            <input type="text" disabled class="w-full pl-3 pr-10 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400 font-mono" placeholder="HH:mm (24 jam)">
+                            <span class="absolute right-3 text-[10px] font-semibold text-slate-400">24J</span>
+                        </div>
                     @elseif($f->type === 'currency')
                         <div class="relative">
                             <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-xs font-bold text-slate-400">Rp</span>
-                            <input type="text" disabled class="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400" placeholder="0">
+                            <input type="text" disabled class="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400 font-mono" placeholder="0,00">
+                        </div>
+                    @elseif($f->type === 'table_repeater')
+                        @php
+                            $previewCols = is_array($f->repeater_columns) && !empty($f->repeater_columns)
+                                ? $f->repeater_columns
+                                : [['name' => 'item', 'label' => 'Keterangan', 'type' => 'text']];
+                            $hasCurrencyPreview = false;
+                            foreach ($previewCols as $pc) {
+                                if (($pc['type'] ?? '') === 'currency' || in_array($pc['name'] ?? '', ['nominal', 'biaya', 'subtotal'], true)) {
+                                    $hasCurrencyPreview = true;
+                                    break;
+                                }
+                            }
+                        @endphp
+                        <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/70">
+                            <table class="w-full text-left text-[11px]">
+                                <thead class="bg-[#f7f5ef] text-slate-600 font-bold border-b border-slate-200">
+                                    <tr>
+                                        <th class="py-1.5 px-2.5 w-8 text-center">#</th>
+                                        @foreach($previewCols as $pc)
+                                            <th class="py-1.5 px-2.5">{{ $pc['label'] ?? $pc['name'] }}</th>
+                                        @endforeach
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td class="py-2 px-2.5 text-center text-slate-400">1</td>
+                                        @foreach($previewCols as $pc)
+                                            <td class="py-2 px-2.5 text-slate-400 font-mono">
+                                                @if(($pc['type'] ?? '') === 'currency')
+                                                    Rp 0,00
+                                                @elseif(($pc['type'] ?? '') === 'date')
+                                                    dd/mm/yyyy
+                                                @elseif(($pc['type'] ?? '') === 'time')
+                                                    HH:mm
+                                                @else
+                                                    ...
+                                                @endif
+                                            </td>
+                                        @endforeach
+                                    </tr>
+                                </tbody>
+                                @if($hasCurrencyPreview)
+                                    <tfoot class="bg-emerald-50/60 border-t border-emerald-200 text-[10px]">
+                                        <tr>
+                                            <td colspan="{{ count($previewCols) + 1 }}" class="py-1.5 px-2.5 text-right font-bold text-[#007c36]">
+                                                Subtotal Otomatis: Rp 0,00 &bull; Terbilang: Nol Rupiah
+                                            </td>
+                                        </tr>
+                                    </tfoot>
+                                @endif
+                            </table>
                         </div>
                     @else
                         <input type="text" disabled class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-400" placeholder="{{ $f->placeholder }}">

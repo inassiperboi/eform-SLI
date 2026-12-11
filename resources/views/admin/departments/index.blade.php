@@ -14,7 +14,7 @@
             <p class="text-xs text-slate-500 mt-1">Departemen terikat ke divisi induk dan digunakan dalam penentuan manajer departemen.</p>
         </div>
 
-        <button @click="addModal = true" class="px-5 py-2.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center space-x-2">
+        <button @click="addModal = true" class="px-5 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center space-x-2">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
             <span>Tambah Departemen Baru</span>
         </button>
@@ -94,20 +94,20 @@
                 <div>
                     <label class="block font-semibold text-slate-700 mb-1">Kode Departemen <span class="text-rose-500">*</span></label>
                     <input type="text" name="code" required placeholder="Contoh: DEP-WH, DEP-ACC"
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
                 </div>
 
                 <div>
                     <label class="block font-semibold text-slate-700 mb-1">Nama Departemen <span class="text-rose-500">*</span></label>
                     <input type="text" name="name" required placeholder="Contoh: Departemen Pergudangan / Warehousing"
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
                 </div>
 
                 <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
-                    <button type="button" @click="addModal = false" class="px-4 py-2 bg-slate-100 text-slate-700 font-semibold rounded-xl">
+                    <button type="button" @click="addModal = false" class="px-4 py-2 bg-[#f7f5ef] text-slate-700 font-semibold rounded-xl">
                         Batal
                     </button>
-                    <button type="submit" class="px-5 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl shadow-xs">
+                    <button type="submit" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl shadow-xs">
                         Simpan Departemen
                     </button>
                 </div>

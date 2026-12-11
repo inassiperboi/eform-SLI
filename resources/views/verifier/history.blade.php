@@ -9,7 +9,7 @@
             <p class="text-xs text-slate-500 mt-1">Daftar dokumen yang telah Anda setujui atau tolak beserta jejak waktu dan catatan.</p>
         </div>
 
-        <a href="{{ route('verifier.index') }}" class="px-4 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white rounded-xl text-xs font-semibold shadow-xs">
+        <a href="{{ route('verifier.index') }}" class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white rounded-xl text-xs font-semibold shadow-xs">
             &larr; Kembali ke Antrean Menunggu
         </a>
     </div>
@@ -20,13 +20,13 @@
             <div class="flex-1">
                 <input type="text" name="search" value="{{ $search }}" 
                        placeholder="Cari berdasarkan nomor dokumen atau perihal..." 
-                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
             </div>
             <button type="submit" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl">
                 Cari
             </button>
             @if($search)
-                <a href="{{ route('verifier.history') }}" class="px-3 py-2 bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl">
+                <a href="{{ route('verifier.history') }}" class="px-3 py-2 bg-[#f7f5ef] text-slate-600 text-xs font-semibold rounded-xl">
                     Reset
                 </a>
             @endif
@@ -57,7 +57,7 @@
                         @foreach($reviewedApprovals as $ra)
                         <tr class="hover:bg-slate-50 transition">
                             <td class="py-3 px-4">
-                                <a href="{{ route('submissions.show', $ra->submission_id) }}" class="font-bold text-slate-900 font-mono hover:text-blue-700">
+                                <a href="{{ route('submissions.show', $ra->form_submission_id) }}" class="font-bold text-slate-900 font-mono hover:text-[#007c36]">
                                     {{ $ra->submission->document_number }}
                                 </a>
                                 <div class="text-[11px] text-slate-500 truncate max-w-sm">{{ $ra->submission->title }}</div>
@@ -78,13 +78,13 @@
                                 @endif
                             </td>
                             <td class="py-3 px-4 font-mono text-[11px] text-slate-600">
-                                {{ $ra->decided_at ? $ra->decided_at->format('d M Y, H:i:s') . ' WIB' : '-' }}
+                                {{ $ra->decided_at ? $ra->decided_at->format('d/m/Y H:i:s') . ' WIB' : '-' }}
                             </td>
                             <td class="py-3 px-4 text-slate-600 truncate max-w-xs">
                                 {{ $ra->notes ?: ($ra->rejection_reason ?: '-') }}
                             </td>
                             <td class="py-3 px-4 text-right">
-                                <a href="{{ route('submissions.show', $ra->submission_id) }}" class="text-blue-600 hover:text-blue-800 font-bold">
+                                <a href="{{ route('submissions.show', $ra->form_submission_id) }}" class="text-[#007c36] hover:text-[#00632b] font-bold">
                                     Lihat &rarr;
                                 </a>
                             </td>

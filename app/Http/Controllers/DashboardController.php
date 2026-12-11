@@ -49,9 +49,10 @@ class DashboardController extends Controller
 
         // 2. Verifier statistics (if user has approval tasks)
         $pendingApprovalsCount = FormApproval::where('user_id', $user->id)
-            ->whereIn('status', [FormApproval::STATUS_PENDING, FormApproval::STATUS_IN_REVIEW])
+            ->where('status', FormApproval::STATUS_IN_REVIEW)
             ->whereHas('submission', function ($q) {
-                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW]);
+                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
+                    ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
             })
             ->count();
 
@@ -61,11 +62,12 @@ class DashboardController extends Controller
 
         $pendingApprovals = FormApproval::with(['submission.formType', 'submission.user'])
             ->where('user_id', $user->id)
-            ->whereIn('status', [FormApproval::STATUS_PENDING, FormApproval::STATUS_IN_REVIEW])
+            ->where('status', FormApproval::STATUS_IN_REVIEW)
             ->whereHas('submission', function ($q) {
-                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW]);
+                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
+                    ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
             })
-            ->latest()
+            ->latest('received_at')
             ->take(5)
             ->get();
 

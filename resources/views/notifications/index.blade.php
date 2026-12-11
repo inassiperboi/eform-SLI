@@ -56,7 +56,7 @@
                     <div class="flex-shrink-0">
                         <form action="{{ route('notifications.read', $notif->id) }}" method="POST">
                             @csrf
-                            <button type="submit" class="px-3 py-1.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-semibold rounded-lg shadow-xs">
+                            <button type="submit" class="px-3 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-semibold rounded-lg shadow-xs">
                                 Buka Dokumen &rarr;
                             </button>
                         </form>

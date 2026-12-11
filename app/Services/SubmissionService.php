@@ -27,14 +27,24 @@ class SubmissionService
      */
     public function generateDocumentNumber(FormType $formType): string
     {
-        $prefix = $formType->document_number_prefix ?: 'SLI/DOC';
-        $period = date('Ym'); // e.g. 202611
+        $prefix = trim((string)($formType->document_number_prefix ?: 'SLI/DOC'));
+        $period = now()->timezone('Asia/Jakarta')->format('Ym'); // e.g. 202611
 
-        // Count existing submissions with this prefix in this period to get sequential number
-        $count = FormSubmission::where('document_number', 'like', "{$prefix}/{$period}/%")
-            ->count();
+        $existingNumbers = FormSubmission::where('document_number', 'like', "{$prefix}/{$period}/%")
+            ->pluck('document_number');
 
-        $sequence = str_pad((string)($count + 1), 4, '0', STR_PAD_LEFT);
+        $maxSequence = 0;
+        foreach ($existingNumbers as $docNumber) {
+            if (preg_match('/\/(\d+)$/', (string)$docNumber, $matches)) {
+                $seqNum = (int)$matches[1];
+                if ($seqNum > $maxSequence) {
+                    $maxSequence = $seqNum;
+                }
+            }
+        }
+
+        $nextSequence = max($existingNumbers->count(), $maxSequence) + 1;
+        $sequence = str_pad((string)$nextSequence, 4, '0', STR_PAD_LEFT);
 
         return "{$prefix}/{$period}/{$sequence}";
     }
@@ -42,9 +52,16 @@ class SubmissionService
     /**
      * Save submission as DRAFT
      */
-    public function saveDraft(User $user, FormType $formType, array $formData, ?int $submissionId = null, ?string $title = null): FormSubmission
-    {
-        return DB::transaction(function () use ($user, $formType, $formData, $submissionId, $title) {
+    public function saveDraft(
+        User $user,
+        FormType $formType,
+        array $formData,
+        ?int $submissionId = null,
+        ?string $title = null,
+        array $uploadedFiles = [],
+        array $removeAttachmentIds = []
+    ): FormSubmission {
+        return DB::transaction(function () use ($user, $formType, $formData, $submissionId, $title, $uploadedFiles, $removeAttachmentIds) {
             $submission = null;
             $isNew = false;
 
@@ -80,6 +97,9 @@ class SubmissionService
             // Save field values
             $this->saveFieldValues($submission, $formType, $formData);
 
+            // Save attachments
+            $this->saveAttachments($submission, $user, $uploadedFiles, $removeAttachmentIds);
+
             AuditLog::log(
                 action: $isNew ? 'CREATE_DRAFT' : 'UPDATE_DRAFT',
                 notes: "Pengguna menyimpan draft dokumen formulir {$formType->name}",
@@ -93,9 +113,16 @@ class SubmissionService
     /**
      * Submit form for approval
      */
-    public function submit(User $user, FormType $formType, array $formData, ?int $submissionId = null, ?string $title = null): FormSubmission
-    {
-        return DB::transaction(function () use ($user, $formType, $formData, $submissionId, $title) {
+    public function submit(
+        User $user,
+        FormType $formType,
+        array $formData,
+        ?int $submissionId = null,
+        ?string $title = null,
+        array $uploadedFiles = [],
+        array $removeAttachmentIds = []
+    ): FormSubmission {
+        return DB::transaction(function () use ($user, $formType, $formData, $submissionId, $title, $uploadedFiles, $removeAttachmentIds) {
             $submission = null;
 
             if ($submissionId) {
@@ -112,6 +139,38 @@ class SubmissionService
                 $submission->user_id = $user->id;
                 $submission->form_type_id = $formType->id;
                 $submission->form_version = $formType->version;
+            }
+
+            if ($formType->code === 'FPC') {
+                $isoMulai = isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai'])
+                    ? FormSubmission::normalizeDateIso((string) $formData['tanggal_mulai'])
+                    : null;
+                $isoSelesai = isset($formData['tanggal_selesai']) && is_scalar($formData['tanggal_selesai'])
+                    ? FormSubmission::normalizeDateIso((string) $formData['tanggal_selesai'])
+                    : null;
+
+                if ($isoMulai !== null && $isoSelesai !== null) {
+                    $mulaiCarbon = \Carbon\Carbon::parse($isoMulai)->startOfDay();
+                    $selesaiCarbon = \Carbon\Carbon::parse($isoSelesai)->startOfDay();
+                    if ($selesaiCarbon->lt($mulaiCarbon)) {
+                        $mulaiFmt = FormSubmission::formatDateDisplay($isoMulai);
+                        $selesaiFmt = FormSubmission::formatDateDisplay($isoSelesai);
+                        throw new Exception("Tanggal Selesai Cuti ({$selesaiFmt}) tidak boleh lebih awal dari Tanggal Mulai Cuti ({$mulaiFmt}).");
+                    }
+                }
+            }
+
+            if ($formType->code === 'FPD' && ($formData['moda_transportasi'] ?? '') === 'lainnya') {
+                if (trim((string) ($formData['moda_transportasi_lainnya'] ?? '')) === '') {
+                    throw new Exception('Harap sebutkan keterangan moda transportasi lainnya.');
+                }
+            }
+
+            if ($formType->code === 'FBPD') {
+                $selectedTrans = is_array($formData['transportasi'] ?? null) ? $formData['transportasi'] : [];
+                if (in_array('lainnya', $selectedTrans, true) && trim((string) ($formData['transportasi_lainnya'] ?? '')) === '') {
+                    throw new Exception('Harap sebutkan keterangan transportasi lain-lain.');
+                }
             }
 
             // Generate unique official document number
@@ -140,10 +199,46 @@ class SubmissionService
             // Save values
             $this->saveFieldValues($submission, $formType, $formData);
 
+            // Save attachments
+            $this->saveAttachments($submission, $user, $uploadedFiles, $removeAttachmentIds);
+
             // Resolve approval steps
             $steps = $this->workflowService->resolveWorkflowForSubmission($submission);
 
             if (empty($steps)) {
+                if ($user->skip_level2_approval && $user->skip_level3_approval) {
+                    $submission->total_steps = 0;
+                    $submission->current_step_order = 0;
+                    $submission->approved_steps_count = 0;
+                    $submission->status = FormSubmission::STATUS_COMPLETED;
+                    $submission->completed_at = now();
+                    $submission->save();
+
+                    ApprovalHistory::create([
+                        'form_submission_id' => $submission->id,
+                        'user_id' => $user->id,
+                        'action' => 'SUBMIT',
+                        'step_order' => 0,
+                        'step_name' => 'Pengajuan Dokumen (Tanpa Tahapan Lanjutan)',
+                        'previous_status' => 'draft',
+                        'new_status' => FormSubmission::STATUS_COMPLETED,
+                        'comments' => 'Dokumen berhasil diajukan dan selesai otomatis karena Approval Level 2 dan Level 3 dilewati (opsional).',
+                        'ip_address' => request()->ip(),
+                        'action_at' => now(),
+                    ]);
+
+                    NotificationService::notifySubmissionCreated($submission);
+                    NotificationService::notifyDocumentFullyApproved($submission);
+
+                    AuditLog::log(
+                        action: 'SUBMIT_DOCUMENT',
+                        notes: "Pengajuan dokumen #{$documentNumber} berhasil disubmit dan selesai otomatis (Approval Level 2 & 3 dilewati).",
+                        auditable: $submission
+                    );
+
+                    return $submission;
+                }
+
                 throw new Exception("Tidak dapat menentukan alur persetujuan untuk pengajuan ini. Hubungi Administrator.");
             }
 
@@ -212,6 +307,15 @@ class SubmissionService
     {
         $fields = $formType->fields;
 
+        $isoTglMulai = isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai'])
+            ? FormSubmission::normalizeDateIso((string) $formData['tanggal_mulai'])
+            : null;
+        $isoTglSelesai = isset($formData['tanggal_selesai']) && is_scalar($formData['tanggal_selesai'])
+            ? FormSubmission::normalizeDateIso((string) $formData['tanggal_selesai'])
+            : null;
+        $normalizedTglMulai = $isoTglMulai ?? (isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai']) ? (string) $formData['tanggal_mulai'] : null);
+        $normalizedTglSelesai = $isoTglSelesai ?? (isset($formData['tanggal_selesai']) && is_scalar($formData['tanggal_selesai']) ? (string) $formData['tanggal_selesai'] : null);
+
         foreach ($fields as $field) {
             // Check scope restrictions for employee selector
             if ($field->type === 'employee_selector' && ($field->scope_division || $field->scope_department)) {
@@ -226,22 +330,183 @@ class SubmissionService
 
             $rawVal = $formData[$field->name] ?? null;
 
+            // Clear conditional "Lain-lain" transport text when "lainnya" is not selected
+            if ($field->name === 'moda_transportasi_lainnya' && ($formData['moda_transportasi'] ?? '') !== 'lainnya') {
+                $rawVal = '';
+            }
+            if ($field->name === 'transportasi_lainnya') {
+                $selectedTrans = is_array($formData['transportasi'] ?? null) ? $formData['transportasi'] : [];
+                if (!in_array('lainnya', $selectedTrans, true)) {
+                    $rawVal = '';
+                }
+            }
+
+            // Normalize date inputs (accepts dd/mm/yyyy or Y-m-d and stores canonical Y-m-d)
+            if ($field->type === 'date' && is_scalar($rawVal)) {
+                $isoDate = FormSubmission::normalizeDateIso((string) $rawVal);
+                if ($isoDate !== null) {
+                    $rawVal = $isoDate;
+                }
+            }
+
+            if ($field->type === 'date_range' && is_array($rawVal)) {
+                if (isset($rawVal['start']) && is_scalar($rawVal['start'])) {
+                    $rawVal['start'] = FormSubmission::normalizeDateIso((string) $rawVal['start']) ?? $rawVal['start'];
+                }
+                if (isset($rawVal['end']) && is_scalar($rawVal['end'])) {
+                    $rawVal['end'] = FormSubmission::normalizeDateIso((string) $rawVal['end']) ?? $rawVal['end'];
+                }
+            }
+
+            // Normalize time inputs into 24-hour HH:mm format
+            if ($field->type === 'time' && is_scalar($rawVal)) {
+                $normalizedTime = FormSubmission::normalizeTime24h((string) $rawVal);
+                if ($normalizedTime !== null) {
+                    $rawVal = $normalizedTime;
+                }
+            }
+
+            // Normalize scalar currency inputs into canonical numeric string
+            if ($field->type === 'currency' && $rawVal !== null && $rawVal !== '' && is_scalar($rawVal)) {
+                $rawVal = (string) FormSubmission::parseNumericValue($rawVal);
+            }
+
             // Auto-calculate jumlah_hari if tanggal_mulai & tanggal_selesai are present
             if ($field->name === 'jumlah_hari') {
-                $tglMulai = $formData['tanggal_mulai'] ?? null;
-                $tglSelesai = $formData['tanggal_selesai'] ?? null;
-                if ($tglMulai && $tglSelesai) {
+                if ($normalizedTglMulai && $normalizedTglSelesai) {
                     try {
-                        $start = \Carbon\Carbon::parse($tglMulai)->startOfDay();
-                        $end = \Carbon\Carbon::parse($tglSelesai)->startOfDay();
+                        $start = \Carbon\Carbon::parse($normalizedTglMulai)->startOfDay();
+                        $end = \Carbon\Carbon::parse($normalizedTglSelesai)->startOfDay();
                         if ($end->gte($start)) {
                             // Inclusive day count: diff + 1
-                            $rawVal = (string)($start->diffInDays($end) + 1);
+                            $rawVal = (string) ($start->diffInDays($end) + 1);
+                        } else {
+                            $rawVal = '0';
                         }
                     } catch (\Exception $e) {
                         // ignore and use rawVal
                     }
                 }
+            }
+
+            // Auto-calculate sisa_cuti for Form Cuti (FPC)
+            if ($field->name === 'sisa_cuti') {
+                $leaveYear = $isoTglMulai ? (int) substr($isoTglMulai, 0, 4) : (int) date('Y');
+                $user = $submission->user ?: User::find($submission->user_id);
+                if ($user) {
+                    $priorUsed = $user->getUsedAnnualLeaveDays($leaveYear, $submission->id);
+                    $reqDays = (int) ($formData['jumlah_hari'] ?? 0);
+                    if ($normalizedTglMulai && $normalizedTglSelesai) {
+                        try {
+                            $start = \Carbon\Carbon::parse($normalizedTglMulai)->startOfDay();
+                            $end = \Carbon\Carbon::parse($normalizedTglSelesai)->startOfDay();
+                            if ($end->gte($start)) {
+                                $reqDays = $start->diffInDays($end) + 1;
+                            } else {
+                                $reqDays = 0;
+                            }
+                        } catch (\Exception $e) {}
+                    }
+                    $quota = $user->getAnnualLeaveQuota($leaveYear);
+                    $rawVal = (string) ($quota - $priorUsed - $reqDays);
+                }
+            }
+
+            // Auto-calculate total_jam_lembur for FLH
+            if ($field->name === 'total_jam_lembur') {
+                $jm = FormSubmission::normalizeTime24h(isset($formData['jam_mulai']) && is_scalar($formData['jam_mulai']) ? (string) $formData['jam_mulai'] : null);
+                $js = FormSubmission::normalizeTime24h(isset($formData['jam_selesai']) && is_scalar($formData['jam_selesai']) ? (string) $formData['jam_selesai'] : null);
+                if ($jm && $js) {
+                    try {
+                        [$sh, $sm] = array_map('intval', explode(':', $jm));
+                        [$eh, $em] = array_map('intval', explode(':', $js));
+                        $diffMin = ($eh * 60 + $em) - ($sh * 60 + $sm);
+                        if ($diffMin < 0) {
+                            $diffMin += 24 * 60;
+                        }
+                        $hours = intdiv($diffMin, 60);
+                        $mins = $diffMin % 60;
+                        $rawVal = $mins > 0 ? "{$hours} Jam {$mins} Menit" : "{$hours} Jam";
+                    } catch (\Exception $e) {}
+                }
+            }
+
+            // Auto-calculate travel allowance fields for FBPD
+            if ($field->name === 'total_uang_makan') {
+                $hm = FormSubmission::parseNumericValue($formData['hari_uang_makan'] ?? 0);
+                $tm = FormSubmission::parseNumericValue($formData['tarif_uang_makan'] ?? 0);
+                $rawVal = (string)($hm * $tm);
+            }
+            if ($field->name === 'total_uang_transport') {
+                $ht = FormSubmission::parseNumericValue($formData['hari_uang_transport'] ?? 0);
+                $tt = FormSubmission::parseNumericValue($formData['tarif_uang_transport'] ?? 0);
+                $rawVal = (string)($ht * $tt);
+            }
+            if ($field->name === 'total_biaya_dinas') {
+                $hm = FormSubmission::parseNumericValue($formData['hari_uang_makan'] ?? 0);
+                $tm = FormSubmission::parseNumericValue($formData['tarif_uang_makan'] ?? 0);
+                $ht = FormSubmission::parseNumericValue($formData['hari_uang_transport'] ?? 0);
+                $tt = FormSubmission::parseNumericValue($formData['tarif_uang_transport'] ?? 0);
+                $lain = FormSubmission::sumRepeaterNominal($formData['biaya_lain_lain'] ?? 0);
+                $rawVal = (string)(($hm * $tm) + ($ht * $tt) + $lain);
+            }
+
+            // Auto-sum total_biaya from rincian_biaya repeater for FPP
+            if ($field->name === 'total_biaya' && isset($formData['rincian_biaya'])) {
+                $rawVal = (string) FormSubmission::sumRepeaterNominal($formData['rincian_biaya']);
+            }
+
+            // Clean completely empty rows and normalize repeater date/time/currency cells in table_repeater
+            if ($field->type === 'table_repeater' && is_array($rawVal)) {
+                $repDateCols = [];
+                $repTimeCols = [];
+                $repCurrencyCols = [];
+                if (is_array($field->repeater_columns)) {
+                    foreach ($field->repeater_columns as $rc) {
+                        if (empty($rc['name'])) {
+                            continue;
+                        }
+                        $rcName = (string) $rc['name'];
+                        $rcType = (string) ($rc['type'] ?? 'text');
+                        if ($rcType === 'date') {
+                            $repDateCols[] = $rcName;
+                        } elseif ($rcType === 'time') {
+                            $repTimeCols[] = $rcName;
+                        } elseif ($rcType === 'currency') {
+                            $repCurrencyCols[] = $rcName;
+                        }
+                    }
+                }
+
+                $cleaned = [];
+                foreach ($rawVal as $row) {
+                    if (is_array($row)) {
+                        $hasValue = false;
+                        foreach ($row as $colKey => $cellVal) {
+                            if ($cellVal !== null && $cellVal !== '') {
+                                $hasValue = true;
+                                $colStr = (string) $colKey;
+                                if (in_array($colStr, $repDateCols, true) || FormSubmission::isDateFieldOrName(null, $colStr)) {
+                                    $isoCell = FormSubmission::normalizeDateIso((string) $cellVal);
+                                    if ($isoCell !== null) {
+                                        $row[$colKey] = $isoCell;
+                                    }
+                                } elseif (in_array($colStr, $repTimeCols, true) || FormSubmission::isTimeFieldOrName(null, $colStr)) {
+                                    $normTime = FormSubmission::normalizeTime24h((string) $cellVal);
+                                    if ($normTime !== null) {
+                                        $row[$colKey] = $normTime;
+                                    }
+                                } elseif (in_array($colStr, $repCurrencyCols, true) || in_array($colStr, ['nominal', 'biaya', 'subtotal'], true)) {
+                                    $row[$colKey] = (string) FormSubmission::parseNumericValue($cellVal);
+                                }
+                            }
+                        }
+                        if ($hasValue) {
+                            $cleaned[] = $row;
+                        }
+                    }
+                }
+                $rawVal = $cleaned;
             }
 
             $storedValue = is_array($rawVal) ? json_encode($rawVal) : (string)$rawVal;
@@ -257,6 +522,74 @@ class SubmissionService
                     'value' => $storedValue,
                 ]
             );
+        }
+
+        // Ensure sisa_cuti is saved for FPC even if not explicitly in dynamic fields
+        if ($formType->code === 'FPC' && !$fields->contains('name', 'sisa_cuti')) {
+            $leaveYear = $isoTglMulai ? (int) substr($isoTglMulai, 0, 4) : (int) date('Y');
+            $user = $submission->user ?: User::find($submission->user_id);
+            if ($user) {
+                $priorUsed = $user->getUsedAnnualLeaveDays($leaveYear, $submission->id);
+                $reqDays = 0;
+                if ($normalizedTglMulai && $normalizedTglSelesai) {
+                    try {
+                        $start = \Carbon\Carbon::parse($normalizedTglMulai)->startOfDay();
+                        $end = \Carbon\Carbon::parse($normalizedTglSelesai)->startOfDay();
+                        if ($end->gte($start)) {
+                            $reqDays = $start->diffInDays($end) + 1;
+                        }
+                    } catch (\Exception $e) {}
+                }
+                $quota = $user->getAnnualLeaveQuota($leaveYear);
+                $sisa = $quota - $priorUsed - $reqDays;
+                FormSubmissionValue::updateOrCreate(
+                    [
+                        'form_submission_id' => $submission->id,
+                        'field_name' => 'sisa_cuti',
+                    ],
+                    [
+                        'form_field_id' => null,
+                        'field_label' => 'Sisa Cuti Pada Tahun Berjalan',
+                        'value' => (string)$sisa,
+                    ]
+                );
+            }
+        }
+    }
+
+    /**
+     * Save uploaded file attachments and remove requested ones
+     */
+    public function saveAttachments(FormSubmission $submission, User $user, array $uploadedFiles = [], array $removeAttachmentIds = []): void
+    {
+        // 1. Remove deleted attachments if any
+        if (!empty($removeAttachmentIds)) {
+            $toRemove = FormAttachment::where('form_submission_id', $submission->id)
+                ->whereIn('id', $removeAttachmentIds)
+                ->get();
+
+            foreach ($toRemove as $att) {
+                if ($att->file_path && Storage::disk('public')->exists($att->file_path)) {
+                    Storage::disk('public')->delete($att->file_path);
+                }
+                $att->delete();
+            }
+        }
+
+        // 2. Save newly uploaded files (max 2MB verified in validation)
+        foreach ($uploadedFiles as $file) {
+            if ($file && $file->isValid()) {
+                $path = $file->store('attachments/' . date('Ym'), 'public');
+                FormAttachment::create([
+                    'form_submission_id' => $submission->id,
+                    'form_field_id' => null,
+                    'file_name' => $file->getClientOriginalName(),
+                    'file_path' => $path,
+                    'file_size' => $file->getSize(),
+                    'file_type' => $file->getClientMimeType() ?: $file->getClientOriginalExtension(),
+                    'uploaded_by' => $user->id,
+                ]);
+            }
         }
     }
 
@@ -289,8 +622,8 @@ class SubmissionService
 
             // Clean attachments files
             foreach ($submission->attachments as $att) {
-                if ($att->file_path && Storage::exists($att->file_path)) {
-                    Storage::delete($att->file_path);
+                if ($att->file_path && Storage::disk('public')->exists($att->file_path)) {
+                    Storage::disk('public')->delete($att->file_path);
                 }
             }
 

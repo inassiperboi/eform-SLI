@@ -27,4 +27,9 @@ class FormSubmissionValue extends Model
     {
         return $this->belongsTo(FormField::class, 'form_field_id');
     }
+
+    public function formField(): BelongsTo
+    {
+        return $this->belongsTo(FormField::class, 'form_field_id');
+    }
 }

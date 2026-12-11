@@ -10,6 +10,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -24,11 +26,12 @@ class FormBuilderController extends Controller
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('code', 'like', "%{$search}%")
+                    ->orWhere('form_identifier', 'like', "%{$search}%")
                     ->orWhere('category', 'like', "%{$search}%");
             });
         }
 
-        $formTypes = $query->orderBy('name')->paginate(12)->withQueryString();
+        $formTypes = $query->orderByDesc('is_active')->orderBy('name')->paginate(12)->withQueryString();
 
         return view('admin.form-builder.index', compact('formTypes', 'search'));
     }
@@ -41,16 +44,23 @@ class FormBuilderController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'code' => ['required', 'string', 'max:20', 'unique:form_types,code'],
+            'code' => ['required', 'string', 'max:50', 'unique:form_types,code'],
+            'form_identifier' => ['nullable', 'string', 'max:100'],
             'name' => ['required', 'string', 'max:150'],
             'category' => ['required', 'string', 'max:100'],
             'description' => ['nullable', 'string'],
             'document_number_prefix' => ['required', 'string', 'max:50'],
         ]);
 
+        $code = strtoupper(trim($validated['code']));
+        $formIdentifier = !empty($validated['form_identifier'])
+            ? strtoupper(trim($validated['form_identifier']))
+            : "FORM-{$code}-HC-001";
+
         $formType = FormType::create([
             ...$validated,
-            'code' => strtoupper(trim($validated['code'])),
+            'code' => $code,
+            'form_identifier' => $formIdentifier,
             'document_number_prefix' => strtoupper(trim($validated['document_number_prefix'])),
             'version' => 1,
             'is_active' => true,
@@ -69,7 +79,7 @@ class FormBuilderController extends Controller
 
         AuditLog::log(
             action: 'CREATE_FORM_TYPE',
-            notes: "Membuat master formulir baru: {$formType->name} ({$formType->code}).",
+            notes: "Membuat master formulir baru: {$formType->name} ({$formType->code} / {$formType->form_identifier}).",
             auditable: $formType
         );
 
@@ -90,6 +100,7 @@ class FormBuilderController extends Controller
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
+            'form_identifier' => ['nullable', 'string', 'max:100'],
             'category' => ['required', 'string', 'max:100'],
             'description' => ['nullable', 'string'],
             'document_number_prefix' => ['required', 'string', 'max:50'],
@@ -98,6 +109,7 @@ class FormBuilderController extends Controller
 
         $formType->update([
             ...$validated,
+            'form_identifier' => !empty($validated['form_identifier']) ? strtoupper(trim($validated['form_identifier'])) : $formType->form_identifier,
             'document_number_prefix' => strtoupper(trim($validated['document_number_prefix'])),
             'is_active' => $request->boolean('is_active', true),
         ]);
@@ -109,6 +121,50 @@ class FormBuilderController extends Controller
         );
 
         return back()->with('success', 'Konfigurasi formulir berhasil diperbarui.');
+    }
+
+    public function toggleStatus(FormType $formType): RedirectResponse
+    {
+        $formType->is_active = !$formType->is_active;
+        $formType->save();
+
+        $statusLabel = $formType->is_active ? 'diaktifkan' : 'dinonaktifkan';
+
+        AuditLog::log(
+            action: 'TOGGLE_FORM_TYPE_STATUS',
+            notes: "Mengubah status formulir {$formType->name} ({$formType->code}) menjadi {$statusLabel}.",
+            auditable: $formType
+        );
+
+        return back()->with('success', "Formulir '{$formType->name}' berhasil {$statusLabel}.");
+    }
+
+    public function destroy(FormType $formType): RedirectResponse
+    {
+        $name = $formType->name;
+        $code = $formType->code;
+
+        DB::transaction(function () use ($formType) {
+            // Remove physical attachment files if any submissions existed
+            $formType->load('submissions.attachments');
+            foreach ($formType->submissions as $sub) {
+                foreach ($sub->attachments as $att) {
+                    if ($att->file_path && Storage::disk('public')->exists($att->file_path)) {
+                        Storage::disk('public')->delete($att->file_path);
+                    }
+                }
+            }
+
+            $formType->delete();
+        });
+
+        AuditLog::log(
+            action: 'DELETE_FORM_TYPE',
+            notes: "Menghapus permanen jenis formulir '{$name}' ({$code}) beserta konfigurasi terkait dari Master Formulir."
+        );
+
+        return redirect()->route('admin.forms.index')
+            ->with('success', "Formulir '{$name}' berhasil dihapus permanen.");
     }
 
     public function storeField(Request $request, FormType $formType): RedirectResponse
@@ -185,7 +241,7 @@ class FormBuilderController extends Controller
             'default_value' => $validated['default_value'] ?? null,
             'is_required' => $request->boolean('is_required'),
             'column_width' => $validated['column_width'],
-            'section_name' => $validated['section_name'] ?: null,
+            'section_name' => ($validated['section_name'] ?? null) ?: null,
             'order_index' => $maxOrder + 1,
             'is_visible' => true,
             'options' => $options,
@@ -239,7 +295,7 @@ class FormBuilderController extends Controller
             'default_value' => $validated['default_value'] ?? null,
             'is_required' => $request->boolean('is_required'),
             'column_width' => $validated['column_width'],
-            'section_name' => $validated['section_name'] ?: null,
+            'section_name' => ($validated['section_name'] ?? null) ?: null,
             'options' => $options ?? $field->options,
             'help_text' => $validated['help_text'] ?? null,
             'scope_division' => $request->boolean('scope_division'),

@@ -1,25 +1,36 @@
 @extends('layouts.app', ['breadcrumb' => 'Form Builder: ' . $formType->name])
 
 @section('content')
-<div class="space-y-6" x-data="{ addFieldModal: false, editFieldModal: false, activeField: null }">
+<div class="space-y-6" x-data="{ addFieldModal: false, editFieldModal: false, editMetaModal: false, activeField: null }">
 
     <!-- Top Toolbar -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-            <div class="flex items-center space-x-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-purple-100 text-purple-800 font-mono">
                     {{ $formType->code }} &bull; Versi {{ $formType->version }}
                 </span>
+                @if($formType->form_identifier)
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#f7f5ef] text-[#007c36] border border-[#ded8cb] font-mono">
+                        {{ $formType->form_identifier }}
+                    </span>
+                @endif
                 <span class="text-xs text-slate-400 font-medium">{{ $formType->category }}</span>
+                @if(!$formType->is_active)
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">Nonaktif</span>
+                @endif
             </div>
             <h1 class="text-xl font-black text-slate-900 mt-1">{{ $formType->name }}</h1>
             <p class="text-xs text-slate-500 mt-1">Atur tata letak, field input, validasi, dan pengelompokan section formulir.</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-            <a href="{{ route('admin.forms.index') }}" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
+            <a href="{{ route('admin.forms.index') }}" class="px-3.5 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
                 &larr; Daftar Formulir
             </a>
+            <button type="button" @click="editMetaModal = true" class="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-xl">
+                Pengaturan Formulir
+            </button>
             <a href="{{ route('admin.workflows.edit', $formType->workflow->id ?? 1) }}" class="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold rounded-xl">
                 Atur Alur Approval &rarr;
             </a>
@@ -30,7 +41,7 @@
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                 <span>Live Preview</span>
             </a>
-            <button @click="addFieldModal = true" class="px-4 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-bold rounded-xl shadow-md flex items-center space-x-1.5">
+            <button @click="addFieldModal = true" class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md flex items-center space-x-1.5">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
                 <span>Tambah Field Baru</span>
             </button>
@@ -41,7 +52,7 @@
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
         <div class="flex items-center justify-between border-b border-slate-200 pb-3">
             <div class="flex items-center space-x-2">
-                <svg class="w-4 h-4 text-[#0f2b48]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>
+                <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>
                 <h2 class="text-xs font-bold uppercase tracking-wider text-slate-800">Daftar Field Konfigurasi (Total: {{ $formType->fields->count() }})</h2>
             </div>
             <span class="text-xs text-slate-400">Diurutkan berdasarkan Order Index</span>
@@ -112,7 +123,7 @@
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label class="block font-semibold text-slate-700 mb-1">Tipe Field <span class="text-rose-500">*</span></label>
-                        <select name="type" x-model="selectedType" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                        <select name="type" x-model="selectedType" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
                             <optgroup label="Teks & Input Dasar">
                                 <option value="text">1. Text Input</option>
                                 <option value="textarea">2. Textarea (Teks Panjang)</option>
@@ -161,7 +172,7 @@
                 <div>
                     <label class="block font-semibold text-slate-700 mb-1">Label Field <span class="text-rose-500">*</span></label>
                     <input type="text" name="label" required placeholder="Contoh: Estimasi Biaya, Keperluan, Lokasi Tujuan"
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
                 </div>
 
                 <div class="grid grid-cols-2 gap-4">
@@ -217,18 +228,75 @@
 
                 <div class="flex items-center space-x-4 pt-1">
                     <label class="flex items-center space-x-2 cursor-pointer">
-                        <input type="checkbox" name="is_required" value="1" class="rounded border-slate-300 text-[#0f2b48] focus:ring-[#0f2b48]">
+                        <input type="checkbox" name="is_required" value="1" class="rounded border-slate-300 text-[#007c36] focus:ring-[#007c36]">
                         <span class="font-semibold text-slate-700">Field Wajib Diisi (Required)</span>
                     </label>
                 </div>
 
                 <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
-                    <button type="button" @click="addFieldModal = false" class="px-4 py-2 bg-slate-100 text-slate-700 font-semibold rounded-xl">
+                    <button type="button" @click="addFieldModal = false" class="px-4 py-2 bg-[#f7f5ef] text-slate-700 font-semibold rounded-xl">
                         Batal
                     </button>
-                    <button type="submit" class="px-5 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl shadow-xs">
+                    <button type="submit" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl shadow-xs">
                         Tambahkan Field
                     </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Pengaturan Metadata Formulir -->
+    <div x-show="editMetaModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto">
+        <div @click.away="editMetaModal = false" class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+                <h3 class="text-sm font-bold text-slate-900">Pengaturan Identitas & Status Formulir</h3>
+                <button @click="editMetaModal = false" class="text-slate-400 hover:text-slate-600 font-bold text-lg">&times;</button>
+            </div>
+
+            <form action="{{ route('admin.forms.update', $formType->id) }}" method="POST" class="space-y-3 text-xs">
+                @csrf
+                @method('PUT')
+
+                <div>
+                    <label class="block font-semibold text-slate-700 mb-1">Nama Formulir <span class="text-rose-500">*</span></label>
+                    <input type="text" name="name" value="{{ $formType->name }}" required
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white">
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">ID Formulir Resmi</label>
+                        <input type="text" name="form_identifier" value="{{ $formType->form_identifier }}" placeholder="FORM-NAMA-HC-001"
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono uppercase">
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Prefix Nomor Dokumen <span class="text-rose-500">*</span></label>
+                        <input type="text" name="document_number_prefix" value="{{ $formType->document_number_prefix }}" required
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono uppercase">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block font-semibold text-slate-700 mb-1">Kategori <span class="text-rose-500">*</span></label>
+                    <input type="text" name="category" value="{{ $formType->category }}" required
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
+                </div>
+
+                <div>
+                    <label class="block font-semibold text-slate-700 mb-1">Deskripsi Formulir</label>
+                    <textarea name="description" rows="2" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">{{ $formType->description }}</textarea>
+                </div>
+
+                <div>
+                    <label class="flex items-center space-x-2 cursor-pointer">
+                        <input type="checkbox" name="is_active" value="1" {{ $formType->is_active ? 'checked' : '' }} class="rounded border-slate-300 text-[#007c36]">
+                        <span class="font-semibold text-slate-700">Formulir Aktif (Dapat diajukan pegawai)</span>
+                    </label>
+                </div>
+
+                <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
+                    <button type="button" @click="editMetaModal = false" class="px-4 py-2 bg-[#f7f5ef] text-slate-700 font-semibold rounded-xl">Batal</button>
+                    <button type="submit" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl shadow-xs">Simpan Perubahan</button>
                 </div>
             </form>
         </div>

@@ -22,12 +22,13 @@ class VerifierController extends Controller
         $user = Auth::user();
         $search = $request->query('search');
 
-        // Pending verifications assigned to current user where submission is actively in waiting/in_review
+        // Pending verifications actively waiting for current user's decision (strictly their active step)
         $query = FormApproval::with(['submission.formType', 'submission.user'])
             ->where('user_id', $user->id)
-            ->whereIn('status', [FormApproval::STATUS_PENDING, FormApproval::STATUS_IN_REVIEW])
+            ->where('status', FormApproval::STATUS_IN_REVIEW)
             ->whereHas('submission', function ($q) {
-                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW]);
+                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
+                    ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
             });
 
         if ($search) {
@@ -65,13 +66,78 @@ class VerifierController extends Controller
         return view('verifier.history', compact('reviewedApprovals', 'search'));
     }
 
+    public function handover(Request $request): View
+    {
+        $user = Auth::user();
+        $tab = $request->query('tab', 'pending');
+        $search = $request->query('search');
+
+        // Base query for approvals where user acts as replacement employee (Handover Cuti)
+        $baseQuery = FormApproval::with(['submission.formType', 'submission.user', 'submission.values'])
+            ->where('user_id', $user->id)
+            ->where(function ($q) {
+                $q->where('step_name', 'like', '%pengganti%')
+                    ->orWhere('step_name', 'like', '%handover%')
+                    ->orWhere('step_name', 'like', '%serah terima%')
+                    ->orWhere(function ($sq) {
+                        $sq->where('step_order', 1)
+                            ->whereHas('submission.formType', function ($ftq) {
+                                $ftq->where('code', 'FPC');
+                            });
+                    });
+            });
+
+        $pendingCount = (clone $baseQuery)
+            ->where('status', FormApproval::STATUS_IN_REVIEW)
+            ->whereHas('submission', function ($q) {
+                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
+                    ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
+            })
+            ->count();
+
+        $historyCount = (clone $baseQuery)
+            ->whereIn('status', [FormApproval::STATUS_APPROVED, FormApproval::STATUS_REJECTED])
+            ->count();
+
+        $query = clone $baseQuery;
+
+        if ($tab === 'history') {
+            $query->whereIn('status', [FormApproval::STATUS_APPROVED, FormApproval::STATUS_REJECTED])
+                ->latest('decided_at');
+        } else {
+            $query->where('status', FormApproval::STATUS_IN_REVIEW)
+                ->whereHas('submission', function ($q) {
+                    $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
+                        ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
+                })
+                ->latest('received_at');
+        }
+
+        if ($search) {
+            $query->whereHas('submission', function ($q) use ($search) {
+                $q->where('document_number', 'like', "%{$search}%")
+                    ->orWhere('title', 'like', "%{$search}%")
+                    ->orWhere('submitter_name', 'like', "%{$search}%");
+            });
+        }
+
+        $handoverApprovals = $query->paginate(10)->withQueryString();
+
+        return view('verifier.handover', compact('handoverApprovals', 'tab', 'search', 'pendingCount', 'historyCount'));
+    }
+
     public function review(FormSubmission $submission): View
     {
         $user = Auth::user();
 
-        // Check if user is the assigned verifier for the active step or super admin
+        // Active approval step in the submission workflow
         $currentApproval = FormApproval::where('form_submission_id', $submission->id)
             ->where('step_order', $submission->current_step_order)
+            ->first();
+
+        // Approval assigned to current user for this submission (if any)
+        $userApproval = FormApproval::where('form_submission_id', $submission->id)
+            ->where('user_id', $user->id)
             ->first();
 
         $submission->load([
@@ -82,18 +148,58 @@ class VerifierController extends Controller
             'histories.user'
         ]);
 
-        $canDecide = $currentApproval && ($currentApproval->user_id === $user->id || $user->hasRole('Super Administrator'))
-            && in_array($submission->status, [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW]);
+        $isCurrentVerifier = $currentApproval && $currentApproval->user_id === $user->id;
+        $isSuperAdmin = $user->hasRole('Super Administrator');
 
-        return view('verifier.review', compact('submission', 'currentApproval', 'canDecide', 'user'));
+        // Strictly verify that it is the user's turn to decide
+        $canDecide = false;
+        if (in_array($submission->status, [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])) {
+            if ($isCurrentVerifier) {
+                $canDecide = true;
+            } elseif ($isSuperAdmin && (!$userApproval || $userApproval->step_order === $submission->current_step_order)) {
+                $canDecide = true;
+            }
+        }
+
+        return view('verifier.review', compact('submission', 'currentApproval', 'userApproval', 'canDecide', 'user'));
     }
 
     public function approve(Request $request, FormSubmission $submission): RedirectResponse
     {
+        $user = Auth::user();
+
+        $currentApproval = FormApproval::where('form_submission_id', $submission->id)
+            ->where('step_order', $submission->current_step_order)
+            ->first();
+
+        $userApproval = FormApproval::where('form_submission_id', $submission->id)
+            ->where('user_id', $user->id)
+            ->first();
+
+        // Enforce sequential check: cannot approve if assigned to a future step
+        if ($userApproval && $userApproval->step_order > $submission->current_step_order) {
+            return back()->with('error', "Dokumen #{$submission->document_number} belum dapat diproses oleh Anda. Saat ini dokumen masih menunggu persetujuan pada Tahap {$submission->current_step_order}: {$currentApproval?->step_name} ({$currentApproval?->verifier_name}).");
+        }
+
+        if (!$currentApproval || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator'))) {
+            return back()->with('error', "Anda tidak memiliki kewenangan untuk melakukan persetujuan pada tahapan ini.");
+        }
+
         $notes = $request->input('notes');
 
         try {
-            $approval = $this->approvalService->approve($submission, Auth::user(), $notes);
+            $approval = $this->approvalService->approve($submission, $user, $notes);
+
+            $isHandover = str_contains(strtolower($approval->step_name), 'pengganti')
+                || str_contains(strtolower($approval->step_name), 'handover')
+                || str_contains(strtolower($approval->step_name), 'serah terima')
+                || $request->input('from_source') === 'handover';
+
+            if ($isHandover) {
+                return redirect()->route('verifier.handover')
+                    ->with('success', "Persetujuan serah terima tugas (Pegawai Pengganti) untuk permohonan #{$submission->document_number} berhasil dikonfirmasi. Dokumen telah diteruskan ke tahap berikutnya.");
+            }
+
             return redirect()->route('verifier.index')
                 ->with('success', "Persetujuan untuk dokumen #{$submission->document_number} pada tahapan '{$approval->step_name}' berhasil diproses.");
         } catch (Exception $e) {
@@ -103,6 +209,25 @@ class VerifierController extends Controller
 
     public function reject(Request $request, FormSubmission $submission): RedirectResponse
     {
+        $user = Auth::user();
+
+        $currentApproval = FormApproval::where('form_submission_id', $submission->id)
+            ->where('step_order', $submission->current_step_order)
+            ->first();
+
+        $userApproval = FormApproval::where('form_submission_id', $submission->id)
+            ->where('user_id', $user->id)
+            ->first();
+
+        // Enforce sequential check: cannot reject if assigned to a future step
+        if ($userApproval && $userApproval->step_order > $submission->current_step_order) {
+            return back()->with('error', "Dokumen #{$submission->document_number} belum dapat ditolak oleh Anda karena saat ini masih berada pada Tahap {$submission->current_step_order}: {$currentApproval?->step_name}.");
+        }
+
+        if (!$currentApproval || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator'))) {
+            return back()->with('error', "Anda tidak memiliki kewenangan untuk memproses penolakan pada tahapan ini.");
+        }
+
         $request->validate([
             'rejection_reason' => ['required', 'string', 'min:5'],
         ], [
@@ -112,7 +237,12 @@ class VerifierController extends Controller
 
         try {
             $reason = $request->input('rejection_reason');
-            $this->approvalService->reject($submission, Auth::user(), $reason);
+            $this->approvalService->reject($submission, $user, $reason);
+
+            if ($request->input('from_source') === 'handover') {
+                return redirect()->route('verifier.handover')
+                    ->with('warning', "Pengajuan cuti #{$submission->document_number} telah ditolak sebagai pegawai pengganti.");
+            }
 
             return redirect()->route('verifier.index')
                 ->with('warning', "Dokumen #{$submission->document_number} telah ditolak. Alasan penolakan telah dicatat dan diberitahukan ke pengaju.");

@@ -19,10 +19,10 @@
     <!-- Search & Filter Card -->
     <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
         <form method="GET" action="{{ route('admin.audit.index') }}" class="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
-            <div class="sm:col-span-4">
+            <div class="sm:col-span-3">
                 <input type="text" name="search" value="{{ $search }}" 
                        placeholder="Cari user, NIP, no. dokumen, atau catatan..." 
-                       class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                       class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
             </div>
             <div class="sm:col-span-3">
                 <select name="action" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono">
@@ -32,17 +32,59 @@
                     @endforeach
                 </select>
             </div>
-            <div class="sm:col-span-3 flex items-center space-x-2">
-                <input type="date" name="date_from" value="{{ $dateFrom }}" class="w-full px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl" title="Dari Tanggal">
+            <div class="sm:col-span-4 flex items-center space-x-2">
+                <div class="relative flex items-center flex-1 min-w-0" data-dmy-picker>
+                    <input type="text"
+                           data-dmy-display
+                           value="{{ $dateFrom ?? '' }}"
+                           placeholder="dd/mm/yyyy"
+                           inputmode="numeric"
+                           maxlength="10"
+                           autocomplete="off"
+                           title="Dari Tanggal (dd/mm/yyyy)"
+                           class="w-full pl-3 pr-8 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
+                    <input type="hidden" name="date_from" data-dmy-value value="{{ $dateFromIso ?? '' }}">
+                    <div class="absolute inset-y-0 right-0 flex items-center pr-1.5">
+                        <button type="button" tabindex="-1" data-dmy-trigger title="Pilih tanggal (dd/mm/yyyy)"
+                                class="relative p-1 text-slate-400 hover:text-[#007c36] rounded transition">
+                            <svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                            </svg>
+                            <input type="date" data-dmy-native value="{{ $dateFromIso ?? '' }}" tabindex="-1" aria-label="Dari Tanggal"
+                                   class="absolute inset-0 w-full h-full opacity-0 pointer-events-none">
+                        </button>
+                    </div>
+                </div>
                 <span class="text-slate-400 font-bold">-</span>
-                <input type="date" name="date_to" value="{{ $dateTo }}" class="w-full px-2 py-2 bg-slate-50 border border-slate-300 rounded-xl" title="Sampai Tanggal">
+                <div class="relative flex items-center flex-1 min-w-0" data-dmy-picker>
+                    <input type="text"
+                           data-dmy-display
+                           value="{{ $dateTo ?? '' }}"
+                           placeholder="dd/mm/yyyy"
+                           inputmode="numeric"
+                           maxlength="10"
+                           autocomplete="off"
+                           title="Sampai Tanggal (dd/mm/yyyy)"
+                           class="w-full pl-3 pr-8 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
+                    <input type="hidden" name="date_to" data-dmy-value value="{{ $dateToIso ?? '' }}">
+                    <div class="absolute inset-y-0 right-0 flex items-center pr-1.5">
+                        <button type="button" tabindex="-1" data-dmy-trigger title="Pilih tanggal (dd/mm/yyyy)"
+                                class="relative p-1 text-slate-400 hover:text-[#007c36] rounded transition">
+                            <svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                            </svg>
+                            <input type="date" data-dmy-native value="{{ $dateToIso ?? '' }}" tabindex="-1" aria-label="Sampai Tanggal"
+                                   class="absolute inset-0 w-full h-full opacity-0 pointer-events-none">
+                        </button>
+                    </div>
+                </div>
             </div>
             <div class="sm:col-span-2 flex items-center space-x-2">
                 <button type="submit" class="w-full py-2 bg-slate-800 hover:bg-slate-900 text-white font-semibold rounded-xl">
                     Filter
                 </button>
                 @if($search || $action || $dateFrom || $dateTo)
-                    <a href="{{ route('admin.audit.index') }}" class="px-3 py-2 bg-slate-100 text-slate-600 font-semibold rounded-xl">
+                    <a href="{{ route('admin.audit.index') }}" class="px-3 py-2 bg-[#f7f5ef] text-slate-600 font-semibold rounded-xl">
                         Reset
                     </a>
                 @endif
@@ -85,7 +127,7 @@
                                     'VOID_DOCUMENT' => 'bg-zinc-200 text-zinc-800 border-zinc-300',
                                     'DOWNLOAD_PDF' => 'bg-teal-100 text-teal-800 border-teal-200',
                                     'LOGIN' => 'bg-indigo-100 text-indigo-800 border-indigo-200',
-                                    default => 'bg-slate-100 text-slate-700 border-slate-200'
+                                    default => 'bg-[#f7f5ef] text-slate-700 border-slate-200'
                                 };
                             @endphp
                             <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border {{ $badgeColor }}">

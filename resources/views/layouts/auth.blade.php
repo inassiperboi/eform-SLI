@@ -13,17 +13,21 @@
 
     <!-- Styles -->
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @livewireStyles
     <style>
         body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        [x-cloak] { display: none !important; }
     </style>
 </head>
-<body class="bg-slate-100 text-slate-800 antialiased min-h-screen flex flex-col justify-between">
+<body class="bg-[#fbf9f5] text-slate-800 antialiased min-h-screen flex flex-col justify-between">
     <div class="flex-grow flex items-center justify-center p-4 sm:p-6 md:p-8">
         @yield('content')
     </div>
 
-    <footer class="py-4 text-center text-xs text-slate-500">
-        &copy; {{ date('Y') }} PT Sarana Logistik Indonesia. SLI Document Management System. All rights reserved.
+    <footer class="py-4 text-center text-xs text-slate-500 font-medium">
+        Dibuat oleh IT Support PT. Sarana Logistik Indonesia 2026
     </footer>
+
+    @livewireScripts
 </body>
 </html>

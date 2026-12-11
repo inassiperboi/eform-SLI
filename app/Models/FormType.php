@@ -14,6 +14,7 @@ class FormType extends Model
 
     protected $fillable = [
         'code',
+        'form_identifier',
         'name',
         'category',
         'description',

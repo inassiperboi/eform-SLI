@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Division;
+use App\Models\FormAttachment;
 use App\Models\FormSubmission;
 use App\Models\FormType;
 use App\Models\User;
@@ -14,6 +15,7 @@ use Exception;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class SubmissionController extends Controller
@@ -75,8 +77,13 @@ class SubmissionController extends Controller
         return view('submissions.create', compact('formTypes'));
     }
 
-    public function form(FormType $formType, ?FormSubmission $submission = null): View
+    public function form(FormType $formType, ?FormSubmission $submission = null): View|RedirectResponse
     {
+        if (!$submission && !$formType->is_active) {
+            return redirect()->route('submissions.create')
+                ->with('error', "Formulir '{$formType->name}' sedang dinonaktifkan dan tidak menerima pengajuan baru.");
+        }
+
         if ($submission) {
             if (!$submission->canBeEditedBy(Auth::user())) {
                 abort(403, 'Dokumen yang telah disubmit atau bukan milik Anda tidak dapat diubah.');
@@ -106,6 +113,70 @@ class SubmissionController extends Controller
             }
         }
 
+        // Automatic Leave Quota Calculation for Form Pengajuan Cuti (FPC)
+        $leaveStats = null;
+        if ($formType->code === 'FPC') {
+            $currentYear = (int) date('Y');
+            $quota = $user->getAnnualLeaveQuota($currentYear);
+            $used = $user->getUsedAnnualLeaveDays($currentYear, $submission?->id);
+            $remaining = $user->getRemainingAnnualLeaveDays($currentYear, $submission?->id);
+            $remainingNextYear = $user->getRemainingAnnualLeaveDays($currentYear + 1, $submission?->id);
+
+            $remainingByYear = [
+                (string) $currentYear => $remaining,
+                (string) ($currentYear + 1) => $remainingNextYear,
+            ];
+
+            if (!empty($existingValues['tanggal_mulai']) && is_scalar($existingValues['tanggal_mulai'])) {
+                $isoExistingStart = FormSubmission::normalizeDateIso((string) $existingValues['tanggal_mulai']);
+                if ($isoExistingStart !== null) {
+                    $existingYear = (int) substr($isoExistingStart, 0, 4);
+                    if (!isset($remainingByYear[(string) $existingYear])) {
+                        $remainingByYear[(string) $existingYear] = $user->getRemainingAnnualLeaveDays($existingYear, $submission?->id);
+                    }
+                }
+            }
+
+            $leaveStats = [
+                'year' => $currentYear,
+                'quota' => $quota,
+                'used' => $used,
+                'remaining' => $remaining,
+                'remainingByYear' => $remainingByYear,
+            ];
+
+            if (!isset($existingValues['sisa_cuti'])) {
+                $existingValues['sisa_cuti'] = $remaining;
+            }
+            if (!isset($existingValues['no_telepon']) && !empty($user->phone)) {
+                $existingValues['no_telepon'] = $user->phone;
+            }
+        }
+
+        // Prefill recipient name for SPPD if empty
+        if ($formType->code === 'FSPPD' && !isset($existingValues['penerima_tugas_nama'])) {
+            $existingValues['penerima_tugas_nama'] = $user->name;
+        }
+
+        // Prefill department radio for FPRD based on user's division/department
+        if ($formType->code === 'FPRD' && !isset($existingValues['departemen'])) {
+            $divDept = strtolower((string) (($user->division?->name ?? '') . ' ' . ($user->department?->name ?? '')));
+            if (str_contains($divDept, 'pemasaran') || str_contains($divDept, 'marketing')) {
+                $existingValues['departemen'] = 'MKT';
+            } elseif (str_contains($divDept, 'keuangan') || str_contains($divDept, 'fat') || str_contains($divDept, 'accounting')) {
+                $existingValues['departemen'] = 'FAT';
+            } elseif (str_contains($divDept, 'human capital') || str_contains($divDept, 'hr')) {
+                $existingValues['departemen'] = 'HRD';
+            } else {
+                $existingValues['departemen'] = 'BIS';
+            }
+        }
+
+        // Prefill today's date for Berita Acara Penyimpangan (FBAP)
+        if ($formType->code === 'FBAP' && !isset($existingValues['tanggal_berita_acara'])) {
+            $existingValues['tanggal_berita_acara'] = now()->timezone('Asia/Jakarta')->format('Y-m-d');
+        }
+
         return view('submissions.form', compact(
             'formType',
             'submission',
@@ -114,6 +185,7 @@ class SubmissionController extends Controller
             'allDepartments',
             'allDivisions',
             'existingValues',
+            'leaveStats',
             'user'
         ));
     }
@@ -123,7 +195,32 @@ class SubmissionController extends Controller
         $action = $request->input('action', 'submit'); // 'draft' or 'submit'
         $submissionId = $request->input('submission_id');
         $title = $request->input('submission_title');
-        $formData = $request->except(['_token', 'action', 'submission_id', 'submission_title']);
+
+        // Normalize single file to array if needed for validation
+        if ($request->hasFile('lampiran') && !is_array($request->file('lampiran'))) {
+            $request->merge(['lampiran' => [$request->file('lampiran')]]);
+        }
+
+        $request->validate([
+            'submission_title' => $action === 'draft' ? ['nullable', 'string', 'max:255'] : ['required', 'string', 'max:255'],
+            'lampiran' => ['nullable'],
+            'lampiran.*' => ['nullable', 'file', 'max:2048', 'mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png'],
+            'remove_attachments' => ['nullable', 'array'],
+            'remove_attachments.*' => ['integer'],
+        ], [
+            'submission_title.required' => 'Judul / Perihal pengajuan wajib diisi.',
+            'lampiran.*.max' => 'Ukuran setiap berkas lampiran tidak boleh melebihi 2MB.',
+            'lampiran.*.mimes' => 'Format berkas lampiran harus berupa PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, atau PNG.',
+        ]);
+
+        $formData = $request->except(['_token', 'action', 'submission_id', 'submission_title', 'lampiran', 'remove_attachments']);
+
+        $uploadedFiles = $request->file('lampiran');
+        if ($uploadedFiles && !is_array($uploadedFiles)) {
+            $uploadedFiles = [$uploadedFiles];
+        }
+        $uploadedFiles = $uploadedFiles ?: [];
+        $removeAttachmentIds = $request->input('remove_attachments', []);
 
         try {
             if ($action === 'draft') {
@@ -132,7 +229,9 @@ class SubmissionController extends Controller
                     formType: $formType,
                     formData: $formData,
                     submissionId: $submissionId ? (int)$submissionId : null,
-                    title: $title
+                    title: $title,
+                    uploadedFiles: $uploadedFiles,
+                    removeAttachmentIds: $removeAttachmentIds
                 );
 
                 return redirect()->route('submissions.show', $submission->id)
@@ -145,7 +244,9 @@ class SubmissionController extends Controller
                 formType: $formType,
                 formData: $formData,
                 submissionId: $submissionId ? (int)$submissionId : null,
-                title: $title
+                title: $title,
+                uploadedFiles: $uploadedFiles,
+                removeAttachmentIds: $removeAttachmentIds
             );
 
             return redirect()->route('submissions.show', $submission->id)
@@ -216,6 +317,60 @@ class SubmissionController extends Controller
         } catch (Exception $e) {
             return back()->with('error', $e->getMessage());
         }
+    }
+
+    public function downloadAttachment(FormSubmission $submission, FormAttachment $attachment)
+    {
+        $user = Auth::user();
+
+        if ($attachment->form_submission_id !== $submission->id) {
+            abort(404, 'Berkas lampiran tidak ditemukan pada dokumen ini.');
+        }
+
+        // Authorization: Submitter, Assigned Verifier / Verifier role, or Admin
+        $isSubmitter = $submission->user_id === $user->id;
+        $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
+        $isAdmin = $user->isAdmin();
+
+        if (!$isSubmitter && !$isVerifier && !$isAdmin) {
+            abort(403, 'Anda tidak memiliki hak akses untuk mengunduh lampiran dokumen ini.');
+        }
+
+        if (!Storage::disk('public')->exists($attachment->file_path)) {
+            abort(404, 'File lampiran fisik tidak ditemukan di server.');
+        }
+
+        return Storage::disk('public')->download($attachment->file_path, $attachment->file_name);
+    }
+
+    public function previewAttachment(FormSubmission $submission, FormAttachment $attachment)
+    {
+        $user = Auth::user();
+
+        if ($attachment->form_submission_id !== $submission->id) {
+            abort(404, 'Berkas lampiran tidak ditemukan pada dokumen ini.');
+        }
+
+        $isSubmitter = $submission->user_id === $user->id;
+        $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
+        $isAdmin = $user->isAdmin();
+
+        if (!$isSubmitter && !$isVerifier && !$isAdmin) {
+            abort(403, 'Anda tidak memiliki hak akses untuk melihat lampiran dokumen ini.');
+        }
+
+        if (!Storage::disk('public')->exists($attachment->file_path)) {
+            abort(404, 'File lampiran fisik tidak ditemukan di server.');
+        }
+
+        $mime = $attachment->file_type ?: (Storage::disk('public')->mimeType($attachment->file_path) ?: 'application/octet-stream');
+
+        return Storage::disk('public')->response(
+            $attachment->file_path,
+            $attachment->file_name,
+            ['Content-Type' => $mime],
+            'inline'
+        );
     }
 
     public function void(Request $request, FormSubmission $submission): RedirectResponse

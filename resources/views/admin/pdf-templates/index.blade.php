@@ -19,7 +19,7 @@
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         @foreach($formTypes as $ft)
         @php $tpl = $ft->pdfTemplate; @endphp
-        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs hover:border-[#0f2b48] hover:shadow-md transition flex flex-col justify-between group">
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs hover:border-[#007c36] hover:shadow-md transition flex flex-col justify-between group">
             <div>
                 <div class="flex items-center justify-between mb-3">
                     <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-purple-100 text-purple-800 font-mono">
@@ -30,7 +30,7 @@
                     </span>
                 </div>
 
-                <h3 class="text-base font-bold text-slate-900 group-hover:text-[#0f2b48] transition">{{ $ft->name }}</h3>
+                <h3 class="text-base font-bold text-slate-900 group-hover:text-[#007c36] transition">{{ $ft->name }}</h3>
                 <div class="text-[11px] text-blue-600 font-semibold mt-0.5">{{ $ft->category }}</div>
 
                 <div class="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
@@ -55,11 +55,11 @@
 
             <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
                 <a href="{{ route('admin.pdf-templates.preview', $ft->id) }}" target="_blank"
-                   class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
+                   class="px-3 py-1.5 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
                     Test Cetak PDF
                 </a>
                 <a href="{{ route('admin.pdf-templates.edit', $ft->id) }}" 
-                   class="px-4 py-1.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-bold rounded-xl shadow-xs transition">
+                   class="px-4 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-xs transition">
                     Edit Layout &rarr;
                 </a>
             </div>

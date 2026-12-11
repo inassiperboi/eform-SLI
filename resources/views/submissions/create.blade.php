@@ -20,23 +20,29 @@
     @foreach($groupedForms as $category => $forms)
     <div class="space-y-3">
         <div class="flex items-center space-x-2 border-b border-slate-200 pb-2">
-            <span class="w-2 h-2 rounded-full bg-[#0f2b48]"></span>
+            <span class="w-2 h-2 rounded-full bg-[#007c36]"></span>
             <h2 class="text-sm font-bold uppercase tracking-wider text-slate-800">{{ $category }}</h2>
             <span class="text-xs text-slate-400">({{ $forms->count() }} formulir)</span>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             @foreach($forms as $form)
-            <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs hover:border-[#0f2b48] hover:shadow-md transition flex flex-col justify-between group">
+            <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs hover:border-[#007c36] hover:shadow-md transition flex flex-col justify-between group">
                 <div>
-                    <div class="flex items-center justify-between mb-3">
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200 font-mono">
                             {{ $form->code }}
                         </span>
                         <span class="text-[10px] font-mono text-slate-400">Prefix: {{ $form->document_number_prefix }}</span>
                     </div>
 
-                    <h3 class="text-base font-bold text-slate-900 group-hover:text-[#0f2b48] transition">
+                    @if($form->form_identifier)
+                        <div class="inline-block mb-1.5 px-2 py-0.5 rounded bg-[#f7f5ef] border border-[#ded8cb] text-[10px] font-mono font-bold text-[#007c36]">
+                            {{ $form->form_identifier }}
+                        </div>
+                    @endif
+
+                    <h3 class="text-base font-bold text-slate-900 group-hover:text-[#007c36] transition">
                         {{ $form->name }}
                     </h3>
 
@@ -48,7 +54,7 @@
                 <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
                     <span class="text-xs text-slate-400 font-medium">{{ $form->fields_count }} input field</span>
                     <a href="{{ route('forms.apply', $form->id) }}" 
-                       class="inline-flex items-center px-4 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-semibold rounded-xl shadow-xs transition">
+                       class="inline-flex items-center px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-semibold rounded-xl shadow-xs transition">
                         <span>Buka Formulir</span>
                         <svg class="w-3.5 h-3.5 ml-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
                     </a>

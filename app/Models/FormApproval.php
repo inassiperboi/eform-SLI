@@ -47,6 +47,11 @@ class FormApproval extends Model
         return $this->belongsTo(FormSubmission::class, 'form_submission_id');
     }
 
+    public function getSubmissionIdAttribute(): ?int
+    {
+        return $this->form_submission_id;
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

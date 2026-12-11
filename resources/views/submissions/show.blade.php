@@ -1,29 +1,39 @@
 @extends('layouts.app', ['breadcrumb' => 'Detail Dokumen: ' . ($submission->document_number ?? 'Draft')])
 
 @section('content')
-<div class="max-w-5xl mx-auto space-y-6" x-data="{ voidModalOpen: false, deleteModalOpen: false }">
+<div class="max-w-5xl mx-auto space-y-6" 
+     x-data="{ 
+         voidModalOpen: false, 
+         deleteModalOpen: false,
+         previewModalOpen: false, 
+         hcModalOpen: false,
+         previewUrl: '', 
+         previewName: '', 
+         previewType: '', 
+         previewDownloadUrl: '' 
+     }">
 
     <!-- Top Action Toolbar -->
     <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
             <div class="flex items-center space-x-2">
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#f7f5ef] text-slate-700 border border-slate-200 font-mono">
                     {{ $submission->document_number ?? 'DRAFT (Belum Disubmit)' }}
                 </span>
                 <span class="text-xs text-slate-400 font-medium">{{ $submission->formType->name }}</span>
             </div>
             <h1 class="text-xl font-black text-slate-900 mt-1">{{ $submission->title }}</h1>
             <div class="flex items-center space-x-3 text-xs text-slate-500 mt-1 font-mono">
-                <span>Diajukan: {{ $submission->submitted_at ? $submission->submitted_at->format('d M Y, H:i:s') . ' WIB' : ($submission->created_at->format('d M Y, H:i:s') . ' WIB (Draft)') }}</span>
+                <span>Diajukan: {{ $submission->submitted_at ? $submission->submitted_at->format('d/m/Y H:i:s') . ' WIB' : ($submission->created_at->format('d/m/Y H:i:s') . ' WIB (Draft)') }}</span>
                 @if($submission->completed_at)
-                    <span>&bull; Selesai: {{ $submission->completed_at->format('d M Y, H:i:s') . ' WIB' }}</span>
+                    <span>&bull; Selesai: {{ $submission->completed_at->format('d/m/Y H:i:s') . ' WIB' }}</span>
                 @endif
             </div>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
             <!-- Back button -->
-            <a href="{{ route('submissions.index') }}" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition">
+            <a href="{{ route('submissions.index') }}" class="px-3.5 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition">
                 &larr; Daftar
             </a>
 
@@ -42,12 +52,19 @@
                     <span>Unduh PDF Resmi</span>
                 </a>
                 <a href="{{ route('submissions.pdf-stream', $submission->id) }}" target="_blank"
-                   class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition">
+                   class="px-3 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition">
                     Preview PDF
                 </a>
+                @if(!$submission->hcConfirmation)
+                    <button type="button" @click="hcModalOpen = true"
+                            class="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold rounded-xl text-xs shadow-xs transition flex items-center space-x-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                        <span>Konfirmasi ke HC</span>
+                    </button>
+                @endif
             @else
                 <button disabled title="PDF hanya dapat diunduh jika seluruh tahapan verifikasi telah selesai disetujui."
-                        class="px-4 py-2 bg-slate-100 border border-slate-200 text-slate-400 rounded-xl text-xs font-semibold cursor-not-allowed flex items-center space-x-1.5">
+                        class="px-4 py-2 bg-[#f7f5ef] border border-slate-200 text-slate-400 rounded-xl text-xs font-semibold cursor-not-allowed flex items-center space-x-1.5">
                     <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
                     <span>PDF Terkunci (Menunggu Approval)</span>
                 </button>
@@ -108,7 +125,7 @@
                 'iconColor' => 'text-rose-600',
             ],
             'draft' => [
-                'bg' => 'bg-slate-100 border-slate-300',
+                'bg' => 'bg-[#f7f5ef] border-slate-300',
                 'title' => 'Dokumen Berstatus Draft',
                 'desc' => 'Formulir ini belum disubmit ke alur persetujuan. Anda masih dapat mengedit atau menghapusnya.',
                 'textColor' => 'text-slate-800',
@@ -122,7 +139,7 @@
                 'iconColor' => 'text-zinc-600',
             ],
             default => [
-                'bg' => 'bg-slate-100 border-slate-200',
+                'bg' => 'bg-[#f7f5ef] border-slate-200',
                 'title' => ucfirst($submission->status),
                 'desc' => 'Status dokumen saat ini.',
                 'textColor' => 'text-slate-800',
@@ -147,10 +164,114 @@
         </div>
     </div>
 
+    <!-- Section: Konfirmasi Dokumen ke HC -->
+    @if($submission->canDownloadPdf())
+        @php
+            $hcConf = $submission->hcConfirmation;
+            $attCount = $submission->attachments->count();
+        @endphp
+
+        <div class="bg-white rounded-2xl p-6 border {{ $hcConf ? ($hcConf->isVerified() ? 'border-emerald-300 bg-emerald-50/20' : ($hcConf->needsRevision() ? 'border-rose-300 bg-rose-50/20' : 'border-amber-300 bg-amber-50/20')) : 'border-slate-200' }} shadow-xs space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    </div>
+                    <div>
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900">Konfirmasi Dokumen ke Human Capital (HC)</h3>
+                        <p class="text-[11px] text-slate-500">Pengecekan berkas sah bertanda tangan lengkap & lampiran oleh Tim Human Capital.</p>
+                    </div>
+                </div>
+
+                @if($hcConf)
+                    <span class="px-3 py-1 rounded-full text-xs font-bold border {{ $hcConf->getStatusBadgeClass() }}">
+                        {{ $hcConf->getStatusLabel() }}
+                    </span>
+                @else
+                    <button type="button" @click="hcModalOpen = true"
+                            class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-xs transition flex items-center space-x-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                        <span>Kirim Konfirmasi ke HC</span>
+                    </button>
+                @endif
+            </div>
+
+            @if($hcConf)
+                @if($hcConf->isVerified())
+                    <div class="p-3.5 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div class="flex items-center space-x-2.5">
+                            <div class="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 font-bold text-xs">
+                                ✓
+                            </div>
+                            <div>
+                                <span class="font-bold">Dokumen Telah Selesai Diverifikasi oleh Human Capital ({{ $hcConf->checkedBy?->name ?? 'HC Staff' }})</span>
+                                <span class="text-[11px] text-emerald-700 block mt-0.5">Watermark verifikasi resmi telah tersemat pada header kanan atas berkas dokumen PDF.</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center space-x-2 flex-shrink-0">
+                            <a href="{{ route('submissions.pdf-stream', $submission->id) }}" target="_blank"
+                               class="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-lg text-xs shadow-xs transition flex items-center space-x-1">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+                                <span>Preview PDF Terverifikasi</span>
+                            </a>
+                        </div>
+                    </div>
+                @endif
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl">
+                        <span class="text-[10px] text-slate-400 font-bold uppercase block">Waktu Dikonfirmasikan</span>
+                        <span class="font-bold text-slate-900 font-mono">{{ $hcConf->sent_at?->format('d/m/Y H:i') }} WIB</span>
+                        <span class="text-[10px] text-slate-500 block mt-0.5">Penerima: {{ $hcConf->recipient?->name ?? 'Tim Human Capital' }}</span>
+                    </div>
+
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl">
+                        <span class="text-[10px] text-slate-400 font-bold uppercase block">Berkas Terhubung</span>
+                        <span class="font-bold text-slate-900 block">Dokumen PDF Resmi (Sah)</span>
+                        <span class="text-[10px] text-purple-700 font-bold block mt-0.5">
+                            {{ $hcConf->attachments_count > 0 ? "{$hcConf->attachments_count} Berkas Lampiran Otomatis Dikirim" : 'Tidak ada berkas lampiran' }}
+                        </span>
+                    </div>
+
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl">
+                        <span class="text-[10px] text-slate-400 font-bold uppercase block">Hasil Pemeriksaan HC</span>
+                        @if($hcConf->hc_notes)
+                            <span class="font-bold text-slate-800 italic block">"{{ $hcConf->hc_notes }}"</span>
+                            <span class="text-[10px] text-slate-500 block mt-0.5">Oleh: {{ $hcConf->checkedBy?->name ?? 'HC' }} ({{ $hcConf->checked_at?->format('d/m/Y H:i') }})</span>
+                        @else
+                            <span class="text-slate-400 italic">Sedang dalam antrean pemeriksaan oleh Tim HC.</span>
+                        @endif
+                    </div>
+                </div>
+
+                @if($hcConf->sender_notes)
+                    <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700">
+                        <span class="font-bold text-slate-900">Catatan Pengantar Pemohon:</span> {{ $hcConf->sender_notes }}
+                    </div>
+                @endif
+            @else
+                <div class="p-4 bg-emerald-50/50 border border-emerald-200/80 rounded-xl text-xs text-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <div class="font-bold text-emerald-900">Dokumen Telah Disetujui Lengkap</div>
+                        <div class="text-[11px] text-slate-600 mt-0.5">
+                            Kirimkan konfirmasi ke Tim Human Capital (HC). Sistem akan secara otomatis menyertakan dokumen PDF resmi bertanda tangan lengkap beserta 
+                            <strong>{{ $attCount > 0 ? "{$attCount} berkas lampiran" : 'seluruh isian formulir' }}</strong> agar dapat langsung diverifikasi dan diarsipkan oleh tim HC.
+                        </div>
+                    </div>
+                    <button type="button" @click="hcModalOpen = true"
+                            class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-xs transition flex-shrink-0 flex items-center space-x-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                        <span>Kirim Konfirmasi ke HC</span>
+                    </button>
+                </div>
+            @endif
+        </div>
+    @endif
+
     <!-- Submitter Snapshot & Metadata Grid -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
         <div class="flex items-center space-x-2 border-b border-slate-200 pb-3">
-            <svg class="w-4 h-4 text-[#0f2b48]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+            <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-800">Snapshot Identitas Pengaju</h3>
         </div>
 
@@ -178,13 +299,16 @@
     <!-- Dynamic Form Values Table -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
         <div class="flex items-center space-x-2 border-b border-slate-200 pb-3">
-            <svg class="w-4 h-4 text-[#0f2b48]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+            <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-800">Isian Formulir Permintaan</h3>
         </div>
 
         @if($submission->values->isEmpty())
             <div class="text-center py-6 text-xs text-slate-400">Belum ada isian data pada formulir ini.</div>
         @else
+            @php
+                $fieldsByName = $submission->formType?->fields?->keyBy('name') ?? collect();
+            @endphp
             <div class="border border-slate-200 rounded-xl overflow-hidden">
                 <table class="w-full text-left text-xs divide-y divide-slate-200">
                     <tbody class="divide-y divide-slate-100">
@@ -192,6 +316,7 @@
                             @php
                                 $parsed = json_decode($val->value, true);
                                 $isJson = json_last_error() === JSON_ERROR_NONE && is_array($parsed);
+                                $fieldDef = $val->formField ?? $fieldsByName->get($val->field_name);
                             @endphp
                             <tr class="hover:bg-slate-50/50">
                                 <td class="py-3 px-4 w-1/3 font-semibold text-slate-600 bg-slate-50/70 border-r border-slate-200 align-top">
@@ -201,30 +326,95 @@
                                     @if($isJson)
                                         @if(!empty($parsed) && isset($parsed[0]) && is_array($parsed[0]))
                                             <!-- Table Repeater Display -->
-                                            <div class="border border-slate-200 rounded-lg overflow-hidden shadow-xs mt-1">
+                                            @php
+                                                $repColTypes = [];
+                                                if ($fieldDef && is_array($fieldDef->repeater_columns)) {
+                                                    foreach ($fieldDef->repeater_columns as $rc) {
+                                                        if (!empty($rc['name'])) {
+                                                            $repColTypes[(string) $rc['name']] = (string) ($rc['type'] ?? 'text');
+                                                        }
+                                                    }
+                                                }
+                                                $keys = array_keys($parsed[0]);
+                                                $currencyCols = [];
+                                                foreach ($keys as $k) {
+                                                    if (in_array($k, ['nominal', 'biaya', 'subtotal'], true) || ($repColTypes[$k] ?? '') === 'currency') {
+                                                        $currencyCols[] = $k;
+                                                    }
+                                                }
+                                                $primarySumCol = $currencyCols[0] ?? null;
+                                                $sumNominal = 0.0;
+                                                if ($primarySumCol !== null) {
+                                                    foreach ($parsed as $r) {
+                                                        $sumNominal += \App\Models\FormSubmission::parseNumericValue($r[$primarySumCol] ?? 0);
+                                                    }
+                                                }
+                                            @endphp
+                                            <div class="border border-slate-200 rounded-lg overflow-x-auto shadow-xs mt-1">
                                                 <table class="w-full text-left text-[11px]">
-                                                    <thead class="bg-slate-100 font-bold text-slate-700 border-b border-slate-200">
+                                                    <thead class="bg-[#f7f5ef] font-bold text-slate-700 border-b border-slate-200">
                                                         <tr>
-                                                            @foreach(array_keys($parsed[0]) as $k)
-                                                                <th class="py-1.5 px-3 capitalize">{{ str_replace('_', ' ', $k) }}</th>
+                                                            @foreach($keys as $k)
+                                                                @php $isCurrencyCol = in_array($k, $currencyCols, true); @endphp
+                                                                <th class="py-1.5 px-3 capitalize {{ $isCurrencyCol ? 'text-right' : '' }}">{{ str_replace('_', ' ', $k) }}</th>
                                                             @endforeach
                                                         </tr>
                                                     </thead>
                                                     <tbody class="divide-y divide-slate-100">
                                                         @foreach($parsed as $row)
                                                         <tr>
-                                                            @foreach(array_keys($parsed[0]) as $k)
-                                                                <td class="py-1.5 px-3">{{ $row[$k] ?? '-' }}</td>
+                                                            @foreach($keys as $k)
+                                                                @php
+                                                                    $isCurrencyCol = in_array($k, $currencyCols, true);
+                                                                    $isDateCol = (($repColTypes[$k] ?? '') === 'date' || \App\Models\FormSubmission::isDateFieldOrName(null, (string) $k));
+                                                                    $isTimeCol = (($repColTypes[$k] ?? '') === 'time' || \App\Models\FormSubmission::isTimeFieldOrName(null, (string) $k));
+                                                                @endphp
+                                                                @if($isCurrencyCol)
+                                                                    <td class="py-1.5 px-3 text-right font-mono font-semibold whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($row[$k] ?? 0) }}</td>
+                                                                @elseif($isDateCol)
+                                                                    <td class="py-1.5 px-3 font-mono whitespace-nowrap">{{ \App\Models\FormSubmission::formatDateDisplay(isset($row[$k]) && is_scalar($row[$k]) ? (string) $row[$k] : null) }}</td>
+                                                                @elseif($isTimeCol)
+                                                                    <td class="py-1.5 px-3 font-mono whitespace-nowrap">{{ \App\Models\FormSubmission::normalizeTime24h(isset($row[$k]) && is_scalar($row[$k]) ? (string) $row[$k] : null) ?? ($row[$k] ?? '-') }}</td>
+                                                                @else
+                                                                    <td class="py-1.5 px-3">{{ $row[$k] ?? '-' }}</td>
+                                                                @endif
                                                             @endforeach
                                                         </tr>
                                                         @endforeach
                                                     </tbody>
+                                                    @if($primarySumCol !== null)
+                                                        <tfoot class="bg-emerald-50 border-t border-emerald-200">
+                                                            <tr>
+                                                                <td colspan="{{ max(1, count($keys) - 1) }}" class="py-1.5 px-3 text-right font-bold text-slate-800">TOTAL BIAYA</td>
+                                                                <td class="py-1.5 px-3 text-right font-black font-mono text-[#007c36] whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($sumNominal) }}</td>
+                                                            </tr>
+                                                            <tr class="bg-[#fbf9f5] border-t border-emerald-200/70">
+                                                                <td colspan="{{ count($keys) }}" class="py-1.5 px-3 text-right text-[10px] text-slate-600">
+                                                                    <span class="font-bold">Terbilang:</span>
+                                                                    <span class="italic font-semibold text-slate-800">{{ \App\Models\FormSubmission::terbilang($sumNominal) }}</span>
+                                                                </td>
+                                                            </tr>
+                                                        </tfoot>
+                                                    @endif
                                                 </table>
                                             </div>
+                                        @elseif(($fieldDef && $fieldDef->type === 'date_range') || (array_key_exists('start', $parsed) && array_key_exists('end', $parsed)))
+                                            <span class="font-mono font-semibold text-slate-800">{{ \App\Models\FormSubmission::formatDateRangeDisplay($parsed) }}</span>
                                         @else
                                             <div class="flex flex-wrap gap-1">
                                                 @foreach($parsed as $item)
-                                                    <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] border border-slate-200">{{ is_array($item) ? json_encode($item) : $item }}</span>
+                                                    @php
+                                                        $label = $item;
+                                                        if ($fieldDef && is_array($fieldDef->options)) {
+                                                            foreach ($fieldDef->options as $opt) {
+                                                                if (($opt['value'] ?? '') == $item) {
+                                                                    $label = $opt['label'] ?? $item;
+                                                                    break;
+                                                                }
+                                                            }
+                                                        }
+                                                    @endphp
+                                                    <span class="px-2 py-0.5 rounded bg-[#f7f5ef] text-slate-700 text-[11px] border border-slate-200">{{ is_array($label) ? json_encode($label) : $label }}</span>
                                                 @endforeach
                                             </div>
                                         @endif
@@ -234,14 +424,39 @@
                                             if (in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi']) && is_numeric($val->value)) {
                                                 $employeeUser = \App\Models\User::find($val->value);
                                             }
+                                            $displayStr = $val->value;
+                                            $currencyTerbilang = null;
+                                            if (!$employeeUser && $fieldDef && in_array($fieldDef->type, ['radio', 'select']) && is_array($fieldDef->options)) {
+                                                foreach ($fieldDef->options as $opt) {
+                                                    if (($opt['value'] ?? '') == $val->value) {
+                                                        $displayStr = $opt['label'] ?? $val->value;
+                                                        break;
+                                                    }
+                                                }
+                                            } elseif (!$employeeUser && (($fieldDef && $fieldDef->type === 'date') || preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $val->value) === 1 || \App\Models\FormSubmission::isDateFieldOrName($fieldDef, (string) $val->field_name))) {
+                                                $displayStr = \App\Models\FormSubmission::formatDateDisplay((string) $val->value);
+                                            } elseif (!$employeeUser && \App\Models\FormSubmission::isTimeFieldOrName($fieldDef, (string) $val->field_name)) {
+                                                $displayStr = \App\Models\FormSubmission::normalizeTime24h((string) $val->value) ?? $val->value;
+                                            } elseif ($fieldDef && $fieldDef->type === 'currency' && $val->value !== null && $val->value !== '') {
+                                                $numVal = \App\Models\FormSubmission::parseNumericValue($val->value);
+                                                $displayStr = \App\Models\FormSubmission::formatCurrencyDisplay($numVal);
+                                                if (in_array($val->field_name, ['total_biaya_dinas', 'total_biaya', 'total_uang_makan', 'total_uang_transport'], true)) {
+                                                    $currencyTerbilang = \App\Models\FormSubmission::terbilang($numVal);
+                                                }
+                                            }
                                         @endphp
                                         @if($employeeUser)
-                                            <div class="inline-flex items-center space-x-2 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+                                            <div class="inline-flex items-center space-x-2 bg-[#f7f5ef] px-2.5 py-1 rounded-lg border border-slate-200">
                                                 <span class="font-bold text-slate-900">{{ $employeeUser->name }}</span>
                                                 <span class="text-[11px] text-slate-500 font-mono">({{ $employeeUser->employee_id }} - {{ $employeeUser->position?->name ?? 'Pegawai' }})</span>
                                             </div>
                                         @else
-                                            {!! nl2br(e($val->value)) !!}
+                                            <div>{!! nl2br(e(($displayStr !== null && $displayStr !== '') ? $displayStr : '-')) !!}</div>
+                                            @if($currencyTerbilang)
+                                                <div class="mt-1 text-[11px] text-slate-600 italic">
+                                                    <span class="font-semibold not-italic text-slate-500">Terbilang:</span> {{ $currencyTerbilang }}
+                                                </div>
+                                            @endif
                                         @endif
                                     @endif
                                 </td>
@@ -253,11 +468,80 @@
         @endif
     </div>
 
+    <!-- Berkas Lampiran Pendukung Section -->
+    <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+            <div class="flex items-center space-x-2">
+                <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path></svg>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-800">Berkas Lampiran Pendukung</h3>
+            </div>
+            @if($submission->attachments->isNotEmpty())
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                    {{ $submission->attachments->count() }} Berkas Terlampir
+                </span>
+            @endif
+        </div>
+
+        @if($submission->attachments->isEmpty())
+            <div class="py-4 px-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-xs text-slate-400">
+                Tidak ada berkas lampiran pendukung yang disertakan pada pengajuan ini.
+            </div>
+        @else
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                @foreach($submission->attachments as $att)
+                    @php
+                        $ext = strtolower(pathinfo($att->file_name, PATHINFO_EXTENSION));
+                        $iconColor = match($ext) {
+                            'pdf' => 'text-rose-600 bg-rose-50 border-rose-200',
+                            'doc', 'docx' => 'text-blue-600 bg-blue-50 border-blue-200',
+                            'xls', 'xlsx' => 'text-emerald-600 bg-emerald-50 border-emerald-200',
+                            'jpg', 'jpeg', 'png', 'webp' => 'text-amber-600 bg-amber-50 border-amber-200',
+                            default => 'text-slate-600 bg-slate-50 border-slate-200'
+                        };
+                        $previewUrl = route('submissions.attachments.preview', [$submission->id, $att->id]);
+                        $downloadUrl = route('submissions.attachments.download', [$submission->id, $att->id]);
+                    @endphp
+                    <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between hover:bg-[#f7f5ef]/70 transition">
+                        <div class="flex items-center space-x-3 min-w-0 pr-2 cursor-pointer"
+                             @click="previewModalOpen = true; previewUrl = '{{ $previewUrl }}'; previewName = '{{ addslashes($att->file_name) }}'; previewType = '{{ $ext }}'; previewDownloadUrl = '{{ $downloadUrl }}'">
+                            <div class="w-10 h-10 rounded-lg flex items-center justify-center font-bold text-xs uppercase border {{ $iconColor }} flex-shrink-0">
+                                {{ $ext ?: 'FILE' }}
+                            </div>
+                            <div class="min-w-0">
+                                <span class="font-bold text-slate-900 text-xs block truncate hover:text-[#007c36]" title="{{ $att->file_name }}">{{ $att->file_name }}</span>
+                                <div class="text-[10px] text-slate-400 mt-0.5 flex items-center space-x-2">
+                                    <span>{{ number_format($att->file_size / 1024, 1) }} KB</span>
+                                    <span>&bull;</span>
+                                    <span>{{ $att->created_at?->format('d/m/Y H:i') }}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center space-x-1.5 flex-shrink-0">
+                            <button type="button"
+                                    @click="previewModalOpen = true; previewUrl = '{{ $previewUrl }}'; previewName = '{{ addslashes($att->file_name) }}'; previewType = '{{ $ext }}'; previewDownloadUrl = '{{ $downloadUrl }}'"
+                                    class="px-2.5 py-1.5 bg-[#007c36]/10 hover:bg-[#007c36] text-[#007c36] hover:text-white border border-[#007c36]/30 rounded-lg text-xs font-semibold flex items-center space-x-1 transition shadow-xs">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+                                <span>Lihat</span>
+                            </button>
+
+                            <a href="{{ $downloadUrl }}"
+                               class="px-2.5 py-1.5 bg-white hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-300 rounded-lg text-xs font-semibold flex items-center space-x-1 shadow-xs transition">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                <span>Unduh</span>
+                            </a>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        @endif
+    </div>
+
     <!-- SEQUENTIAL APPROVAL TIMELINE -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-6">
         <div class="flex items-center justify-between border-b border-slate-200 pb-3">
             <div class="flex items-center space-x-2">
-                <svg class="w-4 h-4 text-[#0f2b48]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                 <h3 class="text-xs font-bold uppercase tracking-wider text-slate-800">Timeline & Riwayat Persetujuan Berjenjang</h3>
             </div>
             <span class="text-xs font-mono font-bold text-slate-500">
@@ -267,7 +551,11 @@
 
         @if($submission->approvals->isEmpty())
             <div class="p-6 text-center text-xs text-slate-400">
-                Alur persetujuan belum diinisialisasi untuk dokumen draft ini. Begitu dokumen disubmit, sistem akan menentukan General Manager dan Human Capital Manager secara otomatis.
+                @if($submission->isCompleted())
+                    Dokumen ini telah selesai secara otomatis tanpa tahapan persetujuan tambahan (Approval Level 2 dan Level 3 dilewati).
+                @else
+                    Alur persetujuan belum diinisialisasi untuk dokumen draft ini. Begitu dokumen disubmit, sistem akan menentukan approver sesuai konfigurasi Master Pegawai.
+                @endif
             </div>
         @else
             <div class="relative pl-6 space-y-8 before:absolute before:left-3 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
@@ -377,7 +665,7 @@
             <form action="{{ route('submissions.destroy', $submission->id) }}" method="POST" class="flex items-center space-x-3 pt-2">
                 @csrf
                 @method('DELETE')
-                <button type="button" @click="deleteModalOpen = false" class="w-1/2 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
+                <button type="button" @click="deleteModalOpen = false" class="w-1/2 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
                     Batal
                 </button>
                 <button type="submit" class="w-1/2 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs">
@@ -413,7 +701,7 @@
                 </div>
 
                 <div class="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
-                    <button type="button" @click="voidModalOpen = false" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl">
+                    <button type="button" @click="voidModalOpen = false" class="px-4 py-2 bg-[#f7f5ef] text-slate-700 text-xs font-semibold rounded-xl">
                         Batal
                     </button>
                     <button type="submit" class="px-5 py-2 bg-zinc-800 hover:bg-zinc-900 text-white text-xs font-bold rounded-xl shadow-xs">
@@ -421,6 +709,132 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- PREVIEW MODAL FOR ATTACHMENTS (Images & PDFs) -->
+    <div x-show="previewModalOpen" 
+         class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/80 backdrop-blur-sm" 
+         x-cloak 
+         @keydown.escape.window="previewModalOpen = false">
+        <div class="bg-white rounded-3xl max-w-5xl w-full h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200" 
+             @click.away="previewModalOpen = false">
+            <!-- Modal Header -->
+            <div class="px-6 py-4 bg-[#fbf9f5] border-b border-[#ded8cb] flex items-center justify-between">
+                <div class="flex items-center space-x-3 min-w-0 pr-4">
+                    <div class="w-9 h-9 rounded-xl bg-[#007c36]/10 text-[#007c36] flex items-center justify-center flex-shrink-0 font-bold text-xs uppercase">
+                        <span x-text="previewType"></span>
+                    </div>
+                    <div class="min-w-0">
+                        <h4 class="text-sm font-bold text-slate-900 truncate" x-text="previewName"></h4>
+                        <p class="text-[11px] text-slate-500">Pratinjau Berkas Lampiran Pendukung</p>
+                    </div>
+                </div>
+
+                <div class="flex items-center space-x-2 flex-shrink-0">
+                    <a :href="previewUrl" target="_blank" 
+                       class="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-semibold flex items-center space-x-1.5 shadow-xs transition">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                        <span>Buka Tab Baru</span>
+                    </a>
+                    <a :href="previewDownloadUrl" 
+                       class="px-3 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                        <span>Unduh</span>
+                    </a>
+                    <button type="button" @click="previewModalOpen = false" 
+                            class="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Modal Body -->
+            <div class="flex-1 bg-slate-900/5 p-4 overflow-auto flex items-center justify-center">
+                <template x-if="['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(previewType.toLowerCase())">
+                    <img :src="previewUrl" :alt="previewName" class="max-w-full max-h-full object-contain rounded-xl shadow-lg border border-slate-200">
+                </template>
+                <template x-if="previewType.toLowerCase() === 'pdf'">
+                    <iframe :src="previewUrl" class="w-full h-full min-h-[500px] rounded-xl border border-slate-300 bg-white" title="PDF Preview"></iframe>
+                </template>
+                <template x-if="!['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'pdf'].includes(previewType.toLowerCase())">
+                    <div class="text-center p-8 bg-white rounded-2xl shadow-sm border border-slate-200 max-w-md">
+                        <div class="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-4 font-bold text-lg uppercase">
+                            <span x-text="previewType"></span>
+                        </div>
+                        <h4 class="text-base font-bold text-slate-900 mb-1" x-text="previewName"></h4>
+                        <p class="text-xs text-slate-500 mb-6">Format berkas ini tidak dapat dipratinjau langsung di peramban. Silakan unduh atau buka berkas untuk melihat isinya.</p>
+                        <a :href="previewDownloadUrl" class="inline-flex items-center px-5 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md transition space-x-2">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                            <span>Unduh Berkas Sekarang</span>
+                        </a>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Kirim Konfirmasi ke HC -->
+    <div x-show="hcModalOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+        <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+            <div class="fixed inset-0 bg-slate-900/60 transition-opacity" @click="hcModalOpen = false"></div>
+            <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
+
+            <div class="inline-block align-bottom bg-white rounded-2xl text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-200">
+                <form action="{{ route('submissions.send-to-hc', $submission->id) }}" method="POST">
+                    @csrf
+                    <div class="p-6 space-y-4">
+                        <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                            <div>
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-800">Human Capital</span>
+                                <h3 class="text-base font-black text-slate-900 mt-1">Kirim Konfirmasi Dokumen ke HC</h3>
+                                <p class="text-xs text-slate-500">Penerima: <strong>Tim Human Capital (HC)</strong></p>
+                            </div>
+                            <button type="button" @click="hcModalOpen = false" class="text-slate-400 hover:text-slate-600">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            </button>
+                        </div>
+
+                        <!-- Info berkas yang akan otomatis terkirim -->
+                        <div class="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2 text-xs">
+                            <div class="font-bold text-emerald-900 flex items-center space-x-1.5">
+                                <svg class="w-4 h-4 text-emerald-700 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                <span>Berkas yang Otomatis Dikirimkan ke Tim HC:</span>
+                            </div>
+                            <ul class="space-y-1 text-slate-700 list-disc list-inside text-[11px]">
+                                <li><strong>Dokumen PDF Resmi:</strong> Bertanda tangan digital sah seluruh pejabat (Level 1, 2, 3).</li>
+                                <li>
+                                    <strong>Berkas Lampiran Pendukung:</strong> 
+                                    @if($submission->attachments->isNotEmpty())
+                                        <span class="text-purple-700 font-bold">{{ $submission->attachments->count() }} file ({{ $submission->attachments->pluck('file_name')->implode(', ') }})</span>
+                                    @else
+                                        <span class="text-slate-500 italic">Tidak ada file lampiran</span>
+                                    @endif
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div>
+                            <label for="sender_notes" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Catatan / Pesan Pengantar untuk Tim HC (Opsional)
+                            </label>
+                            <textarea name="sender_notes" id="sender_notes" rows="3"
+                                      placeholder="Contoh: Dokumen cuti/lembur/biaya dinas telah selesai di-acc direksi/atasan, mohon dicek dan diarsipkan. Terima kasih."
+                                      class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:bg-white focus:ring-2 focus:ring-[#007c36]"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end space-x-2">
+                        <button type="button" @click="hcModalOpen = false" class="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs transition">
+                            Batal
+                        </button>
+                        <button type="submit" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-xs transition flex items-center space-x-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                            <span>Kirim Konfirmasi ke HC</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 

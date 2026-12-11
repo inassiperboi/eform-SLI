@@ -109,6 +109,11 @@ class FormSubmission extends Model
             ->whereIn('status', ['pending', 'in_review']);
     }
 
+    public function hcConfirmation(): HasOne
+    {
+        return $this->hasOne(HcDocumentConfirmation::class, 'form_submission_id');
+    }
+
     /**
      * Strict Deletion Rule:
      * - Count of actual approvals == 0: Submitter (or Super Admin) can delete.
@@ -143,6 +148,31 @@ class FormSubmission extends Model
         return $user->hasRole('Super Administrator') || $user->can('documents.void');
     }
 
+    public function isCompleted(): bool
+    {
+        return $this->status === self::STATUS_COMPLETED;
+    }
+
+    public function isRejected(): bool
+    {
+        return $this->status === self::STATUS_REJECTED;
+    }
+
+    public function isDraft(): bool
+    {
+        return $this->status === self::STATUS_DRAFT;
+    }
+
+    public function isInReview(): bool
+    {
+        return $this->status === self::STATUS_IN_REVIEW;
+    }
+
+    public function isWaitingApproval(): bool
+    {
+        return in_array($this->status, [self::STATUS_WAITING_APPROVAL, self::STATUS_IN_REVIEW]);
+    }
+
     public function isFullyApproved(): bool
     {
         return in_array($this->status, [self::STATUS_APPROVED, self::STATUS_COMPLETED]);
@@ -162,5 +192,514 @@ class FormSubmission extends Model
         
         $decoded = json_decode($val->value, true);
         return json_last_error() === JSON_ERROR_NONE ? $decoded : $val->value;
+    }
+
+    /**
+     * Normalize a date string from dd/mm/yyyy, d / m / Y, d-m-Y, or Y-m-d into canonical Y-m-d format.
+     */
+    public static function normalizeDateIso(?string $value): ?string
+    {
+        $trimmed = trim((string) $value);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $trimmed, $m) === 1) {
+            $year = (int) $m[1];
+            $month = (int) $m[2];
+            $day = (int) $m[3];
+            if (checkdate($month, $day, $year)) {
+                return sprintf('%04d-%02d-%02d', $year, $month, $day);
+            }
+
+            return null;
+        }
+
+        if (preg_match('/^(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})$/', $trimmed, $m) === 1) {
+            $day = (int) $m[1];
+            $month = (int) $m[2];
+            $year = (int) $m[3];
+            if (checkdate($month, $day, $year)) {
+                return sprintf('%04d-%02d-%02d', $year, $month, $day);
+            }
+
+            return null;
+        }
+
+        if (preg_match('/^(\d{1,2})-(\d{1,2})-(\d{4})$/', $trimmed, $m) === 1) {
+            $day = (int) $m[1];
+            $month = (int) $m[2];
+            $year = (int) $m[3];
+            if (checkdate($month, $day, $year)) {
+                return sprintf('%04d-%02d-%02d', $year, $month, $day);
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Format a stored or submitted date value into dd/mm/yyyy display format.
+     */
+    public static function formatDateDisplay(?string $value, string $fallback = '-'): string
+    {
+        $trimmed = trim((string) $value);
+        if ($trimmed === '') {
+            return $fallback;
+        }
+
+        $iso = self::normalizeDateIso($trimmed);
+        if ($iso === null) {
+            return $trimmed;
+        }
+
+        [$year, $month, $day] = explode('-', $iso);
+
+        return "{$day}/{$month}/{$year}";
+    }
+
+    /**
+     * Format an associative date range array into dd/mm/yyyy s/d dd/mm/yyyy.
+     *
+     * @param  array{start?: mixed, end?: mixed}|null  $range
+     */
+    public static function formatDateRangeDisplay(?array $range, string $fallback = '-'): string
+    {
+        if ($range === null) {
+            return $fallback;
+        }
+
+        $startRaw = isset($range['start']) && is_scalar($range['start']) ? (string) $range['start'] : '';
+        $endRaw = isset($range['end']) && is_scalar($range['end']) ? (string) $range['end'] : '';
+
+        $start = self::formatDateDisplay($startRaw, '');
+        $end = self::formatDateDisplay($endRaw, '');
+
+        if ($start === '' && $end === '') {
+            return $fallback;
+        }
+
+        if ($start !== '' && $end !== '') {
+            return "{$start} s/d {$end}";
+        }
+
+        return $start !== '' ? $start : $end;
+    }
+
+    /**
+     * Determine whether a field definition or field key represents a date value.
+     */
+    public static function isDateFieldOrName(?FormField $fieldDef, string $fieldName): bool
+    {
+        if ($fieldDef !== null && $fieldDef->type === 'date') {
+            return true;
+        }
+
+        return preg_match('/(^tanggal$|tanggal_|_tanggal|^tgl_|_tgl$)/i', $fieldName) === 1;
+    }
+
+    /**
+     * Normalize any 24-hour or AM/PM time string into strict 24-hour HH:mm format.
+     */
+    public static function normalizeTime24h(?string $value): ?string
+    {
+        $trimmed = trim((string) $value);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^(\d{1,2})\s*[:.]\s*(\d{2})(?::\d{2})?\s*(AM|PM)?$/i', $trimmed, $m) === 1) {
+            $hour = (int) $m[1];
+            $minute = (int) $m[2];
+            $ampm = isset($m[3]) ? strtoupper($m[3]) : '';
+
+            if ($ampm !== '') {
+                if ($hour < 1 || $hour > 12 || $minute < 0 || $minute > 59) {
+                    return null;
+                }
+                if ($ampm === 'PM' && $hour < 12) {
+                    $hour += 12;
+                } elseif ($ampm === 'AM' && $hour === 12) {
+                    $hour = 0;
+                }
+            }
+
+            if ($hour < 0 || $hour > 23 || $minute < 0 || $minute > 59) {
+                return null;
+            }
+
+            return sprintf('%02d:%02d', $hour, $minute);
+        }
+
+        return null;
+    }
+
+    /**
+     * Determine whether a field definition or field name represents a time input.
+     */
+    public static function isTimeFieldOrName(?FormField $fieldDef, string $fieldName): bool
+    {
+        if ($fieldDef !== null && $fieldDef->type === 'time') {
+            return true;
+        }
+
+        return preg_match('/^(jam|waktu)(_|$)/i', $fieldName) === 1;
+    }
+
+    /**
+     * Parse numeric or Indonesian/standard currency strings into float.
+     */
+    public static function parseNumericValue(mixed $value): float
+    {
+        if (is_int($value) || is_float($value)) {
+            return (float) $value;
+        }
+
+        if (!is_scalar($value)) {
+            return 0.0;
+        }
+
+        $str = trim((string) $value);
+        if ($str === '') {
+            return 0.0;
+        }
+
+        if (is_numeric($str)) {
+            return (float) $str;
+        }
+
+        $clean = preg_replace('/[^\d,.\-]/', '', $str) ?? '';
+        if ($clean === '' || $clean === '-') {
+            return 0.0;
+        }
+
+        if (str_contains($clean, ',') && str_contains($clean, '.')) {
+            $normalized = str_replace('.', '', $clean);
+            $normalized = str_replace(',', '.', $normalized);
+
+            return is_numeric($normalized) ? (float) $normalized : 0.0;
+        }
+
+        if (str_contains($clean, ',')) {
+            $normalized = str_replace(',', '.', $clean);
+
+            return is_numeric($normalized) ? (float) $normalized : 0.0;
+        }
+
+        if (preg_match('/^-?\d{1,3}(\.\d{3})+$/', $clean) === 1) {
+            $normalized = str_replace('.', '', $clean);
+
+            return is_numeric($normalized) ? (float) $normalized : 0.0;
+        }
+
+        return is_numeric($clean) ? (float) $clean : 0.0;
+    }
+
+    /**
+     * Sum nominal currency values from either repeatable rows or a legacy scalar amount.
+     */
+    public static function sumRepeaterNominal(mixed $rawValue): float
+    {
+        if (is_array($rawValue)) {
+            $sum = 0.0;
+            foreach ($rawValue as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $candidate = $row['nominal'] ?? $row['biaya'] ?? $row['subtotal'] ?? 0;
+                $sum += self::parseNumericValue($candidate);
+            }
+
+            return $sum;
+        }
+
+        return self::parseNumericValue($rawValue);
+    }
+
+    /**
+     * Format currency amounts in Indonesian Rupiah dot-thousands and comma-decimals (Rp X.XXX.XXX,00).
+     */
+    public static function formatCurrencyDisplay(mixed $value, int $decimals = 2): string
+    {
+        $numeric = self::parseNumericValue($value);
+
+        return 'Rp ' . number_format($numeric, $decimals, ',', '.');
+    }
+
+    /**
+     * Convert numeric amounts to Indonesian spelled-out Rupiah words (Terbilang).
+     */
+    public static function terbilang(mixed $value): string
+    {
+        $numeric = round(self::parseNumericValue($value), 2);
+        if (abs($numeric) < 0.005) {
+            return 'Nol Rupiah';
+        }
+
+        $isNegative = $numeric < 0;
+        $absValue = abs($numeric);
+        $formatted = number_format($absValue, 2, '.', '');
+        [$intPartStr, $decPartStr] = explode('.', $formatted);
+        $intPart = (int) $intPartStr;
+
+        $words = $intPart === 0 ? 'Nol' : self::terbilangInteger($intPart);
+        $words = preg_replace('/\s+/', ' ', trim($words)) ?? trim($words);
+
+        if ((int) $decPartStr > 0) {
+            $digitWords = [
+                '0' => 'Nol',
+                '1' => 'Satu',
+                '2' => 'Dua',
+                '3' => 'Tiga',
+                '4' => 'Empat',
+                '5' => 'Lima',
+                '6' => 'Enam',
+                '7' => 'Tujuh',
+                '8' => 'Delapan',
+                '9' => 'Sembilan',
+            ];
+            $decWords = [];
+            foreach (str_split($decPartStr) as $ch) {
+                if (isset($digitWords[$ch])) {
+                    $decWords[] = $digitWords[$ch];
+                }
+            }
+            if (!empty($decWords)) {
+                $words .= ' Koma ' . implode(' ', $decWords);
+            }
+        }
+
+        return ($isNegative ? 'Minus ' : '') . $words . ' Rupiah';
+    }
+
+    /**
+     * Recursive Indonesian number-to-words helper for non-negative integers.
+     */
+    protected static function terbilangInteger(int $number): string
+    {
+        $units = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan', 'Sepuluh', 'Sebelas'];
+
+        if ($number < 12) {
+            return $units[$number];
+        }
+        if ($number < 20) {
+            return self::terbilangInteger($number - 10) . ' Belas';
+        }
+        if ($number < 100) {
+            $tens = self::terbilangInteger(intdiv($number, 10)) . ' Puluh';
+            $rem = $number % 10;
+
+            return $rem > 0 ? $tens . ' ' . self::terbilangInteger($rem) : $tens;
+        }
+        if ($number < 200) {
+            $rem = $number - 100;
+
+            return $rem > 0 ? 'Seratus ' . self::terbilangInteger($rem) : 'Seratus';
+        }
+        if ($number < 1000) {
+            $hundreds = self::terbilangInteger(intdiv($number, 100)) . ' Ratus';
+            $rem = $number % 100;
+
+            return $rem > 0 ? $hundreds . ' ' . self::terbilangInteger($rem) : $hundreds;
+        }
+        if ($number < 2000) {
+            $rem = $number - 1000;
+
+            return $rem > 0 ? 'Seribu ' . self::terbilangInteger($rem) : 'Seribu';
+        }
+        if ($number < 1000000) {
+            $thousands = self::terbilangInteger(intdiv($number, 1000)) . ' Ribu';
+            $rem = $number % 1000;
+
+            return $rem > 0 ? $thousands . ' ' . self::terbilangInteger($rem) : $thousands;
+        }
+        if ($number < 1000000000) {
+            $millions = self::terbilangInteger(intdiv($number, 1000000)) . ' Juta';
+            $rem = $number % 1000000;
+
+            return $rem > 0 ? $millions . ' ' . self::terbilangInteger($rem) : $millions;
+        }
+        if ($number < 1000000000000) {
+            $billions = self::terbilangInteger(intdiv($number, 1000000000)) . ' Miliar';
+            $rem = $number % 1000000000;
+
+            return $rem > 0 ? $billions . ' ' . self::terbilangInteger($rem) : $billions;
+        }
+
+        $trillions = self::terbilangInteger(intdiv($number, 1000000000000)) . ' Triliun';
+        $rem = $number % 1000000000000;
+
+        return $rem > 0 ? $trillions . ' ' . self::terbilangInteger($rem) : $trillions;
+    }
+
+    /**
+     * Extract the requested date or date range from form values (e.g. leave period, business travel dates).
+     *
+     * @return array{label: string, date: string, note: ?string}
+     */
+    public function getRequestedDateMeta(): array
+    {
+        $values = $this->relationLoaded('values')
+            ? $this->values
+            : $this->values()->get();
+
+        $valMap = [];
+        foreach ($values as $v) {
+            $valMap[$v->field_name] = $v->value;
+        }
+
+        $getScalar = static function (string $key) use ($valMap): string {
+            return isset($valMap[$key]) && is_scalar($valMap[$key])
+                ? trim((string) $valMap[$key])
+                : '';
+        };
+
+        $formatPair = static function (string $startRaw, string $endRaw): string {
+            $start = self::formatDateDisplay($startRaw, '');
+            $end = self::formatDateDisplay($endRaw, '');
+
+            if ($start !== '' && $end !== '') {
+                return $start === $end ? $start : "{$start} s/d {$end}";
+            }
+
+            return $start !== '' ? $start : $end;
+        };
+
+        $formCode = strtoupper((string) ($this->formType?->code ?? ''));
+
+        // 1. Leave / Training start-end range
+        $tglMulai = $getScalar('tanggal_mulai');
+        $tglSelesai = $getScalar('tanggal_selesai');
+        if ($tglMulai !== '' || $tglSelesai !== '') {
+            $days = (int) $getScalar('jumlah_hari');
+            $note = ($formCode === 'FPC' && $days > 0) ? "{$days} Hari" : null;
+            $label = match ($formCode) {
+                'FPC' => 'Periode Cuti',
+                'FPP' => 'Jadwal Pelatihan',
+                default => 'Periode',
+            };
+
+            return [
+                'label' => $label,
+                'date' => $formatPair($tglMulai, $tglSelesai),
+                'note' => $note,
+            ];
+        }
+
+        // 2. Business Travel / SPPD start-end range
+        $tglBerangkat = $getScalar('tanggal_berangkat');
+        $tglKembali = $getScalar('tanggal_kembali');
+        if ($tglBerangkat !== '' || $tglKembali !== '') {
+            return [
+                'label' => 'Tanggal Dinas',
+                'date' => $formatPair($tglBerangkat, $tglKembali),
+                'note' => null,
+            ];
+        }
+
+        // 3. Explicit single-date fields by form type
+        $jamMulai = self::normalizeTime24h($getScalar('jam_mulai'));
+        $jamSelesai = self::normalizeTime24h($getScalar('jam_selesai'));
+        $timeNote = ($jamMulai && $jamSelesai) ? "{$jamMulai} - {$jamSelesai} WIB" : null;
+
+        if ($getScalar('tanggal_izin') !== '') {
+            return [
+                'label' => 'Tanggal Izin',
+                'date' => self::formatDateDisplay($getScalar('tanggal_izin')),
+                'note' => $timeNote,
+            ];
+        }
+
+        if ($getScalar('tanggal_lembur') !== '') {
+            return [
+                'label' => 'Tanggal Lembur',
+                'date' => self::formatDateDisplay($getScalar('tanggal_lembur')),
+                'note' => $timeNote,
+            ];
+        }
+
+        if ($getScalar('tanggal_dibutuhkan') !== '') {
+            return [
+                'label' => 'Tgl Dibutuhkan',
+                'date' => self::formatDateDisplay($getScalar('tanggal_dibutuhkan')),
+                'note' => null,
+            ];
+        }
+
+        if ($getScalar('tanggal_efektif_resign') !== '') {
+            return [
+                'label' => 'Efektif Resign',
+                'date' => self::formatDateDisplay($getScalar('tanggal_efektif_resign')),
+                'note' => null,
+            ];
+        }
+
+        if ($getScalar('tanggal_berita_acara') !== '') {
+            return [
+                'label' => 'Tgl Berita Acara',
+                'date' => self::formatDateDisplay($getScalar('tanggal_berita_acara')),
+                'note' => null,
+            ];
+        }
+
+        $tglPengajuan = $getScalar('pengajuan_tanggal');
+        $tglRealisasi = $getScalar('realisasi_tanggal');
+        if ($tglPengajuan !== '' || $tglRealisasi !== '') {
+            return [
+                'label' => 'Tanggal Dana',
+                'date' => $formatPair($tglPengajuan, $tglRealisasi),
+                'note' => null,
+            ];
+        }
+
+        // 4. Generic fallback for custom form fields with date_range or date values
+        foreach ($values as $v) {
+            $raw = trim((string) $v->value);
+            if ($raw === '') {
+                continue;
+            }
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded) && (isset($decoded['start']) || isset($decoded['end']))) {
+                $rangeText = self::formatDateRangeDisplay($decoded, '');
+                if ($rangeText !== '') {
+                    return [
+                        'label' => $v->field_label ?: 'Tanggal Permintaan',
+                        'date' => $rangeText,
+                        'note' => null,
+                    ];
+                }
+            }
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) === 1 || self::isDateFieldOrName(null, (string) $v->field_name)) {
+                $fmt = self::formatDateDisplay($raw, '');
+                if ($fmt !== '') {
+                    return [
+                        'label' => $v->field_label ?: 'Tanggal Permintaan',
+                        'date' => $fmt,
+                        'note' => null,
+                    ];
+                }
+            }
+        }
+
+        // 5. Fallback to submission timestamp
+        return [
+            'label' => 'Tgl Pengajuan',
+            'date' => $this->submitted_at
+                ? $this->submitted_at->timezone('Asia/Jakarta')->format('d/m/Y')
+                : ($this->created_at ? $this->created_at->timezone('Asia/Jakarta')->format('d/m/Y') : '-'),
+            'note' => null,
+        ];
+    }
+
+    /**
+     * Format requested date summary as a single plain string.
+     */
+    public function getRequestedDateSummary(): string
+    {
+        $meta = $this->getRequestedDateMeta();
+
+        return $meta['date'];
     }
 }

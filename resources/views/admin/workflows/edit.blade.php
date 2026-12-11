@@ -17,10 +17,10 @@
         </div>
 
         <div class="flex items-center space-x-2">
-            <a href="{{ route('admin.workflows.index') }}" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
+            <a href="{{ route('admin.workflows.index') }}" class="px-3.5 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
                 &larr; Daftar Alur
             </a>
-            <button @click="addStepModal = true" class="px-4 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-bold rounded-xl shadow-md flex items-center space-x-1.5">
+            <button @click="addStepModal = true" class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md flex items-center space-x-1.5">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
                 <span>Tambah Tahapan Baru</span>
             </button>
@@ -57,6 +57,9 @@
                                     {{ match($step->approver_type) {
                                         'gm_division' => 'Otomatis GM Divisi Pengaju',
                                         'hcm_final' => 'Otomatis Human Capital Manager (Final)',
+                                        'finance_manager' => 'Otomatis Finance Manager (FAT)',
+                                        'bod_final' => 'Otomatis BOD / Direksi (Final)',
+                                        'bod_fprd_conditional' => 'Kondisional BOD (Non-Project / Realisasi > Pengajuan)',
                                         'department_manager' => 'Otomatis Manager Departemen',
                                         'specific_position' => 'Jabatan Tertentu: ' . ($step->position?->name ?? '-'),
                                         'specific_user' => 'User Tertentu: ' . ($step->user?->name ?? '-'),
@@ -66,15 +69,21 @@
                                 @if($step->is_mandatory)
                                     <span class="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-100 text-rose-700">Wajib</span>
                                 @else
-                                    <span class="px-1.5 py-0.2 rounded text-[9px] font-medium bg-slate-100 text-slate-600">Opsional</span>
+                                    <span class="px-1.5 py-0.2 rounded text-[9px] font-medium bg-[#f7f5ef] text-slate-600">Opsional</span>
                                 @endif
                             </div>
 
                             <p class="text-xs text-slate-500 mt-1">
                                 @if($step->approver_type === 'gm_division')
-                                    Sistem otomatis mencari pejabat aktif dengan jabatan General Manager pada divisi (atau divisi induk) pegawai yang mengajukan dokumen.
+                                    Sistem mengambil <strong>Approval Level 2</strong> sesuai konfigurasi masing-masing pegawai di menu Master Pegawai &amp; User (GM Divisi / BOD / Pejabat Opsional, atau dilewati jika tidak dipilih).
                                 @elseif($step->approver_type === 'hcm_final')
-                                    Approval akhir wajib. Sistem otomatis mencari pejabat aktif dengan jabatan Human Capital Manager (Ibu Ratna Dewi atau pejabat aktif terkait).
+                                    Approval akhir. Sistem mengambil <strong>Approval Level 3</strong> sesuai konfigurasi pegawai di menu Master Pegawai &amp; User (bawaan Human Capital Manager, atau dilewati jika diset opsional).
+                                @elseif($step->approver_type === 'finance_manager')
+                                    Sistem mencari Finance / FAT Manager aktif (Nicole Christia Verena).
+                                @elseif($step->approver_type === 'bod_final')
+                                    Approval akhir oleh Dewan Direksi (BOD).
+                                @elseif($step->approver_type === 'bod_fprd_conditional')
+                                    Otomatis aktif apabila Kategori Biaya adalah Non Project (Overhead) atau nominal Realisasi lebih besar daripada Pengajuan.
                                 @elseif($step->approver_type === 'department_manager')
                                     Sistem mencari Manager aktif pada departemen pengaju.
                                 @else
@@ -113,7 +122,7 @@
                 <div>
                     <label class="block font-semibold text-slate-700 mb-1">Nama Tahapan <span class="text-rose-500">*</span></label>
                     <input type="text" name="step_name" required placeholder="Contoh: Persetujuan General Manager Divisi"
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
                 </div>
 
                 <div>
@@ -123,8 +132,11 @@
                         <option value="gm_division">2. Otomatis: General Manager Divisi Pengaju (GM)</option>
                         <option value="hcm_final">3. Otomatis: Human Capital Manager (Final Approval Wajib)</option>
                         <option value="department_manager">4. Otomatis: Manager Departemen Pengaju</option>
-                        <option value="specific_position">5. Berdasarkan Jabatan & Divisi Tertentu</option>
-                        <option value="specific_user">6. Pejabat Tertentu (Spesifik User)</option>
+                        <option value="finance_manager">5. Otomatis: Finance / FAT Manager</option>
+                        <option value="bod_final">6. Otomatis: BOD / Direksi (Final Approval)</option>
+                        <option value="bod_fprd_conditional">7. Kondisional: BOD (Non-Project / Realisasi &gt; Pengajuan)</option>
+                        <option value="specific_position">8. Berdasarkan Jabatan & Divisi Tertentu</option>
+                        <option value="specific_user">9. Pejabat Tertentu (Spesifik User)</option>
                     </select>
                 </div>
 
@@ -163,16 +175,16 @@
 
                 <div class="flex items-center space-x-2 pt-1">
                     <label class="flex items-center space-x-2 cursor-pointer">
-                        <input type="checkbox" name="is_mandatory" value="1" checked class="rounded border-slate-300 text-[#0f2b48] focus:ring-[#0f2b48]">
+                        <input type="checkbox" name="is_mandatory" value="1" checked class="rounded border-slate-300 text-[#007c36] focus:ring-[#007c36]">
                         <span class="font-semibold text-slate-700">Tahapan Wajib (Mandatory)</span>
                     </label>
                 </div>
 
                 <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
-                    <button type="button" @click="addStepModal = false" class="px-4 py-2 bg-slate-100 text-slate-700 font-semibold rounded-xl">
+                    <button type="button" @click="addStepModal = false" class="px-4 py-2 bg-[#f7f5ef] text-slate-700 font-semibold rounded-xl">
                         Batal
                     </button>
-                    <button type="submit" class="px-5 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl shadow-xs">
+                    <button type="submit" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl shadow-xs">
                         Tambahkan ke Alur
                     </button>
                 </div>

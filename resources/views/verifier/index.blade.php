@@ -24,13 +24,13 @@
             <div class="flex-1">
                 <input type="text" name="search" value="{{ $search }}" 
                        placeholder="Cari nomor dokumen, judul, atau nama pengaju..." 
-                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                       class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
             </div>
             <button type="submit" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl">
                 Cari
             </button>
             @if($search)
-                <a href="{{ route('verifier.index') }}" class="px-3 py-2 bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl">
+                <a href="{{ route('verifier.index') }}" class="px-3 py-2 bg-[#f7f5ef] text-slate-600 text-xs font-semibold rounded-xl">
                     Reset
                 </a>
             @endif
@@ -64,13 +64,13 @@
                         @foreach($pendingApprovals as $pa)
                         <tr class="hover:bg-amber-50/40 transition">
                             <td class="py-3 px-4">
-                                <a href="{{ route('verifier.review', $pa->submission_id) }}" class="font-bold text-slate-900 font-mono hover:text-blue-700">
+                                <a href="{{ route('verifier.review', $pa->form_submission_id) }}" class="font-bold text-slate-900 font-mono hover:text-[#007c36]">
                                     {{ $pa->submission->document_number }}
                                 </a>
                                 <div class="text-[11px] text-slate-500 truncate max-w-sm">{{ $pa->submission->title }}</div>
                             </td>
                             <td class="py-3 px-4">
-                                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-[#f7f5ef] text-slate-700 border border-slate-200">
                                     {{ $pa->submission->formType->code }}
                                 </span>
                                 <div class="text-[11px] text-slate-600 mt-0.5">{{ $pa->submission->formType->name }}</div>
@@ -85,11 +85,11 @@
                                 </span>
                             </td>
                             <td class="py-3 px-4 font-mono text-[11px] text-slate-600">
-                                {{ $pa->received_at ? $pa->received_at->format('d M Y, H:i') . ' WIB' : '-' }}
+                                {{ $pa->received_at ? $pa->received_at->format('d/m/Y H:i') . ' WIB' : '-' }}
                             </td>
                             <td class="py-3 px-4 text-right">
-                                <a href="{{ route('verifier.review', $pa->submission_id) }}" 
-                                   class="inline-flex items-center px-4 py-1.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white font-bold rounded-xl text-xs shadow-xs transition">
+                                <a href="{{ route('verifier.review', $pa->form_submission_id) }}" 
+                                   class="inline-flex items-center px-4 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-xs transition">
                                     <span>Tinjau Dokumen</span>
                                     <svg class="w-3.5 h-3.5 ml-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
                                 </a>

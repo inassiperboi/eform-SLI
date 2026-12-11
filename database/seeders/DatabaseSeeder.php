@@ -124,6 +124,7 @@ class DatabaseSeeder extends Seeder
             'POS-GM-FAT' => ['name' => 'GENERAL MANAGER FAT - SLI', 'level' => 5, 'desc' => 'General Manager FAT'],
             'POS-GM-MKT' => ['name' => 'MARKETING GENERAL MANAGER - SLI', 'level' => 5, 'desc' => 'Marketing General Manager'],
             'POS-HCM' => ['name' => 'HUMAN CAPITAL MANAGER - SLI', 'level' => 6, 'desc' => 'Human Capital Manager (Final Approval)'],
+            'POS-HR-MGR' => ['name' => 'HR MANAGER - SLI', 'level' => 6, 'desc' => 'HR Manager (Final Approval)'],
             'POS-HC-STF' => ['name' => 'HUMAN CAPITAL STAFF - SLI', 'level' => 2, 'desc' => 'Human Capital Staff'],
             'POS-IA-MGR' => ['name' => 'MANAGER INTERNAL AUDIT - SLI', 'level' => 4, 'desc' => 'Manager Internal Audit'],
             'POS-FAT-MGR' => ['name' => 'FAT MANAGER - SLI', 'level' => 4, 'desc' => 'FAT Manager'],
@@ -216,6 +217,8 @@ class DatabaseSeeder extends Seeder
             'position_id' => $posModels['SUPER ADMINISTRATOR - SLI']->id,
             'phone' => '08110000001',
             'is_active' => true,
+            'has_hc_access' => true,
+            'has_policy_access' => true,
         ]);
         $superadmin->assignRole('Super Administrator');
 
@@ -231,6 +234,7 @@ class DatabaseSeeder extends Seeder
             'position_id' => $posModels['ADMINISTRATOR SISTEM - SLI']->id,
             'phone' => '08110000002',
             'is_active' => true,
+            'has_policy_access' => true,
         ]);
         $admin->assignRole('Administrator');
 
@@ -277,7 +281,6 @@ class DatabaseSeeder extends Seeder
             ['id' => '301036', 'dept' => 'Finance Accounting - SLI', 'pos' => 'ADMIN TAX - SLI', 'email' => 'denik.na@saranalogistikindonesia.com', 'name' => 'DENIK NUR ALFIONITA', 'user' => 'denik.na', 'role' => 'Employee'],
             ['id' => '301033', 'dept' => 'Finance Accounting - SLI', 'pos' => 'ACCOUNT RECEIVABLE STAFF - SLI', 'email' => 'dila.fj@saranalogistikindonesia.com', 'name' => 'DILA LAILATUL FAJRIAH', 'user' => 'dila.fj', 'role' => 'Employee'],
             ['id' => '301007', 'dept' => 'Finance Accounting - SLI', 'pos' => 'ACCOUNT RECEIVABLE SPV - SLI', 'email' => 'hettypuspita@saranalogistikindonesia.com', 'name' => 'HETTY PUSPITA YULIANI', 'user' => 'hettypuspita', 'role' => 'Verifier'],
-            ['id' => '301031', 'dept' => 'Finance Accounting - SLI', 'pos' => 'MANAGER INTERNAL AUDIT - SLI', 'email' => 'imelda.i@saranalogistikindonesia.com', 'name' => 'IMELDA INGKIRIWANG', 'user' => 'imelda.i', 'role' => 'Verifier'],
             ['id' => '902026', 'dept' => 'Finance Accounting - SLI', 'pos' => 'FAT Staff - SLI', 'email' => 'ira.rm@saranalogistikindonesia.com', 'name' => 'IRA RESZITA MUANDARI', 'user' => 'ira.rm', 'role' => 'Employee'],
             ['id' => '301017', 'dept' => 'Finance Accounting - SLI', 'pos' => 'FAT MANAGER - SLI', 'email' => 'nicole.cv@saranalogistikindonesia.com', 'name' => 'NICOLE CHRISTIA VERENA', 'user' => 'nicole.cv', 'role' => 'Verifier'],
             ['id' => '301004', 'dept' => 'Finance Accounting - SLI', 'pos' => 'SPV AUDIT & MIS - SLI', 'email' => 'nuronkarimatun@saranalogistikindonesia.com', 'name' => 'NURON KARIMATUN NITSAK', 'user' => 'nuronkarimatun', 'role' => 'Verifier'],
@@ -286,6 +289,7 @@ class DatabaseSeeder extends Seeder
             ['id' => '301027', 'dept' => 'Finance Accounting - SLI', 'pos' => 'KASIR STAFF - SLI', 'email' => 'trifena@saranalogistikindonesia.com', 'name' => 'TRIFENA MARGARETHA FIRMANSYAH', 'user' => 'trifena', 'role' => 'Employee'],
 
             // Human Capital - SLI Group
+            ['id' => '301031', 'dept' => 'Human Capital - SLI', 'pos' => 'HR MANAGER - SLI', 'email' => 'imelda.i@saranalogistikindonesia.com', 'name' => 'IMELDA INGKIRIWANG', 'user' => 'imelda.i', 'role' => 'Verifier'],
             ['id' => '201011', 'dept' => 'Human Capital - SLI', 'pos' => 'IT SUPPORT - SLI', 'email' => 'inas.nz@saranalogistikindonesia.com', 'name' => 'INAS NAJAH ZHAHIRAH', 'user' => 'inas.nz', 'role' => 'Administrator'],
             ['id' => '201012', 'dept' => 'Human Capital - SLI', 'pos' => 'GA STAFF - SLI', 'email' => 'khoirul.a@saranalogistikindonesia.com', 'name' => 'MOHAMMAD KHOIRUL AZMAN', 'user' => 'khoirul.a', 'role' => 'Employee'],
             ['id' => '201006', 'dept' => 'Human Capital - SLI', 'pos' => 'HUMAN CAPITAL STAFF - SLI', 'email' => 'rani.ap@saranalogistikindonesia.com', 'name' => 'RANI ANDRI PERMATASARI', 'user' => 'rani.ap', 'role' => 'Verifier'],
@@ -325,9 +329,84 @@ class DatabaseSeeder extends Seeder
                 'position_id' => $posModels[$emp['pos']]->id ?? null,
                 'phone' => '08' . rand(110000000, 199999999),
                 'is_active' => true,
+                'has_hc_access' => in_array($emp['user'], ['rani.ap', 'imelda.i'], true),
+                'has_policy_access' => in_array($emp['user'], ['antonidavid', 'lieyin', 'wiwienindarto', 'imelda.i'], true),
             ]);
 
             $user->assignRole($emp['role']);
+        }
+
+        // Configure default Approval Level 2 & Level 3 hierarchy (BOD routing for GM, Nuron, Charina, Imelda)
+        $bodEndang = User::where('username', 'lieyin')->first();
+        $imelda = User::where('username', 'imelda.i')->first();
+        $gmBisnis = User::where('username', 'odysseus')->first();
+        $gmFat = User::where('username', 'sianlie')->first();
+        $gmMarketing = User::where('username', 'wahyufirmansyah')->first();
+
+        $bodUsernames = ['antonidavid', 'lieyin', 'wiwienindarto'];
+        $bodRoutedUsers = ['nuronkarimatun', 'charina.ga', 'imelda.i'];
+
+        foreach (User::with(['position', 'division'])->get() as $seededUser) {
+            $posName = strtolower((string) ($seededUser->position?->name ?? ''));
+            $divName = strtolower((string) ($seededUser->division?->name ?? ''));
+            $uname = strtolower((string) ($seededUser->username ?? ''));
+            $empId = strtoupper((string) ($seededUser->employee_id ?? ''));
+
+            $level2Id = null;
+            $skipLevel2 = false;
+            $level3Id = $imelda?->id;
+            $skipLevel3 = $imelda === null;
+
+            if (in_array($uname, ['superadmin', 'admin'], true) || in_array($empId, ['ADM-000', 'ADM-001'], true)) {
+                $level2Id = null;
+                $skipLevel2 = true;
+                $level3Id = null;
+                $skipLevel3 = true;
+            } elseif (
+                in_array($uname, $bodUsernames, true)
+                || str_contains($divName, 'direksi')
+                || (int) ($seededUser->position?->level ?? 0) >= 7
+            ) {
+                $level2Id = null;
+                $skipLevel2 = true;
+                $level3Id = $imelda?->id;
+                $skipLevel3 = $imelda === null;
+            } elseif ($uname === 'imelda.i' || $empId === '301031') {
+                $level2Id = $bodEndang?->id;
+                $skipLevel2 = $bodEndang === null;
+                $level3Id = null;
+                $skipLevel3 = true;
+            } elseif (
+                str_contains($posName, 'general manager')
+                || in_array($uname, $bodRoutedUsers, true)
+                || in_array($empId, ['301004', '301028'], true)
+            ) {
+                $level2Id = $bodEndang?->id;
+                $skipLevel2 = $bodEndang === null;
+                $level3Id = $imelda?->id;
+                $skipLevel3 = $imelda === null;
+            } elseif (str_contains($divName, 'keuangan') || str_contains($divName, 'fat')) {
+                $level2Id = $gmFat?->id ?? $gmBisnis?->id;
+                $skipLevel2 = $level2Id === null;
+            } elseif (str_contains($divName, 'pemasaran') || str_contains($divName, 'komersial')) {
+                $level2Id = $gmMarketing?->id ?? $gmBisnis?->id;
+                $skipLevel2 = $level2Id === null;
+            } elseif (str_contains($divName, 'human capital')) {
+                $level2Id = null;
+                $skipLevel2 = true;
+                $level3Id = $imelda?->id;
+                $skipLevel3 = $imelda === null;
+            } else {
+                $level2Id = $gmBisnis?->id;
+                $skipLevel2 = $level2Id === null;
+            }
+
+            $seededUser->forceFill([
+                'approver_level2_id' => $level2Id,
+                'skip_level2_approval' => $skipLevel2,
+                'approver_level3_id' => $level3Id,
+                'skip_level3_approval' => $skipLevel3,
+            ])->saveQuietly();
         }
 
         // 7. System Settings
@@ -336,10 +415,13 @@ class DatabaseSeeder extends Seeder
         SystemSetting::set('company_address', 'Gedung Logistik Center Lt. 4, Kawasan Industri Maritim, Jakarta Utara 14350', 'Alamat kantor pusat');
         SystemSetting::set('auto_gm_lookup', 'division', 'Metode penentuan GM: division / department_parent');
 
+        $pdfService = app(\App\Services\PdfService::class);
+
         // 8. Seed Dynamic Forms
         // FORM 1: Form Permintaan Barang (FPB)
         $formFpb = FormType::create([
             'code' => 'FPB',
+            'form_identifier' => 'FORM-BARANG-OPS-001',
             'name' => 'Form Permintaan Barang',
             'category' => 'Logistik & Gudang',
             'description' => 'Formulir pengajuan permintaan barang material, perlengkapan operasional, atau suku cadang armada.',
@@ -392,14 +474,8 @@ class DatabaseSeeder extends Seeder
             'form_type_id' => $formFpb->id,
             'label' => 'Lokasi Penyerahan / Drop Point',
             'name' => 'lokasi_penyerahan',
-            'type' => 'select',
-            'options' => [
-                ['label' => 'Gudang Maritim Tj. Priok (Jakarta)', 'value' => 'wh_priok'],
-                ['label' => 'Hub Logistik Cakung (Jakarta Timur)', 'value' => 'hub_cakung'],
-                ['label' => 'Kantor Pusat SLI Jakarta', 'value' => 'hq_jakarta'],
-                ['label' => 'Area Merauke (Papua Selatan)', 'value' => 'area_mrk'],
-                ['label' => 'Area Timika (Papua Tengah)', 'value' => 'area_tmk'],
-            ],
+            'type' => 'text',
+            'placeholder' => 'Contoh: Gudang Maritim Tj. Priok / Hub Cakung / Kantor Pusat Surabaya',
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Informasi Kebutuhan',
@@ -475,17 +551,23 @@ class DatabaseSeeder extends Seeder
             'form_type_id' => $formFpb->id,
             'paper_size' => 'A4',
             'orientation' => 'portrait',
+            'margin_top' => 10,
+            'margin_bottom' => 10,
+            'margin_left' => 12,
+            'margin_right' => 12,
             'footer_text' => 'Dokumen ini sah dan diterbitkan secara digital oleh Sistem DMS PT Sarana Logistik Indonesia.',
-            'show_company_header' => true,
-            'show_approval_signatures' => true,
+            'show_company_header' => false,
+            'show_approval_signatures' => false,
             'show_qr_code' => true,
-            'custom_html' => '<div style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 15px; color: #0f2b48;">FORM PERMINTAAN BARANG (FPB)</div>{{fields_table}}',
+            'custom_html' => $pdfService->getDefaultCustomHtmlForFpb(),
+            'custom_css' => $pdfService->getUnifiedHcCss(),
             'is_active' => true,
         ]);
 
         // FORM 2: Form Perjalanan Dinas (FPD)
         $formFpd = FormType::create([
             'code' => 'FPD',
+            'form_identifier' => 'FORM-DINAS-OPS-002',
             'name' => 'Form Perjalanan Dinas',
             'category' => 'Operasional & Bisnis',
             'description' => 'Surat perintah dan pengajuan biaya dinas luar kota, kunjungan depo, dan inspeksi armada.',
@@ -517,11 +599,24 @@ class DatabaseSeeder extends Seeder
                 ['label' => 'Kereta Api Eksekutif', 'value' => 'kereta'],
                 ['label' => 'Mobil Operasional Perusahaan', 'value' => 'mobil_dinas'],
                 ['label' => 'Kapal Laut / Ferry', 'value' => 'kapal'],
+                ['label' => 'Lain-lain (Sebutkan)', 'value' => 'lainnya'],
             ],
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Detail Perjalanan',
             'order_index' => 2,
+        ]);
+
+        FormField::create([
+            'form_type_id' => $formFpd->id,
+            'label' => 'Sebutkan Moda Transportasi Lain-lain',
+            'name' => 'moda_transportasi_lainnya',
+            'type' => 'text',
+            'placeholder' => 'Contoh: Travel, Bus Antar Kota, Kendaraan Pribadi, Ojek Online...',
+            'is_required' => false,
+            'column_width' => 'col-span-12',
+            'section_name' => 'Detail Perjalanan',
+            'order_index' => 3,
         ]);
 
         FormField::create([
@@ -532,7 +627,7 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Detail Perjalanan',
-            'order_index' => 3,
+            'order_index' => 4,
         ]);
 
         FormField::create([
@@ -543,7 +638,7 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Detail Perjalanan',
-            'order_index' => 4,
+            'order_index' => 5,
         ]);
 
         FormField::create([
@@ -555,7 +650,7 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Detail Perjalanan',
-            'order_index' => 5,
+            'order_index' => 6,
         ]);
 
         FormField::create([
@@ -567,7 +662,7 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-12',
             'section_name' => 'Detail Perjalanan',
-            'order_index' => 6,
+            'order_index' => 7,
         ]);
 
         $wfFpd = ApprovalWorkflow::create([
@@ -597,11 +692,16 @@ class DatabaseSeeder extends Seeder
             'form_type_id' => $formFpd->id,
             'paper_size' => 'A4',
             'orientation' => 'portrait',
+            'margin_top' => 10,
+            'margin_bottom' => 10,
+            'margin_left' => 12,
+            'margin_right' => 12,
             'footer_text' => 'Dokumen tugas resmi diterbitkan oleh PT Sarana Logistik Indonesia.',
-            'show_company_header' => true,
-            'show_approval_signatures' => true,
+            'show_company_header' => false,
+            'show_approval_signatures' => false,
             'show_qr_code' => true,
-            'custom_html' => '<div style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 15px; color: #0f2b48;">SURAT TUGAS & PERJALANAN DINAS</div>{{fields_table}}',
+            'custom_html' => $pdfService->getDefaultCustomHtmlForFpd(),
+            'custom_css' => $pdfService->getUnifiedHcCss(),
             'is_active' => true,
         ]);
 
@@ -670,6 +770,30 @@ class DatabaseSeeder extends Seeder
 
         FormField::create([
             'form_type_id' => $formFpc->id,
+            'label' => 'Sisa Cuti Pada Tahun Berjalan (Terhitung Otomatis)',
+            'name' => 'sisa_cuti',
+            'type' => 'number',
+            'placeholder' => 'Terhitung otomatis dari jatah 12 hari tahun berjalan',
+            'is_required' => false,
+            'column_width' => 'col-span-6',
+            'section_name' => 'Informasi Cuti',
+            'order_index' => 5,
+        ]);
+
+        FormField::create([
+            'form_type_id' => $formFpc->id,
+            'label' => 'No. Telepon / WhatsApp yang Bisa Dihubungi Selama Cuti',
+            'name' => 'no_telepon',
+            'type' => 'text',
+            'placeholder' => 'Contoh: 08123456789 (Nomor aktif)',
+            'is_required' => true,
+            'column_width' => 'col-span-6',
+            'section_name' => 'Informasi Cuti',
+            'order_index' => 6,
+        ]);
+
+        FormField::create([
+            'form_type_id' => $formFpc->id,
             'label' => 'Pegawai Pengganti Sementara (Wajib - Approval Serah Terima Tugas)',
             'name' => 'pegawai_pengganti',
             'type' => 'employee_selector',
@@ -678,7 +802,7 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-6',
             'section_name' => 'Informasi Cuti',
-            'order_index' => 5,
+            'order_index' => 7,
         ]);
 
         FormField::create([
@@ -690,7 +814,7 @@ class DatabaseSeeder extends Seeder
             'is_required' => true,
             'column_width' => 'col-span-12',
             'section_name' => 'Informasi Cuti',
-            'order_index' => 6,
+            'order_index' => 8,
         ]);
 
         $wfFpc = ApprovalWorkflow::create([
@@ -728,13 +852,21 @@ class DatabaseSeeder extends Seeder
             'form_type_id' => $formFpc->id,
             'paper_size' => 'A4',
             'orientation' => 'portrait',
-            'footer_text' => 'Dokumen Human Capital PT Sarana Logistik Indonesia.',
-            'show_company_header' => true,
-            'show_approval_signatures' => true,
-            'show_qr_code' => true,
-            'custom_html' => '<div style="text-align: center; font-size: 14px; font-weight: bold; margin-bottom: 15px; color: #0f2b48;">SURAT PENGAJUAN CUTI PEGAWAI</div>{{fields_table}}',
+            'margin_top' => 10,
+            'margin_bottom' => 10,
+            'margin_left' => 12,
+            'margin_right' => 12,
+            'footer_text' => 'PT Sarana Logistik Indonesia - Formulir Permohonan Cuti Karyawan',
+            'show_company_header' => false,
+            'show_approval_signatures' => false,
+            'show_qr_code' => false,
+            'custom_html' => $pdfService->getDefaultCustomHtmlForFpc(),
+            'custom_css' => $pdfService->getDefaultCustomCssForFpc(),
             'is_active' => true,
         ]);
+
+        // Seed 6 Additional HC Forms & Harmonize HC Header/Signatures
+        $this->call(HcFormsCatalogSeeder::class);
 
         // Audit Trail System Init
         AuditLog::log(

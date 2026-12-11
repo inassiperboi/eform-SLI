@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\FormSubmission;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -13,8 +14,12 @@ class AuditTrailController extends Controller
     {
         $search = $request->query('search');
         $action = $request->query('action');
-        $dateFrom = $request->query('date_from');
-        $dateTo = $request->query('date_to');
+        $rawDateFrom = $request->query('date_from');
+        $rawDateTo = $request->query('date_to');
+        $dateFromIso = FormSubmission::normalizeDateIso(is_string($rawDateFrom) ? $rawDateFrom : null);
+        $dateToIso = FormSubmission::normalizeDateIso(is_string($rawDateTo) ? $rawDateTo : null);
+        $dateFrom = $dateFromIso ? FormSubmission::formatDateDisplay($dateFromIso, '') : $rawDateFrom;
+        $dateTo = $dateToIso ? FormSubmission::formatDateDisplay($dateToIso, '') : $rawDateTo;
 
         $query = AuditLog::with('user');
 
@@ -32,18 +37,18 @@ class AuditTrailController extends Controller
             $query->where('action', $action);
         }
 
-        if ($dateFrom) {
-            $query->whereDate('created_at', '>=', $dateFrom);
+        if ($dateFromIso) {
+            $query->whereDate('created_at', '>=', $dateFromIso);
         }
 
-        if ($dateTo) {
-            $query->whereDate('created_at', '<=', $dateTo);
+        if ($dateToIso) {
+            $query->whereDate('created_at', '<=', $dateToIso);
         }
 
         $auditLogs = $query->latest()->paginate(20)->withQueryString();
 
         $actionTypes = AuditLog::select('action')->distinct()->pluck('action');
 
-        return view('admin.audit.index', compact('auditLogs', 'actionTypes', 'search', 'action', 'dateFrom', 'dateTo'));
+        return view('admin.audit.index', compact('auditLogs', 'actionTypes', 'search', 'action', 'dateFrom', 'dateTo', 'dateFromIso', 'dateToIso'));
     }
 }

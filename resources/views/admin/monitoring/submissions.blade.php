@@ -21,7 +21,7 @@
             <div class="sm:col-span-4">
                 <input type="text" name="search" value="{{ $search }}" 
                        placeholder="Cari nomor dokumen, judul, atau pengaju..." 
-                       class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f2b48]">
+                       class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
             </div>
             <div class="sm:col-span-3">
                 <select name="division_id" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
@@ -44,7 +44,7 @@
                     Filter
                 </button>
                 @if($search || $divisionId || $formTypeId || $status)
-                    <a href="{{ route('admin.monitoring.submissions') }}" class="px-3 py-2 bg-slate-100 text-slate-600 font-semibold rounded-xl">
+                    <a href="{{ route('admin.monitoring.submissions') }}" class="px-3 py-2 bg-[#f7f5ef] text-slate-600 font-semibold rounded-xl">
                         Reset
                     </a>
                 @endif
@@ -102,9 +102,9 @@
                                     'waiting_approval', 'submitted' => 'bg-amber-100 text-amber-800 border-amber-200',
                                     'in_review' => 'bg-blue-100 text-blue-800 border-blue-200',
                                     'rejected' => 'bg-rose-100 text-rose-800 border-rose-200',
-                                    'draft' => 'bg-slate-100 text-slate-700 border-slate-200',
+                                    'draft' => 'bg-[#f7f5ef] text-slate-700 border-slate-200',
                                     'void' => 'bg-zinc-200 text-zinc-700 border-zinc-300',
-                                    default => 'bg-slate-100 text-slate-700'
+                                    default => 'bg-[#f7f5ef] text-slate-700'
                                 };
                             @endphp
                             <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $badgeClass }}">

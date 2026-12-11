@@ -16,11 +16,11 @@
         </div>
 
         <div class="flex items-center space-x-2">
-            <a href="{{ route('admin.pdf-templates.index') }}" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
+            <a href="{{ route('admin.pdf-templates.index') }}" class="px-3.5 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
                 &larr; Kembali
             </a>
             <a href="{{ route('admin.pdf-templates.preview', $formType->id) }}" target="_blank"
-               class="px-4 py-2 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-bold rounded-xl shadow-md flex items-center space-x-1.5">
+               class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md flex items-center space-x-1.5">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                 <span>Uji Preview PDF</span>
             </a>
@@ -35,7 +35,7 @@
         <!-- SECTION 1: Page Layout, Size & Orientation -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
             <div class="flex items-center space-x-2 border-b border-slate-200 pb-3">
-                <svg class="w-4 h-4 text-[#0f2b48]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                 <h2 class="text-xs font-bold uppercase tracking-wider text-slate-800">Pengaturan Kertas & Orientasi Halaman</h2>
             </div>
 
@@ -77,13 +77,13 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 text-xs">
                 <div>
                     <label class="flex items-center space-x-2 cursor-pointer">
-                        <input type="checkbox" name="show_company_header" value="1" {{ $template->show_company_header ? 'checked' : '' }} class="rounded border-slate-300 text-[#0f2b48]">
+                        <input type="checkbox" name="show_company_header" value="1" {{ $template->show_company_header ? 'checked' : '' }} class="rounded border-slate-300 text-[#007c36]">
                         <span class="font-semibold text-slate-700">Tampilkan Kop Surat Resmi PT Sarana Logistik Indonesia</span>
                     </label>
                 </div>
                 <div>
                     <label class="flex items-center space-x-2 cursor-pointer">
-                        <input type="checkbox" name="show_approval_signatures" value="1" {{ $template->show_approval_signatures ? 'checked' : '' }} class="rounded border-slate-300 text-[#0f2b48]">
+                        <input type="checkbox" name="show_approval_signatures" value="1" {{ $template->show_approval_signatures ? 'checked' : '' }} class="rounded border-slate-300 text-[#007c36]">
                         <span class="font-semibold text-slate-700">Sertakan Kolom Tanda Tangan & Verifikasi Elektronik</span>
                     </label>
                 </div>
@@ -139,7 +139,7 @@
         <!-- Submit Button -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex items-center justify-between">
             <span class="text-xs text-slate-500">Perubahan konfigurasi PDF akan otomatis diterapkan pada saat pengunduhan dokumen.</span>
-            <button type="submit" class="px-6 py-2.5 bg-[#0f2b48] hover:bg-[#1a3c63] text-white text-xs font-bold rounded-xl shadow-md transition">
+            <button type="submit" class="px-6 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md transition">
                 Simpan Konfigurasi PDF
             </button>
         </div>

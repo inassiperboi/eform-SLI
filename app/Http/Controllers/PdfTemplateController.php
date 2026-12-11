@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
-use App\Models\FormSubmission;
 use App\Models\FormType;
 use App\Models\PdfTemplate;
 use App\Services\PdfService;
@@ -26,20 +25,32 @@ class PdfTemplateController extends Controller
 
     public function edit(FormType $formType): View
     {
+        $defaultCustomHtml = $this->pdfService->getCustomHtmlForFormCode($formType->code);
+
         $template = $formType->pdfTemplate ?: PdfTemplate::create([
             'form_type_id' => $formType->id,
             'paper_size' => 'A4',
             'orientation' => 'portrait',
-            'margin_top' => 12,
-            'margin_bottom' => 12,
-            'margin_left' => 15,
-            'margin_right' => 15,
-            'show_company_header' => true,
-            'show_approval_signatures' => true,
+            'margin_top' => 10,
+            'margin_bottom' => 10,
+            'margin_left' => 12,
+            'margin_right' => 12,
+            'show_company_header' => $defaultCustomHtml === null,
+            'show_approval_signatures' => $defaultCustomHtml === null,
             'footer_text' => "PT Sarana Logistik Indonesia - Dokumen Resmi {$formType->name}",
+            'custom_html' => $defaultCustomHtml,
+            'custom_css' => $defaultCustomHtml !== null ? $this->pdfService->getUnifiedHcCss() : null,
         ]);
 
+        if ($defaultCustomHtml !== null && empty($template->custom_html)) {
+            $template->custom_html = $defaultCustomHtml;
+            $template->custom_css = $this->pdfService->getUnifiedHcCss();
+            $template->save();
+        }
+
         $placeholders = [
+            '{{company_logo}}' => 'Logo resmi PT Sarana Logistik Indonesia',
+            '{{form_id}}' => 'ID Formulir Resmi (contoh: FORM-CUTI-HC-001)',
             '{{document_number}}' => 'Nomor resmi dokumen (contoh: SLI/FPB/202611/0001)',
             '{{form_name}}' => 'Nama formulir (contoh: Form Permintaan Barang)',
             '{{category}}' => 'Kategori formulir',
@@ -52,15 +63,38 @@ class PdfTemplateController extends Controller
             '{{submission_date}}' => 'Tanggal & jam dokumen disubmit (WIB)',
             '{{completion_date}}' => 'Tanggal & jam persetujuan selesai (WIB)',
             '{{timestamp_generated}}' => 'Waktu cetak dokumen PDF (WIB)',
+            '{{tanggal_mulai}}' => 'Tanggal awal mulai cuti (format: dd/mm/yyyy)',
+            '{{tanggal_selesai}}' => 'Tanggal akhir selesai cuti (format: dd/mm/yyyy)',
+            '{{jumlah_hari}}' => 'Total hari kerja cuti yang diambil',
+            '{{sisa_cuti}}' => 'Sisa kuota cuti tahun berjalan (otomatis dihitung dari jatah kuota tahunan pegawai)',
+            '{{no_telepon}}' => 'Nomor telepon/WhatsApp aktif pemohon selama cuti',
+            '{{alasan_cuti}}' => 'Keterangan/alasan pengajuan cuti',
+            '{{pegawai_pengganti_name}}' => 'Nama lengkap pegawai pengganti sementara',
+            '{{pegawai_pengganti_signature}}' => 'Stempel verifikasi digital pegawai pengganti',
+            '{{tanggal_surat}}' => 'Tanggal dokumen dalam format dd/mm/yyyy (contoh: 10/11/2026)',
+            '{{pemohon_signature}}' => 'Tanda tangan digital / signed elektronik pemohon',
+            '{{atasan_name}}' => 'Nama verifier atasan langsung / General Manager (otomatis disembunyikan bila tahap 2 dilewati)',
+            '{{atasan_position}}' => 'Jabatan verifier atasan langsung / General Manager (otomatis disembunyikan bila tahap 2 dilewati)',
+            '{{atasan_signature}}' => 'Stempel verifikasi valid atasan langsung / GM (kolom otomatis disembunyikan bila tahap 2 dilewati)',
+            '{{hcm_name}}' => 'Nama Human Capital Manager / Approval Level 3 (otomatis disembunyikan bila tahap 3 dilewati)',
+            '{{hcm_position}}' => 'Jabatan Human Capital Manager / Approval Level 3 (otomatis disembunyikan bila tahap 3 dilewati)',
+            '{{hcm_signature}}' => 'Stempel verifikasi final Human Capital Manager (kolom otomatis disembunyikan bila tahap 3 dilewati)',
+            '{{approval_notes}}' => 'Catatan keputusan dari para pejabat verifier',
             '{{fields_table}}' => 'Tabel seluruh isian formulir secara otomatis',
             '{{approvals_table}}' => 'Tabel rekapitulasi jejak persetujuan seluruh verifier',
             '{{approval_signatures}}' => 'Kolom tanda tangan digital / verifikasi elektronik',
             '{{footer_text}}' => 'Teks footer perusahaan',
+            '{{field.biaya_lain_lain_subtotal}}' => 'Subtotal nominal seluruh baris Biaya Tiket / Hotel / Lain-lain (format Rp X.XXX.XXX,00)',
+            '{{terbilang.total_biaya_dinas}}' => 'Teks Terbilang otomatis untuk Total Pengajuan Biaya Dinas',
+            '{{terbilang.total_biaya}}' => 'Teks Terbilang otomatis untuk Total Biaya Pelatihan',
         ];
 
         // Add dynamic fields placeholders
         foreach ($formType->fields as $f) {
             $placeholders["{{field.{$f->name}}}"] = "Isian khusus field '{$f->label}'";
+            if ($f->type === 'currency' || $f->type === 'table_repeater') {
+                $placeholders["{{terbilang.{$f->name}}}"] = "Teks Terbilang Rupiah untuk '{$f->label}'";
+            }
         }
 
         return view('admin.pdf-templates.edit', compact('formType', 'template', 'placeholders'));
@@ -121,27 +155,6 @@ class PdfTemplateController extends Controller
 
     public function preview(FormType $formType)
     {
-        // Find existing approved submission or any submission for preview
-        $submission = FormSubmission::where('form_type_id', $formType->id)->latest()->first();
-
-        if (!$submission) {
-            // Build dummy submission in memory for preview
-            $submission = new FormSubmission([
-                'form_type_id' => $formType->id,
-                'document_number' => $formType->document_number_prefix . '/' . date('Ym') . '/0001',
-                'title' => 'Contoh Pengajuan Preview',
-                'status' => 'approved',
-                'submitter_name' => 'Budi Setiawan',
-                'submitter_employee_id' => 'SLI-EMP-101',
-                'submitter_division_name' => 'Divisi Logistik & Operasional Armada',
-                'submitter_department_name' => 'Departemen Pergudangan',
-                'submitter_position_name' => 'Staff Logistik',
-                'submitter_email' => 'budi.setiawan@sli.co.id',
-                'submitted_at' => now()->subDays(2),
-                'completed_at' => now(),
-            ]);
-        }
-
-        return $this->pdfService->streamPdf($submission);
+        return $this->pdfService->streamBlankPdf($formType);
     }
 }
