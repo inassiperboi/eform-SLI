@@ -19,8 +19,11 @@ use Illuminate\Support\Str;
 class SubmissionService
 {
     public function __construct(
-        protected WorkflowResolutionService $workflowService
-    ) {}
+        protected WorkflowResolutionService $workflowService,
+        protected ?WorkCalendarService $calendarService = null
+    ) {
+        $this->calendarService = $calendarService ?? app(WorkCalendarService::class);
+    }
 
     /**
      * Generate unique sequential document number
@@ -316,6 +319,16 @@ class SubmissionService
         $normalizedTglMulai = $isoTglMulai ?? (isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai']) ? (string) $formData['tanggal_mulai'] : null);
         $normalizedTglSelesai = $isoTglSelesai ?? (isset($formData['tanggal_selesai']) && is_scalar($formData['tanggal_selesai']) ? (string) $formData['tanggal_selesai'] : null);
 
+        $calculatedFpcDays = null;
+        if ($normalizedTglMulai && $normalizedTglSelesai && $formType->code === 'FPC') {
+            try {
+                $calc = $this->calendarService->calculateLeaveDays($normalizedTglMulai, $normalizedTglSelesai);
+                $calculatedFpcDays = (int) $calc['counted_days'];
+            } catch (\Exception $e) {
+                $calculatedFpcDays = null;
+            }
+        }
+
         foreach ($fields as $field) {
             // Check scope restrictions for employee selector
             if ($field->type === 'employee_selector' && ($field->scope_division || $field->scope_department)) {
@@ -373,12 +386,13 @@ class SubmissionService
 
             // Auto-calculate jumlah_hari if tanggal_mulai & tanggal_selesai are present
             if ($field->name === 'jumlah_hari') {
-                if ($normalizedTglMulai && $normalizedTglSelesai) {
+                if ($calculatedFpcDays !== null) {
+                    $rawVal = (string) $calculatedFpcDays;
+                } elseif ($normalizedTglMulai && $normalizedTglSelesai) {
                     try {
                         $start = \Carbon\Carbon::parse($normalizedTglMulai)->startOfDay();
                         $end = \Carbon\Carbon::parse($normalizedTglSelesai)->startOfDay();
                         if ($end->gte($start)) {
-                            // Inclusive day count: diff + 1
                             $rawVal = (string) ($start->diffInDays($end) + 1);
                         } else {
                             $rawVal = '0';
@@ -395,20 +409,13 @@ class SubmissionService
                 $user = $submission->user ?: User::find($submission->user_id);
                 if ($user) {
                     $priorUsed = $user->getUsedAnnualLeaveDays($leaveYear, $submission->id);
-                    $reqDays = (int) ($formData['jumlah_hari'] ?? 0);
-                    if ($normalizedTglMulai && $normalizedTglSelesai) {
-                        try {
-                            $start = \Carbon\Carbon::parse($normalizedTglMulai)->startOfDay();
-                            $end = \Carbon\Carbon::parse($normalizedTglSelesai)->startOfDay();
-                            if ($end->gte($start)) {
-                                $reqDays = $start->diffInDays($end) + 1;
-                            } else {
-                                $reqDays = 0;
-                            }
-                        } catch (\Exception $e) {}
-                    }
+                    $reqDays = $calculatedFpcDays ?? (int) ($formData['jumlah_hari'] ?? 0);
+                    $jenisCuti = isset($formData['jenis_cuti']) && is_scalar($formData['jenis_cuti'])
+                        ? strtolower(trim((string) $formData['jenis_cuti']))
+                        : 'tahunan';
+                    $deductsAnnual = ($jenisCuti === '' || $jenisCuti === 'tahunan');
                     $quota = $user->getAnnualLeaveQuota($leaveYear);
-                    $rawVal = (string) ($quota - $priorUsed - $reqDays);
+                    $rawVal = (string) ($quota - $priorUsed - ($deductsAnnual ? $reqDays : 0));
                 }
             }
 

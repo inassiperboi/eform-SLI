@@ -117,14 +117,18 @@ class SubmissionController extends Controller
         $leaveStats = null;
         if ($formType->code === 'FPC') {
             $currentYear = (int) date('Y');
-            $quota = $user->getAnnualLeaveQuota($currentYear);
-            $used = $user->getUsedAnnualLeaveDays($currentYear, $submission?->id);
-            $remaining = $user->getRemainingAnnualLeaveDays($currentYear, $submission?->id);
-            $remainingNextYear = $user->getRemainingAnnualLeaveDays($currentYear + 1, $submission?->id);
+            $calendarService = app(\App\Services\WorkCalendarService::class);
+            $breakdown = $user->getAnnualLeaveBreakdown($currentYear, $submission?->id);
+            $nextYearBreakdown = $user->getAnnualLeaveBreakdown($currentYear + 1, $submission?->id);
 
             $remainingByYear = [
-                (string) $currentYear => $remaining,
-                (string) ($currentYear + 1) => $remainingNextYear,
+                (string) $currentYear => $breakdown['remaining'],
+                (string) ($currentYear + 1) => $nextYearBreakdown['remaining'],
+            ];
+
+            $calendarYears = [
+                (string) $currentYear => $calendarService->getClientCalculationPayload($currentYear),
+                (string) ($currentYear + 1) => $calendarService->getClientCalculationPayload($currentYear + 1),
             ];
 
             if (!empty($existingValues['tanggal_mulai']) && is_scalar($existingValues['tanggal_mulai'])) {
@@ -134,19 +138,28 @@ class SubmissionController extends Controller
                     if (!isset($remainingByYear[(string) $existingYear])) {
                         $remainingByYear[(string) $existingYear] = $user->getRemainingAnnualLeaveDays($existingYear, $submission?->id);
                     }
+                    if (!isset($calendarYears[(string) $existingYear])) {
+                        $calendarYears[(string) $existingYear] = $calendarService->getClientCalculationPayload($existingYear);
+                    }
                 }
             }
 
             $leaveStats = [
                 'year' => $currentYear,
-                'quota' => $quota,
-                'used' => $used,
-                'remaining' => $remaining,
+                'default_quota' => $breakdown['default_quota'],
+                'joint_leave_deduct' => $breakdown['joint_leave_deduct'],
+                'individual_adjustment' => $breakdown['individual_adjustment'],
+                'quota' => $breakdown['quota'],
+                'used' => $breakdown['used'],
+                'used_approved' => $breakdown['used_approved'],
+                'used_pending' => $breakdown['used_pending'],
+                'remaining' => $breakdown['remaining'],
                 'remainingByYear' => $remainingByYear,
+                'calendarYears' => $calendarYears,
             ];
 
             if (!isset($existingValues['sisa_cuti'])) {
-                $existingValues['sisa_cuti'] = $remaining;
+                $existingValues['sisa_cuti'] = $breakdown['remaining'];
             }
             if (!isset($existingValues['no_telepon']) && !empty($user->phone)) {
                 $existingValues['no_telepon'] = $user->phone;

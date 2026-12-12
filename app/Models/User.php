@@ -217,21 +217,74 @@ class User extends Authenticatable
     }
 
     /**
-     * Jatah cuti tahunan pegawai: default 12 hari per tahun kalender (dapat disesuaikan oleh Admin/BOD/HR)
+     * Rincian lengkap jatah, potongan cuti bersama, penyesuaian individu, penggunaan pribadi, dan sisa cuti tahunan.
+     *
+     * @return array{
+     *     year: int,
+     *     default_quota: int,
+     *     joint_leave_deduct: int,
+     *     policy_quota: int,
+     *     individual_adjustment: int,
+     *     quota: int,
+     *     used_approved: int,
+     *     used_pending: int,
+     *     used: int,
+     *     remaining: int
+     * }
      */
-    public function getAnnualLeaveQuota(int $year): int
+    public function getAnnualLeaveBreakdown(int $year, ?int $excludeSubmissionId = null): array
     {
+        $calendarService = app(\App\Services\WorkCalendarService::class);
+        $defaultQuota = $calendarService->getDefaultQuota($year);
+        $jointLeaveDeduct = $calendarService->getJointLeaveDeductCount($year);
+        $policyQuota = $defaultQuota - $jointLeaveDeduct;
+
         $record = $this->relationLoaded('annualLeaves')
             ? $this->annualLeaves->firstWhere('year', $year)
             : UserAnnualLeave::where('user_id', $this->id)->where('year', $year)->first();
 
-        return $record ? (int) $record->quota : 12;
+        $individualAdjustment = $record ? (int) $record->adjustment_days : 0;
+        $effectiveQuota = $policyQuota + $individualAdjustment;
+
+        $usage = $this->getUsedAnnualLeaveBreakdown($year, $excludeSubmissionId);
+
+        return [
+            'year' => $year,
+            'default_quota' => $defaultQuota,
+            'joint_leave_deduct' => $jointLeaveDeduct,
+            'policy_quota' => $policyQuota,
+            'individual_adjustment' => $individualAdjustment,
+            'quota' => $effectiveQuota,
+            'used_approved' => $usage['approved'],
+            'used_pending' => $usage['pending'],
+            'used' => $usage['total'],
+            'remaining' => $effectiveQuota - $usage['total'],
+        ];
     }
 
     /**
-     * Menghitung total hari cuti tahunan yang telah digunakan/diajukan pada tahun kalender tertentu.
+     * Jatah cuti tahunan pegawai berdasarkan kebijakan kalender kerja (default 12 hari - cuti bersama memotong cuti)
+     * ditambah penyesuaian khusus individu bila ada.
      */
-    public function getUsedAnnualLeaveDays(int $year, ?int $excludeSubmissionId = null): int
+    public function getAnnualLeaveQuota(int $year): int
+    {
+        $policyQuota = app(\App\Services\WorkCalendarService::class)->getPolicyQuota($year);
+
+        $record = $this->relationLoaded('annualLeaves')
+            ? $this->annualLeaves->firstWhere('year', $year)
+            : UserAnnualLeave::where('user_id', $this->id)->where('year', $year)->first();
+
+        $individualAdjustment = $record ? (int) $record->adjustment_days : 0;
+
+        return $policyQuota + $individualAdjustment;
+    }
+
+    /**
+     * Menghitung rincian hari cuti tahunan yang telah disetujui dan yang sedang menunggu persetujuan.
+     *
+     * @return array{approved: int, pending: int, total: int}
+     */
+    public function getUsedAnnualLeaveBreakdown(int $year, ?int $excludeSubmissionId = null): array
     {
         $query = FormSubmission::where('user_id', $this->id)
             ->whereHas('formType', function ($q) {
@@ -244,14 +297,17 @@ class User extends Authenticatable
                 FormSubmission::STATUS_COMPLETED,
             ])
             ->where(function ($q) use ($year) {
-                $q->whereYear('submitted_at', $year)
-                  ->orWhereHas('values', function ($vq) use ($year) {
-                      $vq->where('field_name', 'tanggal_mulai')
-                         ->where(function ($dq) use ($year): void {
-                             $dq->where('value', 'like', "{$year}-%")
+                $q->whereHas('values', function ($vq) use ($year) {
+                    $vq->where('field_name', 'tanggal_mulai')
+                        ->where(function ($dq) use ($year): void {
+                            $dq->where('value', 'like', "{$year}-%")
                                 ->orWhere('value', 'like', "%/{$year}");
-                         });
-                  });
+                        });
+                })->orWhere(function ($sq) use ($year): void {
+                    $sq->whereDoesntHave('values', function ($vq): void {
+                        $vq->where('field_name', 'tanggal_mulai');
+                    })->whereYear('submitted_at', $year);
+                });
             });
 
         if ($excludeSubmissionId) {
@@ -259,18 +315,35 @@ class User extends Authenticatable
         }
 
         $submissions = $query->with('values')->get();
-        $totalDays = 0;
+        $approvedDays = 0;
+        $pendingDays = 0;
 
         foreach ($submissions as $sub) {
             $jenisCuti = $sub->getValue('jenis_cuti');
-            // Hanya cuti tahunan yang memotong kuota cuti tahunan (default 12 hari)
-            if (!$jenisCuti || strtolower((string)$jenisCuti) === 'tahunan') {
-                $days = (int)($sub->getValue('jumlah_hari') ?? 0);
-                $totalDays += $days;
+            // Hanya cuti tahunan yang memotong kuota cuti tahunan
+            if (!$jenisCuti || strtolower((string) $jenisCuti) === 'tahunan') {
+                $days = (int) ($sub->getValue('jumlah_hari') ?? 0);
+                if (in_array($sub->status, [FormSubmission::STATUS_APPROVED, FormSubmission::STATUS_COMPLETED], true)) {
+                    $approvedDays += $days;
+                } else {
+                    $pendingDays += $days;
+                }
             }
         }
 
-        return $totalDays;
+        return [
+            'approved' => $approvedDays,
+            'pending' => $pendingDays,
+            'total' => $approvedDays + $pendingDays,
+        ];
+    }
+
+    /**
+     * Menghitung total hari cuti tahunan yang telah digunakan/diajukan pada tahun kalender tertentu.
+     */
+    public function getUsedAnnualLeaveDays(int $year, ?int $excludeSubmissionId = null): int
+    {
+        return $this->getUsedAnnualLeaveBreakdown($year, $excludeSubmissionId)['total'];
     }
 
     /**
@@ -282,5 +355,46 @@ class User extends Authenticatable
         $used = $this->getUsedAnnualLeaveDays($year, $excludeSubmissionId);
 
         return $quota - $used;
+    }
+
+    /**
+     * Determine whether this user has general access to the confidential FORM HPP 1 module.
+     */
+    public function canAccessHpp(): bool
+    {
+        if ($this->isAdmin() || $this->isSuperAdmin() || $this->isGeneralManager() || $this->isBod()) {
+            return true;
+        }
+
+        if ($this->can('hpp1.access') || $this->can('documents.view_all')) {
+            return true;
+        }
+
+        $divisionCode = strtoupper((string) ($this->division?->code ?? ''));
+        $divisionName = strtolower((string) ($this->division?->name ?? ''));
+
+        if ($divisionCode === 'DIV-BUS' || str_contains($divisionName, 'bisnis')) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine whether this user is either authorized in HPP 1 or assigned as a signer on at least one HPP 1 document.
+     */
+    public function hasAnyHppVisibility(): bool
+    {
+        if ($this->canAccessHpp()) {
+            return true;
+        }
+
+        if (!\Illuminate\Support\Facades\Schema::hasTable('hpp_signers')) {
+            return false;
+        }
+
+        return HppSigner::where('user_id', $this->id)
+            ->orWhere('email', $this->email)
+            ->exists();
     }
 }

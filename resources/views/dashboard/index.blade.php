@@ -111,6 +111,30 @@
         </div>
     </div>
 
+    <!-- 1B. PERSONAL LEAVE & WORK CALENDAR SUMMARY -->
+    @if(isset($leaveBreakdown))
+    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1 text-xs">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <span class="text-[10px] font-bold uppercase text-slate-400 block">Jatah Cuti Awal ({{ $leaveBreakdown['year'] }})</span>
+                <span class="text-lg font-black text-slate-900">{{ $leaveBreakdown['default_quota'] }} Hari</span>
+            </div>
+            <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <span class="text-[10px] font-bold uppercase text-emerald-700 block">Cuti Bersama (Kolektif)</span>
+                <span class="text-lg font-black text-emerald-800">-{{ $leaveBreakdown['joint_leave_deduct'] }} Hari</span>
+            </div>
+            <div class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <span class="text-[10px] font-bold uppercase text-amber-700 block">Cuti Pribadi Terpakai</span>
+                <span class="text-lg font-black text-amber-700">{{ $leaveBreakdown['used'] }} Hari</span>
+            </div>
+            <div class="p-3 rounded-xl bg-[#007c36] text-white border border-emerald-800">
+                <span class="text-[10px] font-bold uppercase text-emerald-100 block">Sisa Saldo Aktual</span>
+                <span class="text-lg font-black">{{ $leaveBreakdown['remaining'] }} Hari</span>
+            </div>
+        </div>
+    </div>
+    @endif
+
     <!-- 2. VERIFIER SECTION (If applicable) -->
     @if(auth()->user()->isVerifier() || auth()->user()->isAdmin())
     <div class="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-2xl p-6">

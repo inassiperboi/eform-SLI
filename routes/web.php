@@ -14,11 +14,14 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FormBuilderController;
 use App\Http\Controllers\HcDocumentConfirmationController;
+use App\Http\Controllers\HppApprovalController;
+use App\Http\Controllers\HppDocumentController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PdfTemplateController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SubmissionController;
 use App\Http\Controllers\VerifierController;
+use App\Http\Controllers\WorkCalendarController;
 use Illuminate\Support\Facades\Route;
 
 // Guest Routes
@@ -41,6 +44,10 @@ Route::middleware('auth')->group(function () {
     // Profile
     Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+
+    // Work Calendar APIs for Leave Calculation
+    Route::get('/api/work-calendar/calculate-leave', [WorkCalendarController::class, 'calculateLeave'])->name('work-calendar.calculate-leave');
+    Route::get('/api/work-calendar/year/{year}', [WorkCalendarController::class, 'yearData'])->name('work-calendar.year-data');
 
     // Notification Center
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
@@ -132,6 +139,13 @@ Route::middleware('auth')->group(function () {
         Route::post('/annual-leaves/mass-holiday', [AnnualLeaveController::class, 'massHoliday'])->name('annual-leaves.mass-holiday');
         Route::get('/annual-leaves/export', [AnnualLeaveController::class, 'export'])->name('annual-leaves.export');
 
+        // Work Calendar & Annual Leave Policy Configuration
+        Route::get('/work-calendar', [WorkCalendarController::class, 'adminIndex'])->name('work-calendar.index');
+        Route::post('/work-calendar/quota', [WorkCalendarController::class, 'updateQuota'])->name('work-calendar.quota');
+        Route::post('/work-calendar/months/toggle', [WorkCalendarController::class, 'toggleMonth'])->name('work-calendar.months.toggle');
+        Route::post('/work-calendar/dates/save', [WorkCalendarController::class, 'saveDates'])->name('work-calendar.dates.save');
+        Route::post('/work-calendar/dates/delete', [WorkCalendarController::class, 'deleteDates'])->name('work-calendar.dates.delete');
+
         // Master Division
         Route::get('/divisions', [MasterDivisionController::class, 'index'])->name('divisions.index');
         Route::post('/divisions', [MasterDivisionController::class, 'store'])->name('divisions.store');
@@ -165,5 +179,34 @@ Route::middleware('auth')->group(function () {
         // Settings
         Route::get('/settings', [MonitoringController::class, 'settings'])->name('settings.index');
         Route::post('/settings', [MonitoringController::class, 'updateSettings'])->name('settings.update');
+    });
+
+    // FORM HPP 1 Module (Divisi Bisnis & Authorized Signers)
+    Route::prefix('hpp')->name('hpp.')->group(function () {
+        Route::get('/', [HppDocumentController::class, 'index'])->name('index');
+        Route::get('/create', [HppDocumentController::class, 'create'])->name('create');
+        Route::post('/', [HppDocumentController::class, 'store'])->name('store');
+        Route::post('/projects', [HppDocumentController::class, 'storeProject'])->name('projects.store');
+        Route::post('/shipping-conditions', [HppDocumentController::class, 'storeShippingCondition'])->name('shipping-conditions.store');
+        Route::post('/calculate-preview', [HppDocumentController::class, 'calculatePreview'])->name('calculate-preview');
+        Route::post('/live-pdf', [HppDocumentController::class, 'downloadLivePdf'])->name('live-pdf');
+
+        Route::get('/approvals/inbox', [HppApprovalController::class, 'inbox'])->name('approvals.inbox');
+        Route::get('/approvals/history', [HppApprovalController::class, 'history'])->name('approvals.history');
+
+        Route::get('/{document}', [HppDocumentController::class, 'show'])->name('show');
+        Route::get('/{document}/edit', [HppDocumentController::class, 'edit'])->name('edit');
+        Route::put('/{document}', [HppDocumentController::class, 'update'])->name('update');
+        Route::delete('/{document}', [HppDocumentController::class, 'destroy'])->name('destroy');
+
+        Route::get('/{document}/preview', [HppDocumentController::class, 'preview'])->name('preview');
+        Route::get('/{document}/pdf/preview', [HppDocumentController::class, 'streamPreviewPdf'])->name('pdf.preview');
+        Route::get('/{document}/pdf/download', [HppDocumentController::class, 'downloadPdf'])->name('pdf.download');
+
+        Route::post('/{document}/submit', [HppDocumentController::class, 'submit'])->name('submit');
+        Route::post('/{document}/amend', [HppDocumentController::class, 'amend'])->name('amend');
+
+        Route::get('/{document}/approval', [HppApprovalController::class, 'show'])->name('approval.show');
+        Route::post('/{document}/approval/decide', [HppApprovalController::class, 'decide'])->name('approval.decide');
     });
 });

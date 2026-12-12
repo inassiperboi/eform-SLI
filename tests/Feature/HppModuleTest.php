@@ -1,0 +1,424 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Division;
+use App\Models\HppDocument;
+use App\Models\HppProject;
+use App\Models\Position;
+use App\Models\User;
+use App\Services\HppCalculationService;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class HppModuleTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $bisnisUser;
+    private User $managerUser;
+    private User $gmUser;
+    private User $otherStaff;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(DatabaseSeeder::class);
+        Storage::fake('local');
+
+        $bisnisDiv = Division::where('code', 'DIV-BUS')->firstOrFail();
+        $hcDiv = Division::where('code', 'DIV-HC')->firstOrFail();
+        $staffPos = Position::orderBy('level')->firstOrFail();
+        $gmPos = Position::where('name', 'like', '%GENERAL MANAGER BISNIS%')->first() ?? $staffPos;
+
+        $this->bisnisUser = User::create([
+            'employee_id' => 'BUS001',
+            'name' => 'Staf Bisnis Satu',
+            'username' => 'staf.bisnis',
+            'email' => 'bisnis1@sli.test',
+            'password' => 'password123',
+            'division_id' => $bisnisDiv->id,
+            'position_id' => $gmPos->id,
+            'is_active' => true,
+        ]);
+        $this->bisnisUser->assignRole('Employee');
+
+        $this->managerUser = User::create([
+            'employee_id' => 'MGR001',
+            'name' => 'Manajer Logistik Uji',
+            'username' => 'mgr.logistik',
+            'email' => 'mgr@sli.test',
+            'password' => 'password123',
+            'division_id' => $hcDiv->id,
+            'position_id' => $staffPos?->id,
+            'is_active' => true,
+        ]);
+        $this->managerUser->assignRole('Employee');
+
+        $this->gmUser = User::create([
+            'employee_id' => 'GM001',
+            'name' => 'GM Bisnis Uji',
+            'username' => 'gm.bisnis',
+            'email' => 'gm@sli.test',
+            'password' => 'password123',
+            'division_id' => $bisnisDiv->id,
+            'position_id' => $gmPos->id,
+            'is_active' => true,
+        ]);
+        $this->gmUser->assignRole('Employee');
+
+        $this->otherStaff = User::create([
+            'employee_id' => 'OTH001',
+            'name' => 'Karyawan Non Bisnis',
+            'username' => 'non.bisnis',
+            'email' => 'other@sli.test',
+            'password' => 'password123',
+            'division_id' => $hcDiv->id,
+            'position_id' => $staffPos?->id,
+            'is_active' => true,
+        ]);
+        $this->otherStaff->assignRole('Employee');
+    }
+
+    public function test_non_bisnis_staff_without_assignment_cannot_access_confidential_hpp_module(): void
+    {
+        $this->actingAs($this->otherStaff)
+            ->get(route('hpp.index'))
+            ->assertStatus(403);
+
+        $this->actingAs($this->otherStaff)
+            ->get(route('hpp.create'))
+            ->assertStatus(403);
+
+        $this->actingAs($this->bisnisUser)
+            ->get(route('hpp.index'))
+            ->assertOk();
+    }
+
+    public function test_project_scoped_sli_auto_numbering_and_round_up(): void
+    {
+        $projectA = HppProject::create([
+            'code' => 'PRJA',
+            'name' => 'Proyek Alpha',
+            'created_by' => $this->bisnisUser->id,
+        ]);
+        $projectB = HppProject::create([
+            'code' => 'PRJB',
+            'name' => 'Proyek Beta',
+            'created_by' => $this->bisnisUser->id,
+        ]);
+
+        $payloadA1 = $this->samplePayload($projectA->id, [
+            'document_date' => '2026-06-15',
+            'project_name' => 'Proyek Alpha',
+            'additional_cost_percent' => 1.25,
+            'logistics_items' => [
+                ['item_name' => 'Angkutan Awal', 'supplier_name' => 'Vendor A', 'price' => 1000000, 'qty_factor' => 1],
+                ['item_name' => 'Bongkar Muat', 'supplier_name' => 'Vendor B', 'price' => 25000, 'qty_factor' => 10],
+                ['item_name' => 'Biaya Tambahan Gudang', 'supplier_name' => 'Vendor C', 'price' => 500000, 'qty_factor' => 1],
+            ],
+            'material_items' => [
+                ['option_number' => 1, 'item_name' => 'Material Uji X', 'supplier_name' => 'Pabrik M', 'price' => 40000, 'unit' => 'sak', 'price_condition' => 'FOB Origin', 'so_destination' => 'Tujuan Kota A'],
+            ],
+            'shipping_conditions' => [
+                [
+                    'code_key' => 'cond_gudang',
+                    'name' => 'Franco Gudang Kota',
+                    'selected_logistics_options' => [1, 2, 3],
+                    'extra_fee' => 250000,
+                    'unit_divisor' => 500,
+                    'unit_label' => 'sak',
+                ],
+                [
+                    'code_key' => 'cond_pelabuhan',
+                    'name' => 'CY Pelabuhan / FOT Pelabuhan',
+                    'selected_logistics_options' => [1, 2],
+                    'extra_fee' => 0,
+                    'unit_divisor' => 500,
+                    'unit_label' => 'sak',
+                ],
+            ],
+        ]);
+
+        $this->actingAs($this->bisnisUser)
+            ->post(route('hpp.store'), ['payload_json' => json_encode($payloadA1)])
+            ->assertRedirect();
+
+        $doc1 = HppDocument::where('base_document_number', '001/SLI/PRJA/VI/2026')->firstOrFail();
+        $rev1 = $doc1->currentRevision;
+
+        // Logistics items: 1,000,000 + (25,000 * 10 = 250,000) + 500,000 = 1,750,000
+        $this->assertEquals(1750000.0, (float) $rev1->logisticsItems->sum('hpp1_amount'));
+
+        // cond_gudang: (1,750,000 + 250,000) / 500 = 4,000 per sak
+        $altGudang = $rev1->shippingAlternatives->firstWhere('shipping_condition_name', 'Franco Gudang Kota');
+        $this->assertNotNull($altGudang);
+        $this->assertEquals(4000.0, (float) $altGudang->logistics_unit_price);
+        $this->assertEquals(44000.0, (float) $altGudang->subtotal_hpp1);
+        $this->assertEquals(550.0, (float) $altGudang->additional_cost_amount);
+        $this->assertEquals(44550.0, (float) $altGudang->total_hpp1);
+
+        // cond_pelabuhan: 1,250,000 / 500 = 2,500 per sak
+        $altPelabuhan = $rev1->shippingAlternatives->firstWhere('shipping_condition_name', 'CY Pelabuhan / FOT Pelabuhan');
+        $this->assertNotNull($altPelabuhan);
+        $this->assertEquals(43031.25, (float) $altPelabuhan->raw_total_hpp1);
+        $this->assertEquals(43032.0, (float) $altPelabuhan->total_hpp1);
+
+        // Second doc on Project A -> 002/SLI/PRJA/VI/2026; First doc on Project B -> 001/SLI/PRJB/XII/2026
+        $this->actingAs($this->bisnisUser)
+            ->post(route('hpp.store'), ['payload_json' => json_encode($this->samplePayload($projectA->id, ['document_date' => '2026-06-15']))])
+            ->assertRedirect();
+        $this->actingAs($this->bisnisUser)
+            ->post(route('hpp.store'), ['payload_json' => json_encode($this->samplePayload($projectB->id, ['document_date' => '2026-12-12']))])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('hpp_documents', ['base_document_number' => '002/SLI/PRJA/VI/2026', 'sequence_number' => 2]);
+        $this->assertDatabaseHas('hpp_documents', ['base_document_number' => '001/SLI/PRJB/XII/2026', 'sequence_number' => 1]);
+    }
+
+    public function test_live_editor_submit_live_pdf_sequential_signing_and_amendment(): void
+    {
+        $project = HppProject::create([
+            'code' => 'SIGN',
+            'name' => 'Proyek Tanda Tangan',
+            'created_by' => $this->bisnisUser->id,
+        ]);
+
+        $payload = $this->samplePayload($project->id, [
+            'approval_mode' => 'sequential',
+            'signers' => [
+                [
+                    'signer_group' => 'membuat',
+                    'order_index' => 1,
+                    'user_id' => $this->bisnisUser->id,
+                    'name' => $this->bisnisUser->name,
+                    'position' => 'SPV Darat',
+                    'email' => $this->bisnisUser->email,
+                ],
+                [
+                    'signer_group' => 'mengetahui',
+                    'order_index' => 1,
+                    'user_id' => $this->managerUser->id,
+                    'name' => $this->managerUser->name,
+                    'position' => 'Manajer Logistik',
+                    'email' => $this->managerUser->email,
+                ],
+                [
+                    'signer_group' => 'menyetujui',
+                    'order_index' => 1,
+                    'user_id' => $this->gmUser->id,
+                    'name' => $this->gmUser->name,
+                    'position' => 'GM Bisnis',
+                    'email' => $this->gmUser->email,
+                ],
+            ],
+        ]);
+
+        // Live PDF Download endpoint produces valid %PDF- directly from Live Editor payload
+        $livePdfResponse = $this->actingAs($this->bisnisUser)
+            ->post(route('hpp.live-pdf'), [
+                'payload_json' => json_encode($payload),
+                'preview_document_number' => '001/SLI/SIGN/XII/2026',
+            ]);
+        $livePdfResponse->assertOk();
+        $this->assertStringStartsWith('%PDF-', $livePdfResponse->getContent());
+
+        // Direct submit from Live PDF Editor (after_save = 'submit') without separate Preview step
+        $this->actingAs($this->bisnisUser)
+            ->post(route('hpp.store'), [
+                'payload_json' => json_encode($payload),
+                'after_save' => 'submit',
+            ])
+            ->assertRedirect();
+
+        $document = HppDocument::where('base_document_number', '001/SLI/SIGN/XII/2026')->firstOrFail();
+        $this->assertEquals(HppDocument::STATUS_WAITING_SIGNATURE, $document->status);
+
+        // Editing locked document directly must be rejected
+        $this->actingAs($this->bisnisUser)
+            ->put(route('hpp.update', $document->id), ['payload_json' => json_encode($payload)])
+            ->assertRedirect(route('hpp.show', $document->id))
+            ->assertSessionHas('error');
+
+        // Sequential enforcement: GM cannot sign before Membuat and Mengetahui
+        $dummySignature = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+        $this->actingAs($this->gmUser)
+            ->post(route('hpp.approval.decide', $document->id), [
+                'decision' => 'approved',
+                'signature_data' => $dummySignature,
+            ])
+            ->assertSessionHas('error');
+
+        // Step 1: Membuat signs
+        $this->actingAs($this->bisnisUser)
+            ->post(route('hpp.approval.decide', $document->id), [
+                'decision' => 'approved',
+                'signature_data' => $dummySignature,
+            ])
+            ->assertRedirect(route('hpp.approval.show', $document->id));
+
+        $document->refresh();
+        $this->assertEquals(HppDocument::STATUS_PARTIALLY_APPROVED, $document->status);
+
+        // Step 2: Mengetahui signs
+        $this->actingAs($this->managerUser)
+            ->get(route('hpp.approval.show', $document->id))
+            ->assertOk();
+
+        $this->actingAs($this->managerUser)
+            ->post(route('hpp.approval.decide', $document->id), [
+                'decision' => 'approved',
+                'signature_data' => $dummySignature,
+            ])
+            ->assertRedirect(route('hpp.approval.show', $document->id));
+
+        // Step 3: GM Menyetujui signs -> document becomes Approved and immutable PDF archived
+        $this->actingAs($this->gmUser)
+            ->post(route('hpp.approval.decide', $document->id), [
+                'decision' => 'approved',
+                'signature_data' => $dummySignature,
+            ])
+            ->assertRedirect(route('hpp.approval.show', $document->id));
+
+        $document->refresh();
+        $rev0 = $document->currentRevision;
+        $this->assertEquals(HppDocument::STATUS_APPROVED, $document->status);
+        $this->assertNotNull($rev0->archived_pdf_path);
+        $this->assertNotNull($rev0->archived_pdf_hash);
+        Storage::disk('local')->assertExists($rev0->archived_pdf_path);
+
+        // Create Amendment -> becomes Rev.1 001/SLI/SIGN/XII/2026
+        $this->actingAs($this->bisnisUser)
+            ->post(route('hpp.amend', $document->id), ['revision_reason' => 'Penyesuaian harga vendor'])
+            ->assertRedirect(route('hpp.edit', $document->id));
+
+        $document->refresh();
+        $rev0->refresh();
+        $rev1 = $document->currentRevision;
+
+        $this->assertEquals(1, $document->current_revision_number);
+        $this->assertEquals('Rev.1 001/SLI/SIGN/XII/2026', $rev1->document_number);
+        $this->assertEquals(HppDocument::STATUS_AMENDED, $rev0->status);
+        $this->assertEquals(HppDocument::STATUS_DRAFT, $rev1->status);
+        $this->assertTrue($rev1->signers->every(fn ($s): bool => $s->status === 'pending' && $s->signature_data === null));
+
+        // Modify price on Rev 1 and verify Revision Diff reports exact delta
+        $updatedPayload = $this->samplePayload($project->id, [
+            'additional_cost_percent' => 2.0,
+            'signers' => $payload['signers'],
+        ]);
+        $this->actingAs($this->bisnisUser)
+            ->put(route('hpp.update', $document->id), ['payload_json' => json_encode($updatedPayload)])
+            ->assertRedirect();
+
+        $diff = app(HppCalculationService::class)->computeRevisionDiff($rev0, $rev1->fresh());
+        $this->assertNotEmpty($diff['header_changes']);
+        $this->assertNotEmpty($diff['alternative_changes']);
+    }
+
+    public function test_rejection_requires_reason_and_updates_status(): void
+    {
+        $project = HppProject::create([
+            'code' => 'REJ',
+            'name' => 'Proyek Uji Tolak',
+            'created_by' => $this->bisnisUser->id,
+        ]);
+
+        $payload = $this->samplePayload($project->id, [
+            'approval_mode' => 'parallel',
+            'signers' => [
+                [
+                    'signer_group' => 'menyetujui',
+                    'order_index' => 1,
+                    'user_id' => $this->gmUser->id,
+                    'name' => $this->gmUser->name,
+                    'position' => 'GM Bisnis',
+                    'email' => $this->gmUser->email,
+                ],
+            ],
+        ]);
+
+        $this->actingAs($this->bisnisUser)->post(route('hpp.store'), [
+            'payload_json' => json_encode($payload),
+            'after_save' => 'submit',
+        ]);
+        $doc = HppDocument::where('base_document_number', '001/SLI/REJ/XII/2026')->firstOrFail();
+
+        // Reject without reason fails cleanly
+        $this->actingAs($this->gmUser)
+            ->post(route('hpp.approval.decide', $doc->id), [
+                'decision' => 'rejected',
+                'decision_notes' => '',
+            ])
+            ->assertSessionHas('error');
+
+        // Reject with reason succeeds
+        $this->actingAs($this->gmUser)
+            ->post(route('hpp.approval.decide', $doc->id), [
+                'decision' => 'rejected',
+                'decision_notes' => 'Biaya logistik perlu negosiasi ulang.',
+            ])
+            ->assertRedirect(route('hpp.approval.show', $doc->id));
+
+        $doc->refresh();
+        $this->assertEquals(HppDocument::STATUS_REJECTED, $doc->status);
+    }
+
+    /**
+     * Build a neutral synthetic HPP 1 payload with no confidential pricing data.
+     *
+     * @param array<string, mixed> $overrides
+     * @return array<string, mixed>
+     */
+    private function samplePayload(?int $projectId = null, array $overrides = []): array
+    {
+        return array_merge([
+            'hpp_project_id' => $projectId,
+            'document_date' => '2026-12-12',
+            'customer_name' => 'PT Customer Simulasi',
+            'project_name' => 'Proyek Simulasi',
+            'project_location' => 'Kota Tujuan',
+            'loading_origin' => 'Pelabuhan Asal',
+            'item_name' => 'Komoditas Uji',
+            'quantity' => 500,
+            'unit' => 'sak',
+            'header_note' => 'Pengujian sistem',
+            'additional_cost_percent' => 1.0,
+            'additional_cost_label' => 'Biaya Tambahan',
+            'tax_note' => 'EXCLUDE PPN 11%',
+            'valid_from' => '2026-12-12',
+            'valid_until' => '2026-12-31',
+            'approval_mode' => 'sequential',
+            'logistics_items' => [
+                ['item_name' => 'Item Logistik Uji', 'supplier_name' => 'Vendor X', 'price' => 500000, 'qty_factor' => 1],
+            ],
+            'material_items' => [
+                ['option_number' => 1, 'item_name' => 'Material Uji', 'supplier_name' => 'Pabrik Y', 'price' => 50000, 'unit' => 'sak', 'price_condition' => 'FOB', 'so_destination' => 'Tujuan Utama'],
+            ],
+            'shipping_conditions' => [
+                [
+                    'code_key' => 'cond_default',
+                    'name' => 'FOT Gudang SLI',
+                    'selected_logistics_options' => [1],
+                    'extra_fee' => 0,
+                    'unit_divisor' => 100,
+                    'unit_label' => 'sak',
+                ],
+            ],
+            'document_notes' => ['Catatan uji operasional'],
+            'signers' => [
+                [
+                    'signer_group' => 'membuat',
+                    'order_index' => 1,
+                    'user_id' => $this->bisnisUser->id,
+                    'name' => $this->bisnisUser->name,
+                    'position' => 'SPV Bisnis',
+                    'email' => $this->bisnisUser->email,
+                ],
+            ],
+        ], $overrides);
+    }
+}

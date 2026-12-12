@@ -47,6 +47,8 @@ class DashboardController extends Controller
             ->take(5)
             ->get();
 
+        $leaveBreakdown = $user->getAnnualLeaveBreakdown((int) date('Y'));
+
         // 2. Verifier statistics (if user has approval tasks)
         $pendingApprovalsCount = FormApproval::where('user_id', $user->id)
             ->where('status', FormApproval::STATUS_IN_REVIEW)
@@ -105,6 +107,7 @@ class DashboardController extends Controller
 
         return view('dashboard.index', compact(
             'employeeStats',
+            'leaveBreakdown',
             'recentSubmissions',
             'availableForms',
             'recentNotifications',

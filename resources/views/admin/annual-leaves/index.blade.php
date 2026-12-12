@@ -120,6 +120,13 @@ document.addEventListener('alpine:init', function() {
                 </select>
             </form>
 
+            <!-- Open Work Calendar Dashboard -->
+            <a href="{{ route('admin.work-calendar.index', ['year' => $year]) }}"
+               class="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold rounded-xl text-xs shadow-xs transition flex items-center space-x-1.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                <span>Atur Kalender Kerja</span>
+            </a>
+
             <!-- Export CSV -->
             <a href="{{ route('admin.annual-leaves.export', ['year' => $year]) }}"
                class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-xs shadow-xs transition flex items-center space-x-1.5">
@@ -135,6 +142,32 @@ document.addEventListener('alpine:init', function() {
             </button>
         </div>
     </div>
+
+    <!-- Calendar Policy Summary Banner -->
+    @if(isset($calendarSummary))
+    <div class="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+            <span class="px-2.5 py-1 rounded-lg bg-slate-100 font-bold text-slate-800">
+                Default {{ $year }}: {{ $calendarSummary['default_quota'] }} Hari
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                Cuti Bersama (Memotong): -{{ $calendarSummary['joint_leave_deduct_days'] }} Hari
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold">
+                Cuti Bersama (Tdk Memotong): {{ $calendarSummary['joint_leave_no_deduct_days'] }} Hari
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-bold">
+                Libur Perusahaan: {{ $calendarSummary['company_holiday_days'] }} Hari
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-[#007c36] text-white font-black">
+                Sisa Jatah Dasar: {{ $calendarSummary['policy_remaining_quota'] }} Hari
+            </span>
+        </div>
+        <a href="{{ route('admin.work-calendar.index', ['year' => $year]) }}" class="text-xs font-bold text-[#007c36] hover:underline whitespace-nowrap">
+            Kelola Kalender & Aktivasi Bulan &rarr;
+        </a>
+    </div>
+    @endif
 
     <!-- Navigation Tabs -->
     <div class="border-b border-slate-200">
@@ -153,6 +186,12 @@ document.addEventListener('alpine:init', function() {
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
                 <span>Pengurangan Massal Libur Perusahaan</span>
                 <span class="px-1.5 py-0.5 text-[9px] rounded bg-amber-100 text-amber-800 font-extrabold uppercase">Cuti Bersama / Idulfitri</span>
+            </a>
+
+            <a href="{{ route('admin.work-calendar.index', ['year' => $year]) }}"
+               class="py-3 px-4 border-b-2 font-bold text-xs flex items-center space-x-2 transition border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                <span>Kalender Kerja & Cuti Bersama</span>
             </a>
 
             <a href="{{ route('admin.annual-leaves.index', ['year' => $year, 'tab' => 'history']) }}"
@@ -295,6 +334,11 @@ document.addEventListener('alpine:init', function() {
                                         <span class="font-black text-slate-900 text-sm">{{ $emp->annual_quota }}</span>
                                         <span class="text-[10px] text-slate-400">Hari</span>
                                     </div>
+                                    @if(($emp->annual_breakdown['joint_leave_deduct'] ?? 0) > 0)
+                                        <div class="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200/60 mt-0.5">
+                                            {{ $emp->annual_breakdown['default_quota'] }} - {{ $emp->annual_breakdown['joint_leave_deduct'] }} Cuti Bersama
+                                        </div>
+                                    @endif
                                     @if($isCustomized)
                                         <div class="text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200/60 mt-0.5" title="{{ $leaveRecord->notes }}">
                                             Disesuaikan ({{ $leaveRecord->adjustment_days > 0 ? '+' : '' }}{{ $leaveRecord->adjustment_days }})
@@ -521,7 +565,13 @@ document.addEventListener('alpine:init', function() {
                         Filter
                     </button>
                     @if(!empty($filters['search']) || !empty($filters['action_type']))
-                        <a href="{{ route('admin.annual-leaves.index', ['year' => $year, 'tab' => 'history']) }}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-semibold rounded-xl">
+                        <a href="{{ route('admin.work-calendar.index', ['year' => $year]) }}"
+               class="py-3 px-4 border-b-2 font-bold text-xs flex items-center space-x-2 transition border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                <span>Kalender Kerja & Cuti Bersama</span>
+            </a>
+
+            <a href="{{ route('admin.annual-leaves.index', ['year' => $year, 'tab' => 'history']) }}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-semibold rounded-xl">
                             Reset
                         </a>
                     @endif

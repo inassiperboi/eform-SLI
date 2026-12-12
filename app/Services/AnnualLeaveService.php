@@ -13,6 +13,9 @@ use InvalidArgumentException;
 
 class AnnualLeaveService
 {
+    public function __construct(
+        protected WorkCalendarService $calendarService
+    ) {}
     /**
      * Get paginated employees leave data for a given year.
      *
@@ -55,9 +58,11 @@ class AnnualLeaveService
 
         // Attach computed leave attributes to each user
         $paginator->getCollection()->transform(function (User $user) use ($year) {
-            $user->annual_quota = $user->getAnnualLeaveQuota($year);
-            $user->annual_used = $user->getUsedAnnualLeaveDays($year);
-            $user->annual_remaining = $user->getRemainingAnnualLeaveDays($year);
+            $breakdown = $user->getAnnualLeaveBreakdown($year);
+            $user->annual_breakdown = $breakdown;
+            $user->annual_quota = $breakdown['quota'];
+            $user->annual_used = $breakdown['used'];
+            $user->annual_remaining = $breakdown['remaining'];
             return $user;
         });
 
@@ -409,6 +414,9 @@ class AnnualLeaveService
         }
 
         DB::transaction(function () use ($users, $year, $actionType, $days, $reason, $adminUser, $scope) {
+            $defaultQuota = $this->calendarService->getDefaultQuota($year);
+            $policyQuota = $this->calendarService->getPolicyQuota($year);
+
             foreach ($users as $user) {
                 $currentQuota = $user->getAnnualLeaveQuota($year);
                 $currentBalance = $user->getRemainingAnnualLeaveDays($year);
@@ -420,21 +428,22 @@ class AnnualLeaveService
                 ]);
 
                 if (!$leaveRecord->exists) {
-                    $leaveRecord->base_quota = 12;
+                    $leaveRecord->base_quota = $defaultQuota;
                     $leaveRecord->adjustment_days = 0;
-                    $leaveRecord->quota = 12;
+                    $leaveRecord->quota = $policyQuota;
                 }
 
                 $newQuota = match ($actionType) {
                     LeaveAdjustmentHistory::ACTION_ADD => $currentQuota + $days,
                     LeaveAdjustmentHistory::ACTION_DEDUCT, LeaveAdjustmentHistory::ACTION_MASS_HOLIDAY => $currentQuota - $days,
                     LeaveAdjustmentHistory::ACTION_SET => $days,
-                    LeaveAdjustmentHistory::ACTION_RESET => 12,
+                    LeaveAdjustmentHistory::ACTION_RESET => $policyQuota,
                     default => throw new InvalidArgumentException("Tipe aksi '{$actionType}' tidak valid."),
                 };
 
+                $leaveRecord->base_quota = $defaultQuota;
                 $leaveRecord->quota = $newQuota;
-                $leaveRecord->adjustment_days = $newQuota - $leaveRecord->base_quota;
+                $leaveRecord->adjustment_days = $newQuota - $policyQuota;
                 $leaveRecord->notes = $reason;
                 $leaveRecord->save();
 

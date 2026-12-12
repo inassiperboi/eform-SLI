@@ -1961,7 +1961,7 @@ class DocumentManagementSystemTest extends TestCase
         $reversedRes->assertRedirect(route('forms.apply', $formFpc->id));
         $reversedRes->assertSessionHas('error', 'Tanggal Selesai Cuti (08/12/2022) tidak boleh lebih awal dari Tanggal Mulai Cuti (06/12/2026).');
 
-        // Valid range 06/12/2026 s/d 08/12/2026 calculates 3 days & reduces sisa cuti 14 -> 11
+        // Valid range 06/12/2026 (Minggu) s/d 08/12/2026 (Selasa) in active Dec 2026 excludes Sunday -> 2 days & sisa cuti 12 -> 10
         $validRes = $this->actingAs($employee)->post(route('forms.submit', $formFpc->id), [
             'action' => 'submit',
             'submission_title' => 'Cuti Desember 2026',
@@ -1977,8 +1977,8 @@ class DocumentManagementSystemTest extends TestCase
         $sub = FormSubmission::where('user_id', $employee->id)->latest('id')->first();
         $this->assertEquals('2026-12-06', $sub->getValue('tanggal_mulai'));
         $this->assertEquals('2026-12-08', $sub->getValue('tanggal_selesai'));
-        $this->assertEquals('3', $sub->getValue('jumlah_hari'));
-        $this->assertEquals('9', $sub->getValue('sisa_cuti'));
+        $this->assertEquals('2', $sub->getValue('jumlah_hari'));
+        $this->assertEquals('10', $sub->getValue('sisa_cuti'));
     }
 
     public function test_pdf_omits_unassigned_optional_approval_stages_while_keeping_blank_templates(): void

@@ -80,20 +80,28 @@
             @if(isset($leaveStats) && $leaveStats)
                 <!-- Leave Quota Status Card for FPC -->
                 <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#fbf9f5] via-[#f7f5ef] to-[#efe9db] border border-[#ded8cb] shadow-xs">
-                    <div class="flex items-center justify-between mb-3 border-b border-[#ded8cb]/80 pb-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-[#ded8cb]/80 pb-2.5">
                         <div class="flex items-center space-x-2">
                             <span class="w-2.5 h-2.5 rounded-full bg-[#007c36]"></span>
                             <span class="text-xs font-bold uppercase tracking-wider text-[#007c36]">Informasi Hak & Kuota Cuti Karyawan</span>
                         </div>
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#007c36]/10 text-[#007c36] border border-[#007c36]/20 font-mono">
-                            Tahun Berjalan {{ $leaveStats['year'] }}
-                        </span>
+                        <div class="flex items-center space-x-2">
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#007c36]/10 text-[#007c36] border border-[#007c36]/20 font-mono">
+                                Tahun Berjalan {{ $leaveStats['year'] }}
+                            </span>
+                        </div>
                     </div>
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                         <div class="p-3 bg-white rounded-xl border border-[#ded8cb] shadow-2xs">
                             <span class="text-[10px] uppercase font-bold text-slate-400 block">Jatah Tahunan</span>
                             <span class="text-base sm:text-lg font-black text-slate-800 font-mono">{{ $leaveStats['quota'] }} <span class="text-xs font-semibold text-slate-500">Hari</span></span>
-                            <span class="text-[9px] text-slate-400 block mt-0.5">Reset tiap tahun baru</span>
+                            <span class="text-[9px] text-slate-500 block mt-0.5">
+                                @if(($leaveStats['joint_leave_deduct'] ?? 0) > 0)
+                                    Awal {{ $leaveStats['default_quota'] }} - {{ $leaveStats['joint_leave_deduct'] }} cuti bersama
+                                @else
+                                    Awal {{ $leaveStats['default_quota'] ?? 12 }} hr &bull; Reset tiap tahun
+                                @endif
+                            </span>
                         </div>
                         <div class="p-3 bg-white rounded-xl border border-[#ded8cb] shadow-2xs">
                             <span class="text-[10px] uppercase font-bold text-slate-400 block">Cuti Terpakai</span>
@@ -212,7 +220,11 @@
                                 @if($field->name === 'jumlah_hari')
                                     <div class="flex items-center space-x-1.5 mt-1 text-[11px] text-blue-700 bg-blue-50/70 px-2 py-1 rounded-lg border border-blue-200">
                                         <svg class="w-3.5 h-3.5 flex-shrink-0 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                                        <span><strong>Otomatis Terhitung:</strong> Jumlah hari cuti dihitung otomatis dari rentang Tanggal Mulai s/d Tanggal Selesai (inklusif).</span>
+                                        <span><strong>Otomatis Terhitung:</strong> Sistem otomatis memeriksa kalender kerja (Sabtu/Minggu, libur perusahaan, dan cuti bersama).</span>
+                                    </div>
+                                    <div id="fpcCalendarBreakdown" class="hidden mt-1.5 p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-900 text-[11px] space-y-1">
+                                        <div class="font-bold" data-breakdown-summary></div>
+                                        <div class="text-[10px] text-emerald-700" data-breakdown-details></div>
                                     </div>
                                     <div id="fpcDateRangeWarning" class="hidden mt-1.5 p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-[11px] font-medium flex items-start space-x-2">
                                         <svg class="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -1064,10 +1076,157 @@ document.addEventListener('DOMContentLoaded', function () {
     const displaySisaAkhir = document.getElementById('displaySisaAkhir');
     const leaveQuotaWarning = document.getElementById('leaveQuotaWarning');
     const fpcDateRangeWarning = document.getElementById('fpcDateRangeWarning');
+    const fpcCalendarBreakdown = document.getElementById('fpcCalendarBreakdown');
+    const jenisCutiRadios = document.querySelectorAll('input[name="jenis_cuti"]');
 
     const leaveDefaultYear = '{{ isset($leaveStats) && $leaveStats ? (string) $leaveStats['year'] : date('Y') }}';
     const leaveRemainingByYear = @json($leaveStats['remainingByYear'] ?? [(string) date('Y') => 12]);
+    const leaveCalendarYears = @json($leaveStats['calendarYears'] ?? []);
     const leaveRemainingInitial = {{ isset($leaveStats) && $leaveStats ? (int) $leaveStats['remaining'] : 12 }};
+    const workCalendarCalculateUrl = '{{ route('work-calendar.calculate-leave') }}';
+    const excludeSubmissionId = '{{ $submission?->id ?? '' }}';
+    let lastApiRequestSeq = 0;
+
+    function getSelectedJenisCuti() {
+        const checked = document.querySelector('input[name="jenis_cuti"]:checked');
+        return checked ? String(checked.value).toLowerCase() : 'tahunan';
+    }
+
+    function calculateFromLocalCalendar(startIso, endIso) {
+        const startDate = new Date(startIso + 'T00:00:00');
+        const endDate = new Date(endIso + 'T00:00:00');
+        if (endDate < startDate) {
+            return null;
+        }
+
+        let totalCalendarDays = 0;
+        let countedDays = 0;
+        let excludedDays = 0;
+        let excludedWeekend = 0;
+        let excludedHoliday = 0;
+        let excludedJointNoDeduct = 0;
+        let excludedJointDeduct = 0;
+        let missingYear = false;
+
+        const cursor = new Date(startDate.getTime());
+        let guard = 0;
+        while (cursor <= endDate && guard < 400) {
+            totalCalendarDays++;
+            const yStr = String(cursor.getFullYear());
+            const mNum = cursor.getMonth() + 1;
+            const mPad = String(mNum).padStart(2, '0');
+            const dPad = String(cursor.getDate()).padStart(2, '0');
+            const ymd = `${yStr}-${mPad}-${dPad}`;
+
+            const yearCfg = leaveCalendarYears[yStr];
+            if (!yearCfg) {
+                missingYear = true;
+                countedDays++;
+            } else {
+                const isActive = !!(yearCfg.active_months && yearCfg.active_months[mNum]);
+                if (!isActive) {
+                    countedDays++;
+                } else {
+                    const ov = yearCfg.overrides ? yearCfg.overrides[ymd] : null;
+                    if (ov) {
+                        if (ov.category === 'normal_workday') {
+                            countedDays++;
+                        } else if (ov.category === 'company_holiday') {
+                            excludedDays++;
+                            excludedHoliday++;
+                        } else if (ov.category === 'joint_leave_no_deduct') {
+                            excludedDays++;
+                            excludedJointNoDeduct++;
+                        } else if (ov.category === 'joint_leave_deduct') {
+                            excludedDays++;
+                            excludedJointDeduct++;
+                        } else {
+                            countedDays++;
+                        }
+                    } else {
+                        const dow = cursor.getDay();
+                        if (dow === 0 || dow === 6) {
+                            excludedDays++;
+                            excludedWeekend++;
+                        } else {
+                            countedDays++;
+                        }
+                    }
+                }
+            }
+
+            cursor.setDate(cursor.getDate() + 1);
+            guard++;
+        }
+
+        return {
+            missingYear,
+            total_calendar_days: totalCalendarDays,
+            counted_days: countedDays,
+            excluded_days: excludedDays,
+            excluded_weekend_days: excludedWeekend,
+            excluded_company_holiday_days: excludedHoliday,
+            excluded_joint_leave_no_deduct_days: excludedJointNoDeduct,
+            excluded_joint_leave_deduct_days: excludedJointDeduct,
+        };
+    }
+
+    function renderBreakdownAndRemaining(calc, startVal) {
+        const diffDays = calc ? Number(calc.counted_days || 0) : 0;
+
+        if (jmlHari) {
+            jmlHari.value = diffDays;
+        }
+
+        if (fpcCalendarBreakdown) {
+            if (calc && calc.total_calendar_days > 0) {
+                const summaryEl = fpcCalendarBreakdown.querySelector('[data-breakdown-summary]');
+                const detailsEl = fpcCalendarBreakdown.querySelector('[data-breakdown-details]');
+                const parts = [];
+                if (calc.excluded_weekend_days > 0) parts.push(`${calc.excluded_weekend_days} hr Sabtu/Minggu`);
+                if (calc.excluded_company_holiday_days > 0) parts.push(`${calc.excluded_company_holiday_days} hr Libur Perusahaan`);
+                if (calc.excluded_joint_leave_no_deduct_days > 0) parts.push(`${calc.excluded_joint_leave_no_deduct_days} hr Cuti Bersama (Tidak Memotong)`);
+                if (calc.excluded_joint_leave_deduct_days > 0) parts.push(`${calc.excluded_joint_leave_deduct_days} hr Cuti Bersama (Sudah Terpotong Kolektif)`);
+
+                if (summaryEl) {
+                    summaryEl.textContent = `Total rentang: ${calc.total_calendar_days} hari • Tidak memotong cuti: ${calc.excluded_days} hari • Hari cuti terhitung: ${diffDays} hari`;
+                }
+                if (detailsEl) {
+                    detailsEl.textContent = parts.length > 0
+                        ? 'Hari dikecualikan: ' + parts.join(', ') + '.'
+                        : 'Seluruh tanggal pada rentang ini merupakan hari kerja terhitung.';
+                }
+                fpcCalendarBreakdown.classList.remove('hidden');
+            } else {
+                fpcCalendarBreakdown.classList.add('hidden');
+            }
+        }
+
+        const activeYear = startVal ? startVal.slice(0, 4) : leaveDefaultYear;
+        const remainingForYear = Object.prototype.hasOwnProperty.call(leaveRemainingByYear, activeYear)
+            ? Number(leaveRemainingByYear[activeYear])
+            : (activeYear === leaveDefaultYear ? leaveRemainingInitial : 12);
+
+        const jenisCuti = getSelectedJenisCuti();
+        const deductsAnnual = (jenisCuti === '' || jenisCuti === 'tahunan');
+        const remainingAfter = deductsAnnual ? (remainingForYear - diffDays) : remainingForYear;
+
+        if (sisaCutiInput) {
+            sisaCutiInput.value = remainingAfter;
+        }
+
+        if (displaySisaAkhir) {
+            displaySisaAkhir.textContent = remainingAfter + ' Hari';
+        }
+
+        if (leaveQuotaWarning) {
+            if (deductsAnnual && diffDays > remainingForYear) {
+                leaveQuotaWarning.classList.remove('hidden');
+            } else {
+                leaveQuotaWarning.classList.add('hidden');
+            }
+        }
+    }
 
     function getDmyDisplayInput(hiddenEl) {
         return hiddenEl ? hiddenEl.closest('[data-dmy-picker]')?.querySelector('[data-dmy-display]') : null;
@@ -1109,16 +1268,15 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         }
 
-        let diffDays = 0;
         let isReversedRange = false;
+        let localCalc = null;
 
         if (startVal && endVal) {
             const startDate = new Date(startVal + 'T00:00:00');
             const endDate = new Date(endVal + 'T00:00:00');
 
             if (endDate >= startDate) {
-                const diffTime = endDate - startDate;
-                diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24)) + 1; // Inclusive count
+                localCalc = calculateFromLocalCalendar(startVal, endVal);
             } else {
                 isReversedRange = true;
             }
@@ -1148,30 +1306,30 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         }
 
-        if (jmlHari) {
-            jmlHari.value = diffDays;
-        }
+        renderBreakdownAndRemaining(localCalc, startVal);
 
-        const activeYear = startVal ? startVal.slice(0, 4) : leaveDefaultYear;
-        const remainingForYear = Object.prototype.hasOwnProperty.call(leaveRemainingByYear, activeYear)
-            ? Number(leaveRemainingByYear[activeYear])
-            : (activeYear === leaveDefaultYear ? leaveRemainingInitial : 12);
-        const remainingAfter = Math.max(0, remainingForYear - diffDays);
-
-        if (sisaCutiInput) {
-            sisaCutiInput.value = remainingAfter;
-        }
-
-        if (displaySisaAkhir) {
-            displaySisaAkhir.textContent = remainingAfter + ' Hari';
-        }
-
-        if (leaveQuotaWarning) {
-            if (diffDays > remainingForYear && remainingForYear > 0) {
-                leaveQuotaWarning.classList.remove('hidden');
-            } else {
-                leaveQuotaWarning.classList.add('hidden');
+        // Sync authoritatively with server API when date range spans un-preloaded years or for exact breakdown
+        if (startVal && endVal && !isReversedRange) {
+            const seq = ++lastApiRequestSeq;
+            const params = new URLSearchParams({
+                start_date: startVal,
+                end_date: endVal,
+            });
+            if (excludeSubmissionId) {
+                params.set('exclude_submission_id', excludeSubmissionId);
             }
+            fetch(`${workCalendarCalculateUrl}?${params.toString()}`, {
+                headers: { 'Accept': 'application/json' },
+            })
+                .then(r => r.ok ? r.json() : null)
+                .then(data => {
+                    if (!data || !data.valid || seq !== lastApiRequestSeq) return;
+                    if (data.year && data.leave_breakdown) {
+                        leaveRemainingByYear[String(data.year)] = Number(data.leave_breakdown.remaining);
+                    }
+                    renderBreakdownAndRemaining(data.calculation, startVal);
+                })
+                .catch(() => {});
         }
     }
 
@@ -1186,6 +1344,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 el.addEventListener('blur', updateCalculatedDays);
             }
         });
+        jenisCutiRadios.forEach(r => r.addEventListener('change', updateCalculatedDays));
         window.addEventListener('pageshow', updateCalculatedDays);
 
         // Calculate initially if dates are pre-filled

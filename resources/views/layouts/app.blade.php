@@ -187,6 +187,64 @@
                                 <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
                                 <span>Manajemen Cuti Tahunan</span>
                             </a>
+                            <a href="{{ route('admin.work-calendar.index') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('admin.work-calendar.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                <span>Kalender Kerja & Cuti Bersama</span>
+                            </a>
+                        </div>
+                    </div>
+                    @endif
+
+                    <!-- Section: FORM HPP 1 (Divisi Bisnis & Penandatangan Terkait) -->
+                    @if(auth()->user()->hasAnyHppVisibility())
+                    @php
+                        $pendingHppSignCount = (\Illuminate\Support\Facades\Schema::hasTable('hpp_documents') && \Illuminate\Support\Facades\Schema::hasTable('hpp_signers'))
+                            ? \App\Models\HppDocument::whereIn('status', [
+                                \App\Models\HppDocument::STATUS_WAITING_SIGNATURE,
+                                \App\Models\HppDocument::STATUS_PARTIALLY_APPROVED,
+                            ])->whereHas('currentRevision.signers', function ($q): void {
+                                $q->where('status', 'pending')
+                                    ->where(function ($uq): void {
+                                        $uq->where('user_id', auth()->id())
+                                            ->orWhere('email', auth()->user()->email);
+                                    });
+                            })->count()
+                            : 0;
+                    @endphp
+                    <div>
+                        <div class="px-3 mb-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#d5c39e]">
+                            <span>Divisi Bisnis & HPP 1</span>
+                            <span class="px-1.5 py-0.2 rounded bg-amber-500/30 text-amber-200 text-[9px] border border-amber-400/30">Internal</span>
+                        </div>
+                        <div class="space-y-1">
+                            <a href="{{ route('hpp.index') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('hpp.index') || request()->routeIs('hpp.show') || request()->routeIs('hpp.edit') || request()->routeIs('hpp.preview') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                                <span>Daftar FORM HPP 1</span>
+                            </a>
+                            @if(auth()->user()->canAccessHpp())
+                            <a href="{{ route('hpp.create') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('hpp.create') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                                <span>Buat FORM HPP 1</span>
+                            </a>
+                            @endif
+                            <a href="{{ route('hpp.approvals.inbox') }}"
+                               class="flex items-center justify-between px-3 py-2.5 rounded-xl transition {{ request()->routeIs('hpp.approvals.inbox') || request()->routeIs('hpp.approval.show') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <div class="flex items-center min-w-0 pr-2">
+                                    <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                                    <span class="truncate">Persetujuan HPP 1</span>
+                                </div>
+                                @if($pendingHppSignCount > 0)
+                                    <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white animate-pulse flex-shrink-0">{{ $pendingHppSignCount }}</span>
+                                @endif
+                            </a>
+                            <a href="{{ route('hpp.approvals.history') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('hpp.approvals.history') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                <span>Approval History HPP 1</span>
+                            </a>
                         </div>
                     </div>
                     @endif
@@ -245,6 +303,11 @@
                                class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('admin.annual-leaves.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
                                 <svg class="w-4 h-4 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
                                 <span>Manajemen Cuti Tahunan</span>
+                            </a>
+                            <a href="{{ route('admin.work-calendar.index') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('admin.work-calendar.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                <span>Kalender Kerja & Cuti Bersama</span>
                             </a>
                             <a href="{{ route('admin.announcements.index') }}"
                                class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('admin.announcements.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">

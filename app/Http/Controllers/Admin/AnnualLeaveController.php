@@ -8,6 +8,7 @@ use App\Models\Division;
 use App\Models\LeaveAdjustmentHistory;
 use App\Models\User;
 use App\Services\AnnualLeaveService;
+use App\Services\WorkCalendarService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -17,7 +18,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class AnnualLeaveController extends Controller
 {
     public function __construct(
-        protected AnnualLeaveService $leaveService
+        protected AnnualLeaveService $leaveService,
+        protected WorkCalendarService $calendarService
     ) {}
 
     /**
@@ -48,6 +50,7 @@ class AnnualLeaveController extends Controller
         $divisions = Division::orderBy('name')->get();
         $departments = Department::orderBy('name')->get();
         $actionTypes = LeaveAdjustmentHistory::getActionTypes();
+        $calendarSummary = $this->calendarService->getYearSummary($year);
 
         return view('admin.annual-leaves.index', compact(
             'year',
@@ -58,7 +61,8 @@ class AnnualLeaveController extends Controller
             'histories',
             'divisions',
             'departments',
-            'actionTypes'
+            'actionTypes',
+            'calendarSummary'
         ));
     }
 
