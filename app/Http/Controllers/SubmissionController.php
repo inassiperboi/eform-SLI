@@ -349,11 +349,20 @@ class SubmissionController extends Controller
             abort(403, 'Anda tidak memiliki hak akses untuk mengunduh lampiran dokumen ini.');
         }
 
-        if (!Storage::disk('public')->exists($attachment->file_path)) {
+        $disk = $this->resolveAttachmentDisk($attachment->file_path);
+        if ($disk === null) {
             abort(404, 'File lampiran fisik tidak ditemukan di server.');
         }
 
-        return Storage::disk('public')->download($attachment->file_path, $attachment->file_name);
+        $content = Storage::disk($disk)->get($attachment->file_path);
+        $mime = $this->resolveAttachmentMime($attachment, $disk);
+        $safeFilename = str_replace(['"', "\r", "\n"], '', $attachment->file_name);
+
+        return response($content, 200, [
+            'Content-Type' => $mime,
+            'Content-Length' => (string) strlen($content),
+            'Content-Disposition' => 'attachment; filename="' . $safeFilename . '"',
+        ]);
     }
 
     public function previewAttachment(FormSubmission $submission, FormAttachment $attachment)
@@ -367,23 +376,76 @@ class SubmissionController extends Controller
         $isSubmitter = $submission->user_id === $user->id;
         $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
         $isAdmin = $user->isAdmin();
+        $isHcRecipient = $user->canAccessHcDocumentConfirmation();
 
-        if (!$isSubmitter && !$isVerifier && !$isAdmin) {
+        if (!$isSubmitter && !$isVerifier && !$isAdmin && !$isHcRecipient) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat lampiran dokumen ini.');
         }
 
-        if (!Storage::disk('public')->exists($attachment->file_path)) {
+        $disk = $this->resolveAttachmentDisk($attachment->file_path);
+        if ($disk === null) {
             abort(404, 'File lampiran fisik tidak ditemukan di server.');
         }
 
-        $mime = $attachment->file_type ?: (Storage::disk('public')->mimeType($attachment->file_path) ?: 'application/octet-stream');
+        $content = Storage::disk($disk)->get($attachment->file_path);
+        $mime = $this->resolveAttachmentMime($attachment, $disk);
+        $safeFilename = str_replace(['"', "\r", "\n"], '', $attachment->file_name);
 
-        return Storage::disk('public')->response(
-            $attachment->file_path,
-            $attachment->file_name,
-            ['Content-Type' => $mime],
-            'inline'
-        );
+        return response($content, 200, [
+            'Content-Type' => $mime,
+            'Content-Length' => (string) strlen($content),
+            'Content-Disposition' => 'inline; filename="' . $safeFilename . '"',
+            'Cache-Control' => 'private, max-age=300',
+        ]);
+    }
+
+    /**
+     * Resolve attachment storage disk across public and fallback local disks.
+     */
+    private function resolveAttachmentDisk(?string $filePath): ?string
+    {
+        if (!$filePath) {
+            return null;
+        }
+
+        if (Storage::disk('public')->exists($filePath)) {
+            return 'public';
+        }
+
+        if (Storage::disk('local')->exists($filePath)) {
+            return 'local';
+        }
+
+        return null;
+    }
+
+    /**
+     * Resolve reliable MIME type for inline browser rendering (images and PDFs).
+     */
+    private function resolveAttachmentMime(FormAttachment $attachment, string $disk): string
+    {
+        $ext = strtolower(pathinfo((string) ($attachment->file_name ?: $attachment->file_path), PATHINFO_EXTENSION));
+        $extMap = [
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'jpe' => 'image/jpeg',
+            'png' => 'image/png',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+            'svg' => 'image/svg+xml',
+            'pdf' => 'application/pdf',
+        ];
+
+        if (isset($extMap[$ext])) {
+            return $extMap[$ext];
+        }
+
+        $storedMime = (string) ($attachment->file_type ?? '');
+        if ($storedMime !== '' && str_contains($storedMime, '/') && $storedMime !== 'application/octet-stream') {
+            return $storedMime;
+        }
+
+        return Storage::disk($disk)->mimeType($attachment->file_path) ?: 'application/octet-stream';
     }
 
     public function void(Request $request, FormSubmission $submission): RedirectResponse

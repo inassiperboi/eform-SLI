@@ -250,13 +250,16 @@ class AnnouncementController extends Controller
             abort(404, 'Berkas pengumuman tidak ditemukan.');
         }
 
-        $fileName = $announcement->attachment_name ?: basename($announcement->attachment_path);
+        $fileName = str_replace(['"', "\r", "\n"], '', $announcement->attachment_name ?: basename($announcement->attachment_path));
+        $content = Storage::disk('public')->get($announcement->attachment_path);
+        $mime = $announcement->attachment_mime ?: (Storage::disk('public')->mimeType($announcement->attachment_path) ?: 'application/octet-stream');
+        $disposition = $request->boolean('download') ? 'attachment' : 'inline';
 
-        if ($request->boolean('download')) {
-            return Storage::disk('public')->download($announcement->attachment_path, $fileName);
-        }
-
-        return Storage::disk('public')->response($announcement->attachment_path, $fileName);
+        return response($content, 200, [
+            'Content-Type' => $mime,
+            'Content-Length' => (string) strlen($content),
+            'Content-Disposition' => $disposition . '; filename="' . $fileName . '"',
+        ]);
     }
 
     protected function ensureAdmin(): void
