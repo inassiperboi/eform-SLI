@@ -466,10 +466,38 @@ class HppEnterpriseFeaturesTest extends TestCase
         // Download PDF langsung harus ditolak 403 saat belum Dokumen Selesai
         $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id))->assertForbidden();
 
-        // 3. Inas masuk edit -> Kolaborasi & Kontributor tampil di Edit Dokumen -> lock aktif -> Budi diarahkan read-only
-        $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))
+        // 3. Inas masuk edit -> Kolaborasi & Kontributor (hanya Bisnis & BOD, + opsi Semua Bisnis & BOD) tampil di Edit Dokumen
+        //    Tanpa dropdown Atas Nama dan tanpa tautan Keluar tanpa menyimpan
+        $editRes = $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))
             ->assertOk()
-            ->assertSee('Kolaborasi &amp; Kontributor Dokumen (Shared Access)', false);
+            ->assertSee('Kolaborasi &amp; Kontributor Dokumen (Shared Access)', false)
+            ->assertSee('all_bisnis_bod', false)
+            ->assertDontSee('Atas Nama')
+            ->assertDontSee('Keluar tanpa menyimpan');
+
+        preg_match('/<select name="user_id".*?<\/select>/s', $editRes->getContent(), $collabSelectMatches);
+        $this->assertNotEmpty($collabSelectMatches[0] ?? '');
+        $this->assertStringNotContainsString($this->outsiderUser->name, $collabSelectMatches[0]);
+
+        // Daftar HPP 1 menampilkan status "Sedang Diedit • Inas Bisnis" & Budi (user lain) tidak bisa langsung masuk edit
+        $this->actingAs($this->editorCollab)->get(route('hpp.index'))
+            ->assertOk()
+            ->assertSee('Sedang Diedit')
+            ->assertSee($this->bisnisOwner->name)
+            ->assertSee(route('hpp.show', $doc->id), false)
+            ->assertDontSee(route('hpp.edit', $doc->id), false);
+
+        // Bagikan ke Semua Divisi Bisnis & BOD (hanya menambahkan user Divisi Bisnis & BOD, tidak menambahkan HC)
+        $this->actingAs($this->bisnisOwner)->post(route('hpp.contributors.store', $doc->id), [
+            'user_id' => 'all_bisnis_bod',
+            'role' => 'viewer',
+        ])->assertRedirect();
+
+        $this->assertDatabaseMissing('hpp_document_contributors', [
+            'hpp_document_id' => $doc->id,
+            'user_id' => $this->outsiderUser->id,
+        ]);
+
         $this->actingAs($this->editorCollab)->get(route('hpp.edit', $doc->id))
             ->assertRedirect(route('hpp.show', $doc->id))
             ->assertSessionHas('error');

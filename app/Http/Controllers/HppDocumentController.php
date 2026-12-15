@@ -416,7 +416,13 @@ class HppDocumentController extends Controller
             : collect();
 
         $collaboratorCandidates = $document->canManageContributors($user)
-            ? User::with('position')->where('is_active', true)->where('id', '!=', $document->created_by)->orderBy('name')->get()
+            ? User::with(['position', 'division'])
+                ->where('is_active', true)
+                ->where('id', '!=', $document->created_by)
+                ->orderBy('name')
+                ->get()
+                ->filter(fn (User $candidate): bool => $candidate->isBusinessDivisionOrBod())
+                ->values()
             : collect();
 
         $activeLock = $document->getValidActiveLock();
@@ -548,14 +554,55 @@ class HppDocumentController extends Controller
         abort_unless($document->canManageContributors($user), 403, 'Hanya pembuat dokumen atau Administrator yang dapat mengatur kontributor.');
 
         $validated = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'user_id' => ['required'],
             'role' => ['required', 'in:editor,viewer'],
         ], [
             'user_id.required' => 'Pilih pegawai yang akan ditambahkan sebagai kontributor.',
             'role.in' => 'Peran kontributor harus Editor atau Viewer.',
         ]);
 
-        $targetUser = User::findOrFail((int) $validated['user_id']);
+        if ((string) $validated['user_id'] === 'all_bisnis_bod') {
+            $targets = User::with(['position', 'division'])
+                ->where('is_active', true)
+                ->where('id', '!=', $document->created_by)
+                ->orderBy('name')
+                ->get()
+                ->filter(fn (User $candidate): bool => $candidate->isBusinessDivisionOrBod())
+                ->values();
+
+            foreach ($targets as $targetUser) {
+                HppDocumentContributor::updateOrCreate(
+                    [
+                        'hpp_document_id' => $document->id,
+                        'user_id' => $targetUser->id,
+                    ],
+                    [
+                        'role' => $validated['role'],
+                        'added_by' => $user->id,
+                    ]
+                );
+            }
+
+            AuditLog::log(
+                action: 'HPP1_ADD_CONTRIBUTOR',
+                notes: "Membagikan akses {$validated['role']} kepada semua Divisi Bisnis & BOD ({$targets->count()} pegawai) pada {$document->base_document_number}",
+                auditable: $document,
+                newValues: [
+                    'scope' => 'all_bisnis_bod',
+                    'count' => $targets->count(),
+                    'role' => $validated['role'],
+                ],
+                documentNumber: $document->base_document_number
+            );
+
+            return back()->with('success', "Dokumen berhasil dibagikan kepada semua Divisi Bisnis & BOD ({$targets->count()} pegawai, " . strtoupper($validated['role']) . ').');
+        }
+
+        if (!ctype_digit((string) $validated['user_id'])) {
+            return back()->with('error', 'Pilihan kontributor tidak valid.');
+        }
+
+        $targetUser = User::with(['position', 'division'])->findOrFail((int) $validated['user_id']);
         HppDocumentContributor::updateOrCreate(
             [
                 'hpp_document_id' => $document->id,
@@ -989,7 +1036,13 @@ class HppDocumentController extends Controller
         }
 
         $collaboratorCandidates = $document && $document->canManageContributors($authUser)
-            ? User::with('position')->where('is_active', true)->where('id', '!=', $document->created_by)->orderBy('name')->get()
+            ? User::with(['position', 'division'])
+                ->where('is_active', true)
+                ->where('id', '!=', $document->created_by)
+                ->orderBy('name')
+                ->get()
+                ->filter(fn (User $candidate): bool => $candidate->isBusinessDivisionOrBod())
+                ->values()
             : collect();
 
         return [

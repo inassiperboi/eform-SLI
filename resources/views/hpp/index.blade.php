@@ -125,10 +125,15 @@
                                 </div>
                             </td>
                             @php
+                                $lockedByAnotherUser = $activeLock
+                                    && !$doc->isFinalCompleted()
+                                    && !$doc->isCancelled()
+                                    && (int) $activeLock->locked_by_user_id !== (int) auth()->id();
                                 $canOpenDirectEdit = $rev
                                     && $rev->isEditable()
                                     && !$doc->isCancelled()
                                     && !$doc->isFinalCompleted()
+                                    && !$lockedByAnotherUser
                                     && $doc->canBeEditedBy(auth()->user());
                                 $openDocUrl = $canOpenDirectEdit ? route('hpp.edit', $doc->id) : route('hpp.show', $doc->id);
                             @endphp

@@ -237,8 +237,7 @@ class FormDelegationTest extends TestCase
 
         $this->actingAs($this->ungranted)->get(route('hpp.create'))
             ->assertOk()
-            ->assertSee('Atas Nama')
-            ->assertSee($this->budi->name);
+            ->assertDontSee('Atas Nama');
 
         $payload = [
             'represented_employee_id' => $this->budi->id,

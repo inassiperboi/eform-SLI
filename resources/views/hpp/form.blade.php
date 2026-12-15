@@ -162,7 +162,7 @@
     <div class="bg-white rounded-2xl px-4 py-3 border border-slate-200 shadow-xs space-y-2.5">
         <div class="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
             <div class="flex flex-wrap lg:flex-nowrap items-center gap-2 text-xs min-w-0 flex-1">
-                <a href="{{ route('hpp.index') }}" class="font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0">&larr; Daftar HPP 1</a>
+                <a href="{{ route('hpp.index') }}" @click.prevent="exitToIndex()" class="font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0">&larr; Daftar HPP 1</a>
                 <span class="text-slate-300 shrink-0">|</span>
                 <label class="font-bold text-slate-700 whitespace-nowrap shrink-0">Proyek Master (Sequence Nomor) <span class="text-rose-600">*</span></label>
                 <select x-model="form.hpp_project_id" @change="onProjectChange()" :disabled="Boolean(documentId)"
@@ -207,21 +207,6 @@
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
             <div class="flex flex-wrap items-center gap-2.5">
-                @if($hasDelegationAccess)
-                    <div class="flex items-center gap-1.5">
-                        <span class="font-bold text-indigo-900">Atas Nama <span class="text-rose-600">*</span></span>
-                        <select x-model="form.represented_employee_id" :required="afterSaveAction === 'submit'"
-                                class="px-2.5 py-1 border border-indigo-300 rounded-lg bg-indigo-50/60 font-semibold text-slate-900 text-[11px] focus:ring-2 focus:ring-[#007c36]">
-                            @foreach($selectableEmployees as $empOpt)
-                                <option value="{{ $empOpt->id }}">
-                                    {{ $empOpt->name }} ({{ $empOpt->employee_id ?? 'SLI-EMP-' . $empOpt->id }}) &mdash; {{ $empOpt->position?->name ?? 'Pegawai' }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <span class="text-slate-300">|</span>
-                @endif
-
                 <template x-if="documentId">
                     <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold">
                         Single Editor Lock Aktif ({{ auth()->user()->name }} &bull; {{ $lockedAtText }})
@@ -237,13 +222,16 @@
                       x-text="autosaveStatus"></span>
                 <span x-show="lastModifiedText" x-text="lastModifiedText" class="text-slate-500 font-medium"></span>
             </div>
-            <div x-show="documentId && unlockUrl" x-cloak>
-                <button type="button" @click="releaseLockAndExit()" class="text-[11px] font-semibold text-slate-500 hover:text-rose-700 underline">
-                    Keluar tanpa menyimpan &amp; lepas kunci edit
-                </button>
-            </div>
         </div>
     </div>
+
+    @if($document)
+        @include('hpp._contributors')
+    @else
+        <div class="bg-white rounded-2xl px-4 py-3 border border-slate-200 shadow-xs text-[11px] text-slate-500 flex items-center justify-between">
+            <span><strong class="text-slate-700">Kolaborasi &amp; Kontributor Dokumen (Shared Access):</strong> Simpan Draft terlebih dahulu untuk menambahkan atau membagikan ke Divisi Bisnis &amp; BOD.</span>
+        </div>
+    @endif
 
     <div x-show="lockOrConflictMessage" x-cloak class="p-4 bg-rose-50 border border-rose-300 rounded-2xl text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -829,23 +817,40 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 lg:grid-cols-3 border border-slate-900">
-                    @foreach(['membuat' => 'Membuat', 'mengetahui' => 'Mengetahui', 'menyetujui' => 'Menyetujui'] as $grpKey => $grpTitle)
-                        <div class="border-b lg:border-b-0 lg:border-r last:border-r-0 border-slate-900 flex flex-col">
-                            <div class="bg-[#f3f4f6] border-b border-slate-900 px-3 py-1.5 flex items-center justify-between font-bold text-[11px]">
-                                <span>{{ $grpTitle }}</span>
-                                <button type="button" @click="addSigner('{{ $grpKey }}')"
-                                        class="w-5 h-5 inline-flex items-center justify-center bg-[#007c36] hover:bg-[#00632b] text-white rounded font-black text-xs">+</button>
-                            </div>
-                            <div class="divide-y divide-slate-300 flex-1 bg-white">
-                                <template x-for="(signer, idx) in signersInGroup('{{ $grpKey }}')" :key="'{{ $grpKey }}_' + idx">
-                                    <div class="p-2.5 space-y-1.5 text-[10.5px]">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="text-slate-500 font-bold">#
-                                                <input type="number" min="1" x-model.number="signer.order_index"
-                                                       class="w-8 border-b border-slate-300 text-center font-bold text-slate-900 focus:outline-none">
-                                            </span>
-                                            <button type="button" @click="removeSignerObj(signer)" class="text-rose-600 font-bold">&times;</button>
+                <div class="overflow-x-auto">
+                    <table class="w-full border border-slate-900 border-collapse text-[10.5px]">
+                        <thead>
+                            <tr class="bg-[#f3f4f6] font-bold">
+                                <th :colspan="Math.max(1, signersInGroup('membuat').length)" class="border border-slate-900 px-2.5 py-1.5">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span>Membuat</span>
+                                        <button type="button" @click="addSigner('membuat')" title="Tambah penandatangan Membuat kesamping"
+                                                class="w-5 h-5 inline-flex items-center justify-center bg-[#007c36] hover:bg-[#00632b] text-white rounded font-black text-xs">+</button>
+                                    </div>
+                                </th>
+                                <th :colspan="Math.max(1, signersInGroup('mengetahui').length)" class="border border-slate-900 px-2.5 py-1.5">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span>Mengetahui</span>
+                                        <button type="button" @click="addSigner('mengetahui')" title="Tambah penandatangan Mengetahui kesamping"
+                                                class="w-5 h-5 inline-flex items-center justify-center bg-[#007c36] hover:bg-[#00632b] text-white rounded font-black text-xs">+</button>
+                                    </div>
+                                </th>
+                                <th :colspan="Math.max(1, signersInGroup('menyetujui').length)" class="border border-slate-900 px-2.5 py-1.5">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span>Menyetujui</span>
+                                        <button type="button" @click="addSigner('menyetujui')" title="Tambah penandatangan Menyetujui kesamping"
+                                                class="w-5 h-5 inline-flex items-center justify-center bg-[#007c36] hover:bg-[#00632b] text-white rounded font-black text-xs">+</button>
+                                    </div>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <template x-for="(signer, colIdx) in orderedSignersForTable()" :key="signer.signer_group + '_' + colIdx">
+                                    <td class="border border-slate-900 p-2 align-top min-w-[205px] bg-white">
+                                        <div class="flex justify-end mb-1">
+                                            <button type="button" @click="removeSignerObj(signer)" title="Hapus penandatangan"
+                                                    class="text-rose-600 hover:text-rose-800 font-bold text-xs leading-none">&times;</button>
                                         </div>
                                         <select x-model="signer.user_id" @change="onSelectSignerUser(signer)"
                                                 class="w-full px-2 py-1 border border-slate-300 rounded bg-white font-semibold text-[10.5px]">
@@ -854,7 +859,7 @@
                                                 <option :value="u.id" x-text="u.name + ' (' + u.position + ')'"></option>
                                             </template>
                                         </select>
-                                        <div class="h-8 flex items-center justify-center text-[10px] italic text-slate-400 border-b border-dashed border-slate-200">
+                                        <div class="h-9 flex items-center justify-center text-[10px] italic text-slate-400 border-b border-dashed border-slate-200 my-1">
                                             [Tanda Tangan Digital]
                                         </div>
                                         <input type="text" x-model="signer.name" placeholder="Nama lengkap penandatangan"
@@ -863,23 +868,15 @@
                                                class="w-full text-center text-[10px] text-slate-600 border-0 border-b border-transparent focus:border-slate-300 focus:outline-none">
                                         <input type="email" x-model="signer.email" placeholder="email@saranalogistikindonesia.com"
                                                class="w-full text-center text-[10px] text-slate-400 border-0 focus:outline-none">
-                                    </div>
+                                    </td>
                                 </template>
-                            </div>
-                        </div>
-                    @endforeach
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
     </form>
-
-    @if($document)
-        @include('hpp._contributors')
-    @else
-        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs text-[11px] text-slate-500 flex items-center justify-between">
-            <span><strong class="text-slate-700">Kolaborasi &amp; Kontributor Dokumen (Shared Access):</strong> Simpan Draft terlebih dahulu untuk menambahkan rekan sebagai Editor/Viewer.</span>
-        </div>
-    @endif
 
     @include('hpp._history_drawer', ['versions' => $documentVersions ?? collect()])
 
@@ -1131,6 +1128,14 @@ function hppStructuredForm() {
             if (this.heartbeatUrl) {
                 this.startHeartbeat();
             }
+
+            window.addEventListener('pagehide', () => {
+                if (this.documentId && this.unlockUrl && !this._isInternalSubmit && !this._isInternalExit) {
+                    const fd = new FormData();
+                    fd.append('_token', '{{ csrf_token() }}');
+                    navigator.sendBeacon(this.unlockUrl, fd);
+                }
+            });
         },
 
         scheduleDbAutosave() {
@@ -1231,12 +1236,25 @@ function hppStructuredForm() {
             }, 30000);
         },
 
-        releaseLockAndExit() {
-            if (!this.unlockUrl) {
-                window.location.href = '{{ route('hpp.index') }}';
-                return;
+        async exitToIndex() {
+            this._isInternalExit = true;
+            if (this.documentId && this.unlockUrl) {
+                try {
+                    await fetch(this.unlockUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        },
+                        keepalive: true,
+                    });
+                } catch (e) {}
             }
-            this.$refs.unlockForm.submit();
+            window.location.href = '{{ route('hpp.index') }}';
+        },
+
+        releaseLockAndExit() {
+            this.exitToIndex();
         },
 
         filteredMasterItems(query) {
@@ -1641,6 +1659,22 @@ function hppStructuredForm() {
             return this.form.signers.filter(s => s.signer_group === groupKey);
         },
 
+        orderedSignersForTable() {
+            return [
+                ...this.signersInGroup('membuat'),
+                ...this.signersInGroup('mengetahui'),
+                ...this.signersInGroup('menyetujui'),
+            ];
+        },
+
+        renumberSigners() {
+            ['membuat', 'mengetahui', 'menyetujui'].forEach(g => {
+                this.signersInGroup(g).forEach((s, idx) => {
+                    s.order_index = idx + 1;
+                });
+            });
+        },
+
         addSigner(groupKey) {
             const nextIdx = this.signersInGroup(groupKey).length + 1;
             this.form.signers.push({
@@ -1666,6 +1700,7 @@ function hppStructuredForm() {
             if (idx >= 0) {
                 this.form.signers.splice(idx, 1);
             }
+            this.renumberSigners();
         },
 
         onSelectSignerUser(signer) {
@@ -1692,6 +1727,7 @@ function hppStructuredForm() {
 
         submitAction(actionName) {
             this.showSubmitConfirm = false;
+            this._isInternalSubmit = true;
             this.afterSaveAction = actionName;
             this.$refs.mainForm.noValidate = (actionName !== 'submit');
             this.prepareSubmit();
@@ -1704,6 +1740,7 @@ function hppStructuredForm() {
         },
 
         prepareSubmit() {
+            this.renumberSigners();
             this.serializedPayload = JSON.stringify(this.form);
         },
     };

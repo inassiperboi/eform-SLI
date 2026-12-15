@@ -417,6 +417,22 @@ class User extends Authenticatable
     }
 
     /**
+     * Determine whether this user belongs to Divisi Bisnis or BOD (eligible HPP 1 collaborator).
+     */
+    public function isBusinessDivisionOrBod(): bool
+    {
+        if ($this->isBod()) {
+            return true;
+        }
+
+        $divisionCode = strtoupper((string) ($this->division?->code ?? ''));
+        $divisionName = strtolower((string) ($this->division?->name ?? ''));
+
+        return in_array($divisionCode, ['DIV-BUS', 'BIS'], true)
+            || str_contains($divisionName, 'bisnis');
+    }
+
+    /**
      * Determine whether this user is either authorized in HPP 1 or assigned as a signer on at least one HPP 1 document.
      */
     public function hasAnyHppVisibility(): bool
