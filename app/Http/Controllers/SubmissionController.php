@@ -403,7 +403,14 @@ class SubmissionController extends Controller
                 ->get()
             : collect();
 
-        return view('submissions.show', compact('submission', 'user', 'auditLogs'));
+        $pdfPreviewHtml = '';
+        try {
+            $pdfPreviewHtml = $this->pdfService->renderHtml($submission);
+        } catch (Exception $e) {
+            $pdfPreviewHtml = '';
+        }
+
+        return view('submissions.show', compact('submission', 'user', 'auditLogs', 'pdfPreviewHtml'));
     }
 
     public function destroy(FormSubmission $submission): RedirectResponse

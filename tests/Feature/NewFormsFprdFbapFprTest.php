@@ -629,6 +629,13 @@ class NewFormsFprdFbapFprTest extends TestCase
             ->assertSee('Layout Dokumen (PDF)')
             ->assertSee('srcdoc=', false)
             ->assertSee('FORMULIR PENGUNDURAN DIRI KARYAWAN');
+
+        $this->actingAs($this->employee)
+            ->get(route('submissions.show', $fprSub->id))
+            ->assertOk()
+            ->assertSee('Layout Dokumen (PDF)')
+            ->assertSee('srcdoc=', false)
+            ->assertSee('FORMULIR PENGUNDURAN DIRI KARYAWAN');
     }
 
     public function test_hr_can_fill_and_edit_fprd_bank_transfer_details_during_review(): void
