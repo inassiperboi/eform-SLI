@@ -10,10 +10,10 @@ use App\Models\FormSubmission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AnnouncementController extends Controller
 {
@@ -230,7 +230,7 @@ class AnnouncementController extends Controller
     /**
      * Stream or download an announcement's uploaded image/file securely.
      */
-    public function attachment(Request $request, Announcement $announcement): StreamedResponse
+    public function attachment(Request $request, Announcement $announcement): Response
     {
         /** @var \App\Models\User $user */
         $user = $request->user();

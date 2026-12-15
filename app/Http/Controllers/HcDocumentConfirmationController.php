@@ -91,6 +91,10 @@ class HcDocumentConfirmationController extends Controller
         }
         $msg .= " berhasil dikirimkan ke Tim Human Capital untuk diverifikasi.";
 
+        if ($request->boolean('redirect_back')) {
+            return back()->with('success', $msg);
+        }
+
         return redirect()
             ->route('submissions.show', $submission->id)
             ->with('status', $msg);

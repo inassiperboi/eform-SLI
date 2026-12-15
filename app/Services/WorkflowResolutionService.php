@@ -47,6 +47,31 @@ class WorkflowResolutionService
                 continue;
             }
 
+            if ($stepConfig->approver_type === 'bod_fprd_conditional') {
+                $bodApprovers = $this->resolveFprdConditionalBods($submitter, $submission);
+                foreach ($bodApprovers as $bodApprover) {
+                    $alreadyIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $bodApprover->id);
+                    if ($alreadyIncluded) {
+                        continue;
+                    }
+
+                    $stepName = $this->resolveStepDisplayName($stepConfig->approver_type, $stepConfig->step_name, $bodApprover);
+
+                    $steps[] = [
+                        'step_order' => $order++,
+                        'step_name' => $stepName,
+                        'user_id' => $bodApprover->id,
+                        'verifier_name' => $bodApprover->name,
+                        'verifier_employee_id' => $bodApprover->employee_id ?? 'N/A',
+                        'verifier_position' => $bodApprover->position?->name ?? 'Direksi',
+                        'verifier_division' => $bodApprover->division?->name ?? 'Direksi & Dewan Komisaris',
+                        'status' => FormApproval::STATUS_PENDING,
+                    ];
+                }
+
+                continue;
+            }
+
             $approver = $this->findApproverForStep($stepConfig, $submitter, $submission);
 
             if (!$approver && $stepConfig->is_mandatory) {
@@ -57,14 +82,6 @@ class WorkflowResolutionService
             }
 
             if ($approver) {
-                // Avoid duplicate consecutive/existing step for conditional BOD when Level 2 already routed to the exact same BOD
-                if ($stepConfig->approver_type === 'bod_fprd_conditional') {
-                    $alreadyIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $approver->id);
-                    if ($alreadyIncluded) {
-                        continue;
-                    }
-                }
-
                 $stepName = $this->resolveStepDisplayName($stepConfig->approver_type, $stepConfig->step_name, $approver);
 
                 $steps[] = [
@@ -211,11 +228,52 @@ class WorkflowResolutionService
     }
 
     /**
-     * Resolve BOD approver for FPRD when category is NON_PROJECT or realisasi > pengajuan.
+     * Resolve selected or conditional BOD approver(s) for FPRD.
+     * Supports explicit user choice (none vs one or more BOD/Direksi), with legacy automatic fallback.
+     *
+     * @return array<int, User>
      */
-    protected function resolveFprdConditionalBod(User $submitter, FormSubmission $submission): ?User
+    protected function resolveFprdConditionalBods(User $submitter, FormSubmission $submission): array
     {
         $submission->loadMissing('values');
+        $useBodRaw = strtolower(trim((string) ($submission->getValue('fprd_use_bod') ?? '')));
+
+        if ($useBodRaw === 'tidak') {
+            return [];
+        }
+
+        if ($useBodRaw === 'ya') {
+            $rawIds = $submission->getValue('fprd_bod_user_ids');
+            $decodedIds = is_string($rawIds) ? json_decode($rawIds, true) : $rawIds;
+            $bodIds = collect(is_array($decodedIds) ? $decodedIds : [])
+                ->map(fn ($id): int => (int) $id)
+                ->filter(fn (int $id): bool => $id > 0 && $id !== $submitter->id)
+                ->unique()
+                ->values();
+
+            if ($bodIds->isEmpty()) {
+                $fallback = $this->findBodApprover($submitter);
+
+                return $fallback ? [$fallback] : [];
+            }
+
+            $usersById = User::with(['position', 'division'])
+                ->whereIn('id', $bodIds->all())
+                ->where('is_active', true)
+                ->get()
+                ->keyBy('id');
+
+            $resolved = [];
+            foreach ($bodIds as $id) {
+                $candidate = $usersById->get($id);
+                if ($candidate && $candidate->isBod()) {
+                    $resolved[] = $candidate;
+                }
+            }
+
+            return $resolved;
+        }
+
         $kategori = strtoupper(trim((string) ($submission->getValue('kategori_biaya') ?? '')));
         $pengajuanNominal = FormSubmission::parseNumericValue($submission->getValue('pengajuan_nominal') ?? 0);
         $realisasiNominal = FormSubmission::parseNumericValue($submission->getValue('realisasi_nominal') ?? 0);
@@ -223,10 +281,20 @@ class WorkflowResolutionService
         $requiresBod = ($kategori === 'NON_PROJECT') || ($realisasiNominal > $pengajuanNominal);
 
         if (!$requiresBod) {
-            return null;
+            return [];
         }
 
-        return $this->findBodApprover($submitter);
+        $bod = $this->findBodApprover($submitter);
+
+        return $bod ? [$bod] : [];
+    }
+
+    /**
+     * Resolve BOD approver for FPRD when category is NON_PROJECT or realisasi > pengajuan.
+     */
+    protected function resolveFprdConditionalBod(User $submitter, FormSubmission $submission): ?User
+    {
+        return $this->resolveFprdConditionalBods($submitter, $submission)[0] ?? null;
     }
 
     /**
@@ -236,6 +304,10 @@ class WorkflowResolutionService
     {
         $posName = $approver->position?->name ?? 'Pejabat Penyetuju';
         $posLower = strtolower($posName);
+
+        if ($approverType === 'bod_fprd_conditional') {
+            return "Persetujuan BOD ({$posName})";
+        }
 
         if ($approverType === 'gm_division') {
             if (str_contains($posLower, 'general manager')) {
@@ -352,6 +424,9 @@ class WorkflowResolutionService
         }
 
         return (clone $query)
+            ->whereDoesntHave('position', function ($pq) {
+                $pq->where('name', 'like', '%Sekretaris%');
+            })
             ->where(function ($q) {
                 $q->whereHas('position', function ($pq) {
                     $pq->where('level', '>=', 7)

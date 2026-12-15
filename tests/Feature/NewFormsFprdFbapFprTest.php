@@ -341,4 +341,120 @@ class NewFormsFprdFbapFprTest extends TestCase
         $fbpdHtml = app(PdfService::class)->renderHtml($fbpdSub);
         $this->assertStringContainsString('Kapal Ferry Merak - Bakauheni', $fbpdHtml);
     }
+
+    public function test_fprd_supports_explicit_no_bod_or_multiple_selected_bods(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $bodAntoni = User::where('username', 'antonidavid')->firstOrFail();
+        $bodWiwien = User::where('username', 'wiwienindarto')->firstOrFail();
+        $sekretarisDirektur = User::where('username', 'charina.ga')->firstOrFail();
+
+        // 1. UI displays BOD selection controls and all Direksi choices (excluding Sekretaris Direktur)
+        $this->actingAs($this->employee)->get(route('forms.apply', $fprd->id))
+            ->assertOk()
+            ->assertSee('Pengaturan Persetujuan BOD (Direksi)')
+            ->assertSee('Tidak Menggunakan Persetujuan BOD')
+            ->assertSee($bodAntoni->name)
+            ->assertSee($this->bodEndang->name)
+            ->assertSee($bodWiwien->name)
+            ->assertDontSee($sekretarisDirektur->name);
+
+        $this->assertFalse($sekretarisDirektur->isBod());
+
+        // 2. HTTP validation requires at least 1 BOD when 'ya' is selected on submit
+        $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), [
+            'action' => 'submit',
+            'submission_title' => 'FPRD Butuh BOD Tanpa Pilihan',
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'fprd_use_bod' => 'ya',
+            'fprd_bod_user_ids' => [],
+        ])->assertSessionHasErrors('fprd_bod_user_ids');
+
+        // 3. Explicit 'tidak' skips BOD even on NON_PROJECT
+        $noBodRes = $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), [
+            'action' => 'submit',
+            'submission_title' => 'FPRD Tanpa BOD',
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'NON_PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'non_project_nama_perusahaan' => 'PT Klien Uji',
+            'non_project_jabatan' => 'Manager',
+            'non_project_keperluan' => 'Koordinasi',
+            'non_project_lokasi' => 'Surabaya',
+            'non_project_nominal' => '500000',
+            'pengajuan_tanggal' => '14/12/2026',
+            'pengajuan_nominal' => '500000',
+            'pengajuan_rincian' => 'Jamuan operasional',
+            'dibayarkan_kepada' => 'Rina Dewi',
+            'transfer_bank' => 'BCA',
+            'transfer_atas_nama' => 'Rina Dewi Setyowati',
+            'transfer_no_rekening' => '1234567890',
+            'fprd_use_bod' => 'tidak',
+        ]);
+        $noBodRes->assertRedirect();
+
+        $noBodSubmission = FormSubmission::where('title', 'FPRD Tanpa BOD')->firstOrFail();
+        $this->assertEquals([
+            $this->gmBisnis->id,
+            $this->financeManager->id,
+            $this->hcm->id,
+        ], $noBodSubmission->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        // 4. Selecting 'ya' with 2 Direksi routes sequentially through both BODs and renders both stamps in PDF
+        $multiBodRes = $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), [
+            'action' => 'submit',
+            'submission_title' => 'FPRD Multi BOD Direksi',
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN', 'REALISASI'],
+            'project_nomor_so' => 'SO-2026-MULTI',
+            'project_nama' => 'Proyek Multi Direksi',
+            'project_nilai' => '250000000',
+            'project_nama_perusahaan' => 'PT Pelanggan Utama',
+            'project_jabatan' => 'Project Manager',
+            'project_keperluan' => 'Persetujuan Direksi Ganda',
+            'project_lokasi' => 'Jakarta',
+            'project_nominal' => '2500000',
+            'pengajuan_tanggal' => '14/12/2026',
+            'pengajuan_nominal' => '2500000',
+            'pengajuan_rincian' => 'Dana operasional proyek',
+            'realisasi_tanggal' => '14/12/2026',
+            'realisasi_nominal' => '2500000',
+            'realisasi_rincian' => 'Realisasi sesuai anggaran',
+            'dibayarkan_kepada' => 'Rina Dewi',
+            'transfer_bank' => 'BCA',
+            'transfer_atas_nama' => 'Rina Dewi Setyowati',
+            'transfer_no_rekening' => '1234567890',
+            'fprd_use_bod' => 'ya',
+            'fprd_bod_user_ids' => [$bodAntoni->id, $this->bodEndang->id],
+        ]);
+        $multiBodRes->assertRedirect();
+
+        $multiBodSubmission = FormSubmission::where('title', 'FPRD Multi BOD Direksi')->firstOrFail();
+        $this->assertEquals([
+            $this->gmBisnis->id,
+            $this->financeManager->id,
+            $this->hcm->id,
+            $bodAntoni->id,
+            $this->bodEndang->id,
+        ], $multiBodSubmission->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        $approvalService = app(ApprovalService::class);
+        foreach ($multiBodSubmission->approvals()->orderBy('step_order')->get() as $step) {
+            $approvalService->approve($multiBodSubmission->fresh(), User::findOrFail($step->user_id), 'OK');
+        }
+
+        $multiBodSubmission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $multiBodSubmission->status);
+
+        $html = app(PdfService::class)->renderHtml($multiBodSubmission);
+        $this->assertStringContainsString($bodAntoni->name, $html);
+        $this->assertStringContainsString($this->bodEndang->name, $html);
+        $this->assertNotEmpty(Pdf::loadHTML($html)->output());
+    }
 }

@@ -107,7 +107,7 @@
                                   ->orWhere(function ($sq) {
                                       $sq->where('step_order', 1)
                                           ->whereHas('submission.formType', function ($ftq) {
-                                              $ftq->where('code', 'FPC');
+                                              $ftq->whereIn('code', ['FPC', 'FPI']);
                                           });
                                   });
                             })
@@ -274,6 +274,23 @@
                     </div>
                     @endif
 
+                    <!-- Section: Rekapitulasi Pengajuan Pegawai (Non-Admin HC/GM/BOD) -->
+                    @if(auth()->user()->canAccessEmployeeRecap() && !auth()->user()->isAdmin())
+                    <div>
+                        <div class="px-3 mb-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#d5c39e]">
+                            <span>Rekapitulasi Pegawai</span>
+                            <span class="px-1.5 py-0.2 rounded bg-amber-500/30 text-amber-200 text-[9px] border border-amber-400/30">Arsip</span>
+                        </div>
+                        <div class="space-y-1">
+                            <a href="{{ route('recap.index') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('recap.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"></path></svg>
+                                <span>Rekap Pengajuan (Folder)</span>
+                            </a>
+                        </div>
+                    </div>
+                    @endif
+
                     <!-- Section: Administrator Controls -->
                     @if(auth()->user()->isAdmin())
                     <div>
@@ -338,6 +355,11 @@
                                class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('admin.monitoring.submissions') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
                                 <svg class="w-4 h-4 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
                                 <span>Semua Pengajuan Perusahaan</span>
+                            </a>
+                            <a href="{{ route('recap.index') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('recap.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"></path></svg>
+                                <span>Rekap Pengajuan (Folder)</span>
                             </a>
                             <a href="{{ route('admin.monitoring.approvals') }}"
                                class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('admin.monitoring.approvals') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">

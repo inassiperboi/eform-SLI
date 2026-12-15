@@ -311,4 +311,70 @@ class HcDocumentConfirmationTest extends TestCase
         $this->actingAs($gaStaff->fresh())->get(route('hc.confirmations.index'))
             ->assertStatus(403);
     }
+
+    public function test_monitoring_submissions_shows_status_aksi_kirim_hc_and_detail_columns(): void
+    {
+        $formType = FormType::where('code', 'FPD')->firstOrFail();
+
+        $completedUnsent = FormSubmission::create([
+            'user_id' => $this->employee->id,
+            'form_type_id' => $formType->id,
+            'form_version' => 1,
+            'document_number' => 'SLI/FPD/202612/8001',
+            'title' => 'Completed Belum Kirim HC',
+            'status' => FormSubmission::STATUS_COMPLETED,
+            'submitted_by' => $this->employee->id,
+            'submitted_at' => now(),
+            'submitter_name' => $this->employee->name,
+            'submitter_employee_id' => $this->employee->employee_id,
+        ]);
+
+        $completedSent = FormSubmission::create([
+            'user_id' => $this->employee->id,
+            'form_type_id' => $formType->id,
+            'form_version' => 1,
+            'document_number' => 'SLI/FPD/202612/8002',
+            'title' => 'Completed Sudah Kirim HC',
+            'status' => FormSubmission::STATUS_COMPLETED,
+            'submitted_by' => $this->employee->id,
+            'submitted_at' => now(),
+            'submitter_name' => $this->employee->name,
+            'submitter_employee_id' => $this->employee->employee_id,
+        ]);
+
+        HcDocumentConfirmation::create([
+            'form_submission_id' => $completedSent->id,
+            'user_id' => $this->employee->id,
+            'recipient_id' => $this->hcStaff->id,
+            'status' => HcDocumentConfirmation::STATUS_PENDING,
+            'sent_at' => now(),
+        ]);
+
+        $html = $this->actingAs($this->admin)
+            ->get(route('admin.monitoring.submissions'))
+            ->assertOk()
+            ->assertDontSee('Posisi Approval')
+            ->assertSee('Kirim ke HC')
+            ->assertSee('Sudah Dikirim ke HC')
+            ->getContent();
+
+        $posStatus = strpos($html, '>Status<');
+        $posAksi = strpos($html, '>Aksi<');
+        $posDetail = strpos($html, '>Detail<');
+        $this->assertNotFalse($posStatus);
+        $this->assertNotFalse($posAksi);
+        $this->assertNotFalse($posDetail);
+        $this->assertTrue($posStatus < $posAksi && $posAksi < $posDetail);
+
+        // Sending via redirect_back returns cleanly to monitoring page
+        $this->actingAs($this->admin)
+            ->from(route('admin.monitoring.submissions'))
+            ->post(route('submissions.send-to-hc', $completedUnsent->id), ['redirect_back' => '1'])
+            ->assertRedirect(route('admin.monitoring.submissions'));
+
+        $this->assertDatabaseHas('hc_document_confirmations', [
+            'form_submission_id' => $completedUnsent->id,
+            'status' => HcDocumentConfirmation::STATUS_PENDING,
+        ]);
+    }
 }

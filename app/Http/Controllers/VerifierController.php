@@ -82,7 +82,7 @@ class VerifierController extends Controller
                     ->orWhere(function ($sq) {
                         $sq->where('step_order', 1)
                             ->whereHas('submission.formType', function ($ftq) {
-                                $ftq->where('code', 'FPC');
+                                $ftq->whereIn('code', ['FPC', 'FPI']);
                             });
                     });
             });

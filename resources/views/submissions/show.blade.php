@@ -400,6 +400,19 @@
                                             </div>
                                         @elseif(($fieldDef && $fieldDef->type === 'date_range') || (array_key_exists('start', $parsed) && array_key_exists('end', $parsed)))
                                             <span class="font-mono font-semibold text-slate-800">{{ \App\Models\FormSubmission::formatDateRangeDisplay($parsed) }}</span>
+                                        @elseif($val->field_name === 'fprd_bod_user_ids')
+                                            @if(empty($parsed))
+                                                <span class="text-slate-400">-</span>
+                                            @else
+                                                <div class="flex flex-wrap gap-1.5">
+                                                    @foreach($parsed as $bodId)
+                                                        @php $bodObj = \App\Models\User::with('position')->find($bodId); @endphp
+                                                        <span class="px-2.5 py-0.5 rounded-lg bg-[#f7f5ef] text-slate-800 text-[11px] font-semibold border border-slate-200">
+                                                            {{ $bodObj ? ($bodObj->name . ' (' . ($bodObj->position?->name ?? 'Direksi') . ')') : ('BOD #' . $bodId) }}
+                                                        </span>
+                                                    @endforeach
+                                                </div>
+                                            @endif
                                         @else
                                             <div class="flex flex-wrap gap-1">
                                                 @foreach($parsed as $item)
@@ -425,6 +438,11 @@
                                                 $employeeUser = \App\Models\User::find($val->value);
                                             }
                                             $displayStr = $val->value;
+                                            if ($val->field_name === 'fprd_use_bod') {
+                                                $displayStr = strtolower((string) $val->value) === 'ya'
+                                                    ? 'Ya, Menggunakan Persetujuan BOD (Direksi)'
+                                                    : 'Tidak Menggunakan Persetujuan BOD';
+                                            }
                                             $currencyTerbilang = null;
                                             if (!$employeeUser && $fieldDef && in_array($fieldDef->type, ['radio', 'select']) && is_array($fieldDef->options)) {
                                                 foreach ($fieldDef->options as $opt) {

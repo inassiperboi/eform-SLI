@@ -126,6 +126,23 @@
                 </div>
             @endif
 
+            @if($formType->code === 'FPI')
+                <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-50 via-[#fbf9f5] to-rose-50/40 border border-amber-300/80 shadow-xs space-y-2 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 pb-2">
+                        <div class="flex items-center space-x-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+                            <span class="font-bold uppercase tracking-wider text-rose-900">Pengajuan Izin Tidak Masuk Kerja (Potong Gaji / Unpaid Leave)</span>
+                        </div>
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                            Tidak Mengurangi Saldo Cuti
+                        </span>
+                    </div>
+                    <p class="text-[11px] text-slate-700 leading-relaxed">
+                        Formulir ini khusus bagi pegawai yang <strong>belum memiliki jatah cuti</strong> atau <strong>jatah cuti tahunannya telah habis</strong>. Jumlah hari izin dihitung otomatis mengikuti hari kerja aktif (mengecualikan Sabtu/Minggu dan hari libur kalender perusahaan), dan <strong>diperhitungkan sebagai potong gaji (tidak memotong saldo cuti)</strong>.
+                    </p>
+                </div>
+            @endif
+
             @if($formType->code === 'FPRD')
                 <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-50 via-[#fbf9f5] to-emerald-50/40 border border-amber-200/80 text-xs text-slate-700 space-y-1.5">
                     <div class="font-bold text-slate-900 flex items-center space-x-2">
@@ -135,10 +152,10 @@
                     <ul class="list-disc pl-5 space-y-0.5 text-[11px] text-slate-600">
                         <li>Pencairan dana akan diproses <strong>2 hari kerja</strong> setelah seluruh approval selesai.</li>
                         <li>Pilih kategori <strong>PROJECT</strong> atau <strong>NON PROJECT (OVERHEAD)</strong> sesuai jenis pengeluaran.</li>
-                        <li>Apabila memilih <strong>NON PROJECT (OVERHEAD)</strong> atau nominal <strong>Realisasi lebih besar dari Pengajuan</strong>, sistem otomatis menambahkan persetujuan <strong>BOD</strong>.</li>
+                        <li>Anda dapat menentukan di bagian bawah formulir apakah pengajuan ini <strong>menggunakan persetujuan BOD (Direksi)</strong> atau tidak, serta memilih <strong>1 atau lebih BOD (Direksi)</strong> apabila diperlukan.</li>
                     </ul>
                     <div id="fprdBodAlert" class="hidden mt-2 p-2.5 rounded-xl bg-amber-100/80 border border-amber-300 text-amber-900 text-[11px] font-semibold">
-                        Perhatian: Karena kategori biaya adalah Non Project (Overhead) atau nominal Realisasi melebihi Pengajuan, pengajuan ini otomatis memerlukan persetujuan BOD.
+                        Rekomendasi: Karena kategori biaya adalah Non Project (Overhead) atau nominal Realisasi melebihi Pengajuan, pengajuan ini disarankan memilih opsi persetujuan BOD (Direksi) di bagian pengaturan BOD di bawah.
                     </div>
                 </div>
             @endif
@@ -872,6 +889,89 @@
                     </div>
                 @endforeach
             </div>
+
+            @if($formType->code === 'FPRD')
+                @php
+                    $rawExistingBodIds = $existingValues['fprd_bod_user_ids'] ?? [];
+                    if (is_string($rawExistingBodIds)) {
+                        $decodedExistingBodIds = json_decode($rawExistingBodIds, true);
+                        $rawExistingBodIds = is_array($decodedExistingBodIds) ? $decodedExistingBodIds : [];
+                    }
+                    $selectedBodIds = collect(old('fprd_bod_user_ids', is_array($rawExistingBodIds) ? $rawExistingBodIds : []))
+                        ->map(fn ($id): int => (int) $id)
+                        ->filter()
+                        ->all();
+                    $selectedUseBod = strtolower((string) old('fprd_use_bod', $existingValues['fprd_use_bod'] ?? (!empty($selectedBodIds) ? 'ya' : 'tidak')));
+                    if (!in_array($selectedUseBod, ['ya', 'tidak'], true)) {
+                        $selectedUseBod = 'tidak';
+                    }
+                @endphp
+                <div class="pt-4 border-t border-slate-200 space-y-3" x-data="{ useBod: '{{ $selectedUseBod }}' }">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-[#007c36] flex items-center space-x-2">
+                            <span class="w-1.5 h-3 bg-[#007c36] rounded-full"></span>
+                            <span>Pengaturan Persetujuan BOD (Direksi) <span class="text-rose-500">*</span></span>
+                        </h3>
+                        <span class="text-[10px] font-semibold text-slate-500">Opsional sesuai kebutuhan pengajuan dana</span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
+                               :class="useBod === 'tidak' ? 'border-[#007c36] bg-emerald-50/50 ring-1 ring-[#007c36]' : 'border-slate-200 bg-slate-50/70 hover:bg-slate-50'">
+                            <input type="radio" name="fprd_use_bod" value="tidak" x-model="useBod" class="mt-0.5 text-[#007c36] focus:ring-[#007c36]">
+                            <div class="text-xs">
+                                <span class="font-bold text-slate-900 block">Tidak Menggunakan Persetujuan BOD</span>
+                                <span class="text-[11px] text-slate-500">Persetujuan cukup diproses oleh GM/Atasan, Finance &amp; Human Capital.</span>
+                            </div>
+                        </label>
+
+                        <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
+                               :class="useBod === 'ya' ? 'border-[#007c36] bg-emerald-50/50 ring-1 ring-[#007c36]' : 'border-slate-200 bg-slate-50/70 hover:bg-slate-50'">
+                            <input type="radio" name="fprd_use_bod" value="ya" x-model="useBod" class="mt-0.5 text-[#007c36] focus:ring-[#007c36]">
+                            <div class="text-xs">
+                                <span class="font-bold text-slate-900 block">Ya, Menggunakan Persetujuan BOD (Direksi)</span>
+                                <span class="text-[11px] text-slate-500">Pilih satu atau lebih anggota Direksi (BOD) yang berwenang menyetujui.</span>
+                            </div>
+                        </label>
+                    </div>
+
+                    <div x-show="useBod === 'ya'" x-cloak class="p-4 rounded-xl bg-[#fbf9f5] border border-amber-200/90 space-y-3">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                            <span class="text-xs font-bold text-slate-800">Pilih BOD (Direksi) Penyetuju <span class="text-rose-500">*</span></span>
+                            <span class="text-[10px] font-medium text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-full border border-amber-200 self-start sm:self-auto">
+                                Bisa memilih lebih dari 1 BOD (Direksi)
+                            </span>
+                        </div>
+
+                        @if(isset($bodUsers) && $bodUsers->isNotEmpty())
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                @foreach($bodUsers as $bodUser)
+                                    <label class="flex items-start space-x-2.5 p-3 rounded-xl bg-white border border-slate-200 hover:border-[#007c36] cursor-pointer transition shadow-2xs">
+                                        <input type="checkbox"
+                                               name="fprd_bod_user_ids[]"
+                                               value="{{ $bodUser->id }}"
+                                               :disabled="useBod !== 'ya'"
+                                               {{ in_array((int) $bodUser->id, $selectedBodIds, true) ? 'checked' : '' }}
+                                               class="mt-0.5 rounded border-slate-300 text-[#007c36] focus:ring-[#007c36]">
+                                        <div class="min-w-0">
+                                            <span class="text-xs font-bold text-slate-900 block truncate">{{ $bodUser->name }}</span>
+                                            <span class="text-[10px] text-slate-500 block truncate">{{ $bodUser->position?->name ?? 'Direksi' }}</span>
+                                        </div>
+                                    </label>
+                                @endforeach
+                            </div>
+                        @else
+                            <div class="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                                Belum ada akun BOD (Direksi) aktif yang terdaftar dalam sistem.
+                            </div>
+                        @endif
+
+                        @error('fprd_bod_user_ids')
+                            <p class="text-[11px] font-semibold text-rose-600">{{ $message }}</p>
+                        @enderror
+                    </div>
+                </div>
+            @endif
         </div>
 
         <!-- SECTION 2.5: Universal File Attachments (Optional, max 2MB) -->
@@ -1079,9 +1179,10 @@ document.addEventListener('DOMContentLoaded', function () {
     const fpcCalendarBreakdown = document.getElementById('fpcCalendarBreakdown');
     const jenisCutiRadios = document.querySelectorAll('input[name="jenis_cuti"]');
 
+    const isIzinForm = @json($formType->code === 'FPI');
     const leaveDefaultYear = '{{ isset($leaveStats) && $leaveStats ? (string) $leaveStats['year'] : date('Y') }}';
     const leaveRemainingByYear = @json($leaveStats['remainingByYear'] ?? [(string) date('Y') => 12]);
-    const leaveCalendarYears = @json($leaveStats['calendarYears'] ?? []);
+    const leaveCalendarYears = @json($leaveStats['calendarYears'] ?? ($izinCalendarYears ?? []));
     const leaveRemainingInitial = {{ isset($leaveStats) && $leaveStats ? (int) $leaveStats['remaining'] : 12 }};
     const workCalendarCalculateUrl = '{{ route('work-calendar.calculate-leave') }}';
     const excludeSubmissionId = '{{ $submission?->id ?? '' }}';
@@ -1189,7 +1290,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (calc.excluded_joint_leave_deduct_days > 0) parts.push(`${calc.excluded_joint_leave_deduct_days} hr Cuti Bersama (Sudah Terpotong Kolektif)`);
 
                 if (summaryEl) {
-                    summaryEl.textContent = `Total rentang: ${calc.total_calendar_days} hari • Tidak memotong cuti: ${calc.excluded_days} hari • Hari cuti terhitung: ${diffDays} hari`;
+                    summaryEl.textContent = isIzinForm
+                        ? `Total rentang: ${calc.total_calendar_days} hari • Hari kerja izin (Potong Gaji): ${diffDays} hari • Tidak mengurangi saldo cuti`
+                        : `Total rentang: ${calc.total_calendar_days} hari • Tidak memotong cuti: ${calc.excluded_days} hari • Hari cuti terhitung: ${diffDays} hari`;
                 }
                 if (detailsEl) {
                     detailsEl.textContent = parts.length > 0
@@ -1200,6 +1303,10 @@ document.addEventListener('DOMContentLoaded', function () {
             } else {
                 fpcCalendarBreakdown.classList.add('hidden');
             }
+        }
+
+        if (isIzinForm) {
+            return;
         }
 
         const activeYear = startVal ? startVal.slice(0, 4) : leaveDefaultYear;

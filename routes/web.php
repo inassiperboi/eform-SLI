@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\MonitoringController;
 use App\Http\Controllers\ApprovalWorkflowController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\EmployeeRecapController;
 use App\Http\Controllers\FormBuilderController;
 use App\Http\Controllers\HcDocumentConfirmationController;
 use App\Http\Controllers\HppApprovalController;
@@ -88,6 +89,12 @@ Route::middleware('auth')->group(function () {
     Route::prefix('hc')->name('hc.')->group(function () {
         Route::get('/confirmations', [HcDocumentConfirmationController::class, 'index'])->name('confirmations.index');
         Route::post('/confirmations/{confirmation}/review', [HcDocumentConfirmationController::class, 'review'])->name('confirmations.review');
+    });
+
+    // Rekap Pengajuan Pegawai (Folder per Pegawai - Admin, HC, GM, BOD)
+    Route::prefix('rekap-pegawai')->name('recap.')->group(function () {
+        Route::get('/', [EmployeeRecapController::class, 'index'])->name('index');
+        Route::get('/{employee}', [EmployeeRecapController::class, 'show'])->name('show');
     });
 
     // Administrator Routes

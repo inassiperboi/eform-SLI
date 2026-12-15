@@ -574,9 +574,14 @@ class FormSubmission extends Model
         $tglSelesai = $getScalar('tanggal_selesai');
         if ($tglMulai !== '' || $tglSelesai !== '') {
             $days = (int) $getScalar('jumlah_hari');
-            $note = ($formCode === 'FPC' && $days > 0) ? "{$days} Hari" : null;
+            $note = match (true) {
+                $formCode === 'FPC' && $days > 0 => "{$days} Hari",
+                $formCode === 'FPI' && $days > 0 => "{$days} Hari (Potong Gaji)",
+                default => null,
+            };
             $label = match ($formCode) {
                 'FPC' => 'Periode Cuti',
+                'FPI' => 'Periode Izin',
                 'FPP' => 'Jadwal Pelatihan',
                 default => 'Periode',
             };

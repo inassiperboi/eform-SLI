@@ -69,10 +69,22 @@ class SubmissionController extends Controller
 
     public function create(): View
     {
+        $priorityCodes = ['FPC' => 1, 'FPI' => 2, 'FIMP' => 3];
+
         $formTypes = FormType::where('is_active', true)
             ->withCount('fields')
             ->orderBy('category')
-            ->get();
+            ->orderBy('id')
+            ->get()
+            ->sortBy(function (FormType $form) use ($priorityCodes): array {
+                $code = strtoupper((string) $form->code);
+                return [
+                    (string) $form->category,
+                    $priorityCodes[$code] ?? 99,
+                    (int) $form->id,
+                ];
+            })
+            ->values();
 
         return view('submissions.create', compact('formTypes'));
     }
@@ -161,8 +173,25 @@ class SubmissionController extends Controller
             if (!isset($existingValues['sisa_cuti'])) {
                 $existingValues['sisa_cuti'] = $breakdown['remaining'];
             }
-            if (!isset($existingValues['no_telepon']) && !empty($user->phone)) {
-                $existingValues['no_telepon'] = $user->phone;
+        }
+
+        // Prefill Work Calendar payload for Form Pengajuan Izin (FPI) without calculating/deducting leave quota
+        $izinCalendarYears = null;
+        if ($formType->code === 'FPI') {
+            $currentYear = (int) date('Y');
+            $calendarService = app(\App\Services\WorkCalendarService::class);
+            $izinCalendarYears = [
+                (string) $currentYear => $calendarService->getClientCalculationPayload($currentYear),
+                (string) ($currentYear + 1) => $calendarService->getClientCalculationPayload($currentYear + 1),
+            ];
+            if (!empty($existingValues['tanggal_mulai']) && is_scalar($existingValues['tanggal_mulai'])) {
+                $isoExistingStart = FormSubmission::normalizeDateIso((string) $existingValues['tanggal_mulai']);
+                if ($isoExistingStart !== null) {
+                    $existingYear = (int) substr($isoExistingStart, 0, 4);
+                    if (!isset($izinCalendarYears[(string) $existingYear])) {
+                        $izinCalendarYears[(string) $existingYear] = $calendarService->getClientCalculationPayload($existingYear);
+                    }
+                }
             }
         }
 
@@ -190,6 +219,17 @@ class SubmissionController extends Controller
             $existingValues['tanggal_berita_acara'] = now()->timezone('Asia/Jakarta')->format('Y-m-d');
         }
 
+        // Load active BOD (Direksi) options for Form Pengajuan dan Realisasi Dana (FPRD)
+        $bodUsers = collect();
+        if ($formType->code === 'FPRD') {
+            $bodUsers = User::where('is_active', true)
+                ->with(['position', 'division'])
+                ->orderBy('name')
+                ->get()
+                ->filter(fn (User $candidate): bool => $candidate->isBod() && $candidate->id !== $user->id)
+                ->values();
+        }
+
         return view('submissions.form', compact(
             'formType',
             'submission',
@@ -199,6 +239,8 @@ class SubmissionController extends Controller
             'allDivisions',
             'existingValues',
             'leaveStats',
+            'izinCalendarYears',
+            'bodUsers',
             'user'
         ));
     }
@@ -214,17 +256,32 @@ class SubmissionController extends Controller
             $request->merge(['lampiran' => [$request->file('lampiran')]]);
         }
 
-        $request->validate([
+        $rules = [
             'submission_title' => $action === 'draft' ? ['nullable', 'string', 'max:255'] : ['required', 'string', 'max:255'],
             'lampiran' => ['nullable'],
             'lampiran.*' => ['nullable', 'file', 'max:2048', 'mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png'],
             'remove_attachments' => ['nullable', 'array'],
             'remove_attachments.*' => ['integer'],
-        ], [
+        ];
+
+        $messages = [
             'submission_title.required' => 'Judul / Perihal pengajuan wajib diisi.',
             'lampiran.*.max' => 'Ukuran setiap berkas lampiran tidak boleh melebihi 2MB.',
             'lampiran.*.mimes' => 'Format berkas lampiran harus berupa PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, atau PNG.',
-        ]);
+        ];
+
+        if ($formType->code === 'FPRD') {
+            $rules['fprd_use_bod'] = ['nullable', 'in:ya,tidak'];
+            $rules['fprd_bod_user_ids'] = ($action !== 'draft' && $request->input('fprd_use_bod') === 'ya')
+                ? ['required', 'array', 'min:1']
+                : ['nullable', 'array'];
+            $rules['fprd_bod_user_ids.*'] = ['integer', 'exists:users,id'];
+
+            $messages['fprd_bod_user_ids.required'] = 'Pilih minimal satu BOD (Direksi) yang menyetujui.';
+            $messages['fprd_bod_user_ids.min'] = 'Pilih minimal satu BOD (Direksi) yang menyetujui.';
+        }
+
+        $request->validate($rules, $messages);
 
         $formData = $request->except(['_token', 'action', 'submission_id', 'submission_title', 'lampiran', 'remove_attachments']);
 
@@ -283,8 +340,8 @@ class SubmissionController extends Controller
     {
         $user = Auth::user();
 
-        // Authorization check: User can view own submission, or verifiers/admins can view
-        if ($submission->user_id !== $user->id && !$user->isAdmin() && !$user->isVerifier()) {
+        // Authorization check: User can view own submission, or verifiers/admins/HC recap viewers can view
+        if ($submission->user_id !== $user->id && !$user->isAdmin() && !$user->isVerifier() && !$user->canAccessEmployeeRecap()) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat dokumen ini.');
         }
 
@@ -344,8 +401,9 @@ class SubmissionController extends Controller
         $isSubmitter = $submission->user_id === $user->id;
         $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
         $isAdmin = $user->isAdmin();
+        $canViewRecap = $user->canAccessEmployeeRecap();
 
-        if (!$isSubmitter && !$isVerifier && !$isAdmin) {
+        if (!$isSubmitter && !$isVerifier && !$isAdmin && !$canViewRecap) {
             abort(403, 'Anda tidak memiliki hak akses untuk mengunduh lampiran dokumen ini.');
         }
 
@@ -378,7 +436,7 @@ class SubmissionController extends Controller
         $isAdmin = $user->isAdmin();
         $isHcRecipient = $user->canAccessHcDocumentConfirmation();
 
-        if (!$isSubmitter && !$isVerifier && !$isAdmin && !$isHcRecipient) {
+        if (!$isSubmitter && !$isVerifier && !$isAdmin && !$isHcRecipient && !$user->canAccessEmployeeRecap()) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat lampiran dokumen ini.');
         }
 

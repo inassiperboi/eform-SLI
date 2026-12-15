@@ -20,7 +20,7 @@ class MonitoringController extends Controller
         $divisionId = $request->query('division_id');
         $formTypeId = $request->query('form_type_id');
 
-        $query = FormSubmission::with(['formType', 'user', 'currentApproval']);
+        $query = FormSubmission::with(['formType', 'user', 'currentApproval', 'hcConfirmation']);
 
         if ($search) {
             $query->where(function ($q) use ($search) {

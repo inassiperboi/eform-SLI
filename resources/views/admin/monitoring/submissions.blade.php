@@ -62,8 +62,8 @@
                         <th class="py-3.5 px-4">Pengaju (NIP)</th>
                         <th class="py-3.5 px-4">Divisi & Dept</th>
                         <th class="py-3.5 px-4">Waktu Submit (WIB)</th>
-                        <th class="py-3.5 px-4">Posisi Approval</th>
                         <th class="py-3.5 px-4">Status</th>
+                        <th class="py-3.5 px-4">Aksi</th>
                         <th class="py-3.5 px-4 text-right">Detail</th>
                     </tr>
                 </thead>
@@ -88,14 +88,6 @@
                             {{ $sub->submitted_at ? $sub->submitted_at->format('d/m/Y H:i:s') : ($sub->created_at->format('d/m/Y H:i:s') . ' (Draft)') }}
                         </td>
                         <td class="py-3 px-4">
-                            @if($sub->currentApproval)
-                                <div class="font-semibold text-slate-800 text-[11px]">{{ $sub->currentApproval->step_name }}</div>
-                                <div class="text-[10px] text-slate-500">Pejabat: {{ $sub->currentApproval->verifier_name }}</div>
-                            @else
-                                <span class="text-slate-400">-</span>
-                            @endif
-                        </td>
-                        <td class="py-3 px-4">
                             @php
                                 $badgeClass = match($sub->status) {
                                     'completed', 'approved' => 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -111,7 +103,33 @@
                                 {{ ucfirst(str_replace('_', ' ', $sub->status)) }}
                             </span>
                         </td>
-                        <td class="py-3 px-4 text-right">
+                        <td class="py-3 px-4 whitespace-nowrap">
+                            @if($sub->canDownloadPdf())
+                                @if($sub->hcConfirmation)
+                                    <button type="button" disabled
+                                            class="inline-flex items-center px-3 py-1.5 bg-slate-100 text-slate-500 border border-slate-200 font-bold rounded-lg text-[11px] cursor-not-allowed opacity-80">
+                                        Sudah Dikirim ke HC
+                                    </button>
+                                    <div class="text-[10px] text-slate-400 mt-0.5">
+                                        {{ $sub->hcConfirmation->isVerified() ? 'Terverifikasi HC' : 'Menunggu Cek HC' }}
+                                    </div>
+                                @else
+                                    <form method="POST" action="{{ route('submissions.send-to-hc', $sub->id) }}" onsubmit="return confirm('Kirim dokumen #{{ $sub->document_number }} ke Tim HC?');">
+                                        @csrf
+                                        <input type="hidden" name="redirect_back" value="1">
+                                        <button type="submit"
+                                                class="inline-flex items-center px-3 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-lg text-[11px] shadow-2xs transition">
+                                            Kirim ke HC
+                                        </button>
+                                    </form>
+                                @endif
+                            @elseif($sub->currentApproval)
+                                <div class="text-[11px] text-slate-500">Menunggu: {{ $sub->currentApproval->verifier_name }}</div>
+                            @else
+                                <span class="text-slate-400">-</span>
+                            @endif
+                        </td>
+                        <td class="py-3 px-4 text-right whitespace-nowrap">
                             <a href="{{ route('submissions.show', $sub->id) }}" class="text-blue-600 hover:text-blue-800 font-bold">
                                 Buka &rarr;
                             </a>

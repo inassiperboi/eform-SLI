@@ -318,4 +318,89 @@ class WorkCalendarAndLeaveTest extends TestCase
             ->assertJsonPath('leave_breakdown.joint_leave_deduct', 2)
             ->assertJsonPath('leave_breakdown.policy_quota', 10);
     }
+
+    public function test_form_izin_fpi_calculates_workdays_and_does_not_deduct_annual_leave_balance(): void
+    {
+        $fpi = \App\Models\FormType::where('code', 'FPI')->firstOrFail();
+
+        /** @var WorkCalendarService $service */
+        $service = app(WorkCalendarService::class);
+        $service->setMonthActive(2027, 6, true, $this->admin);
+        $service->saveDateCategories(
+            ['2027-06-08'],
+            WorkCalendarDate::CATEGORY_COMPANY_HOLIDAY,
+            'Libur Uji Juni',
+            null,
+            $this->admin
+        );
+
+        // Form catalog places FPC, FPI, and FIMP side-by-side in the top row
+        $catalogHtml = $this->actingAs($this->employee)
+            ->get(route('submissions.create'))
+            ->assertOk()
+            ->getContent();
+        $posFpc = strpos($catalogHtml, 'Form Pengajuan Cuti');
+        $posFpi = strpos($catalogHtml, 'Form Pengajuan Izin');
+        $posFimp = strpos($catalogHtml, 'Formulir Izin Meninggalkan Pekerjaan');
+        $posFlh = strpos($catalogHtml, 'Formulir Lembur Harian');
+        $this->assertNotFalse($posFpc);
+        $this->assertNotFalse($posFpi);
+        $this->assertNotFalse($posFimp);
+        $this->assertNotFalse($posFlh);
+        $this->assertTrue($posFpc < $posFpi && $posFpi < $posFimp && $posFimp < $posFlh);
+
+        // Form renders FPI Potong Gaji notice without Annual Leave quota card
+        $this->actingAs($this->employee)
+            ->get(route('forms.apply', $fpi->id))
+            ->assertOk()
+            ->assertSee('Tidak Mengurangi Saldo Cuti')
+            ->assertDontSee('Informasi Hak & Kuota Cuti Karyawan');
+
+        $before = $this->employee->getAnnualLeaveBreakdown(2027);
+
+        // Mon 2027-06-07 .. Fri 2027-06-11 = 5 days, minus 1 company holiday (2027-06-08) = 4 workdays
+        $this->actingAs($this->employee)
+            ->post(route('forms.submit', $fpi->id), [
+                'action' => 'submit',
+                'submission_title' => 'Izin Keperluan Keluarga (Jatah Cuti Habis)',
+                'jenis_izin' => 'jatah_cuti_habis',
+                'tanggal_mulai' => '2027-06-07',
+                'tanggal_selesai' => '2027-06-11',
+                'jumlah_hari' => 5, // server recalculates to 4 based on WorkCalendar
+                'no_telepon' => '081234567890',
+                'pegawai_pengganti' => $this->pengganti->id,
+                'alasan_izin' => 'Mengurus keperluan keluarga karena jatah cuti tahunan sudah habis.',
+            ])
+            ->assertRedirect();
+
+        $submission = FormSubmission::where('user_id', $this->employee->id)
+            ->where('form_type_id', $fpi->id)
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertEquals('4', $submission->getValue('jumlah_hari'));
+        $this->assertNull($submission->getValue('sisa_cuti'));
+        $this->assertEquals(3, $submission->approvals()->count());
+
+        // Replacement employee sees FPI handover in inbox
+        $this->actingAs($this->pengganti)
+            ->get(route('verifier.handover'))
+            ->assertOk()
+            ->assertSee($submission->document_number);
+
+        // Verify annual leave balance did NOT change at all
+        $after = $this->employee->getAnnualLeaveBreakdown(2027);
+        $this->assertSame($before['used'], $after['used']);
+        $this->assertSame($before['remaining'], $after['remaining']);
+
+        // PDF stream & HTML render FPI official layout cleanly
+        $html = app(\App\Services\PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString('FORMULIR PERMOHONAN IZIN KARYAWAN (POTONG GAJI)', $html);
+        $this->assertStringContainsString('Terhitung Potong Gaji', $html);
+
+        $pdfRes = $this->actingAs($this->employee)
+            ->get(route('submissions.pdf-stream', $submission->id));
+        $pdfRes->assertOk();
+        $this->assertStringStartsWith('%PDF-', $pdfRes->getContent());
+    }
 }

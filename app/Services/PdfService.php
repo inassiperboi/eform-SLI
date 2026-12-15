@@ -394,6 +394,7 @@ class PdfService
 
         $noTelepon = $submission->getValue('no_telepon') ?: ($user?->phone ?? '-');
         $alasanCuti = nl2br(htmlspecialchars($submission->getValue('alasan_cuti') ?? '-'));
+        $alasanIzin = nl2br(htmlspecialchars($submission->getValue('alasan_izin') ?? '-'));
 
         $penggantiId = $submission->getValue('pegawai_pengganti');
         $penggantiUser = is_numeric($penggantiId) ? User::find($penggantiId) : null;
@@ -507,8 +508,9 @@ class PdfService
 
         $bapParts = $this->resolveBapDateParts($submission);
         $stepBod = $stageContext['step_bod'] ?? null;
+        $bodSteps = $stageContext['bod_steps'] ?? ($stepBod ? collect([$stepBod]) : collect());
         $stepFinance = $stageContext['step_finance'] ?? null;
-        $fprdSigs = $this->buildFprdSignaturePlaceholders($submission, $stepAtasan, $stepHcm, $stepFinance, $stepBod);
+        $fprdSigs = $this->buildFprdSignaturePlaceholders($submission, $stepAtasan, $stepHcm, $stepFinance, $stepBod, $bodSteps);
 
         $transLainRaw = trim((string) ($submission->getValue('transportasi_lainnya') ?? ''));
         $transLainInline = $transLainRaw !== ''
@@ -537,6 +539,7 @@ class PdfService
             '{{sisa_cuti}}' => (string)$sisaCuti,
             '{{no_telepon}}' => htmlspecialchars((string)$noTelepon),
             '{{alasan_cuti}}' => $alasanCuti,
+            '{{alasan_izin}}' => $alasanIzin,
             '{{pegawai_pengganti_name}}' => htmlspecialchars((string)$penggantiName),
             '{{pegawai_pengganti_signature}}' => $penggantiSig,
             '{{tanggal_surat}}' => $tanggalSurat,
@@ -1274,6 +1277,7 @@ class PdfService
                 'step_hcm' => null,
                 'step_finance' => null,
                 'step_bod' => null,
+                'bod_steps' => collect(),
                 'has_atasan_stage' => true,
                 'has_hcm_stage' => true,
             ];
@@ -1358,20 +1362,26 @@ class PdfService
             });
         }
 
-        $stepBod = $approvals->first(function (FormApproval $appr) use ($stepPengganti, $stepFinance, $stepAtasan, $isSameApproval, $isExplicitBodFinal): bool {
+        $bodSteps = $approvals->filter(function (FormApproval $appr) use ($stepPengganti, $stepFinance, $stepAtasan, $isSameApproval, $isExplicitBodFinal): bool {
             if ($isSameApproval($appr, $stepPengganti) || $isSameApproval($appr, $stepFinance) || $isSameApproval($appr, $stepAtasan)) {
                 return false;
             }
 
             return $isExplicitBodFinal($appr) || $this->isBodApproval($appr);
-        });
+        })->values();
 
-        $stepHcm = $approvals->first(static function (FormApproval $appr) use ($stepPengganti, $stepFinance, $stepAtasan, $stepBod, $isSameApproval): bool {
+        $stepBod = $bodSteps->first();
+
+        $isBodStep = static function (FormApproval $appr) use ($bodSteps, $isSameApproval): bool {
+            return $bodSteps->contains(static fn (FormApproval $bodStep): bool => $isSameApproval($appr, $bodStep));
+        };
+
+        $stepHcm = $approvals->first(static function (FormApproval $appr) use ($stepPengganti, $stepFinance, $stepAtasan, $isSameApproval, $isBodStep): bool {
             if (
                 $isSameApproval($appr, $stepPengganti)
                 || $isSameApproval($appr, $stepFinance)
                 || $isSameApproval($appr, $stepAtasan)
-                || $isSameApproval($appr, $stepBod)
+                || $isBodStep($appr)
             ) {
                 return false;
             }
@@ -1394,7 +1404,7 @@ class PdfService
                 && !$isSameApproval($candidateLast, $stepPengganti)
                 && !$isSameApproval($candidateLast, $stepFinance)
                 && !$isSameApproval($candidateLast, $stepAtasan)
-                && !$isSameApproval($candidateLast, $stepBod)
+                && !$isBodStep($candidateLast)
             ) {
                 $stepHcm = $candidateLast;
             }
@@ -1418,6 +1428,7 @@ class PdfService
             'step_hcm' => $stepHcm,
             'step_finance' => $stepFinance,
             'step_bod' => $stepBod,
+            'bod_steps' => $bodSteps,
             'has_atasan_stage' => $hasAtasanStage,
             'has_hcm_stage' => $hasHcmStage,
         ];
@@ -1721,6 +1732,7 @@ class PdfService
             'FPB' => $this->getDefaultCustomHtmlForFpb(),
             'FPD' => $this->getDefaultCustomHtmlForFpd(),
             'FPC' => $this->getDefaultCustomHtmlForFpc(),
+            'FPI' => $this->getDefaultCustomHtmlForFpi(),
             'FIMP' => $this->getDefaultCustomHtmlForFimp(),
             'FLH' => $this->getDefaultCustomHtmlForFlh(),
             'FPTK' => $this->getDefaultCustomHtmlForFptk(),
@@ -1888,8 +1900,13 @@ class PdfService
         ?FormApproval $stepAtasan,
         ?FormApproval $stepHcm,
         ?FormApproval $stepFinance,
-        ?FormApproval $stepBod
+        ?FormApproval $stepBod,
+        ?Collection $bodSteps = null
     ): array {
+        $resolvedBodSteps = ($bodSteps !== null ? $bodSteps : ($stepBod ? collect([$stepBod]) : collect()))
+            ->filter(fn ($step): bool => $step instanceof FormApproval)
+            ->values();
+
         $kategori = strtoupper(trim((string) ($submission->getValue('kategori_biaya') ?? '')));
         $tahapRaw = $submission->getValue('tahap_dana');
         $tahapList = [];
@@ -1920,20 +1937,23 @@ class PdfService
             } else {
                 $projectGm = $this->formatCompactApprovalStamp($stepAtasan);
             }
-            if ($stepBod) {
-                $nonProjectBod = $this->formatCompactApprovalStamp($stepBod);
+            if ($resolvedBodSteps->isNotEmpty()) {
+                $nonProjectBod = $this->formatFprdBodSignaturesHtml($resolvedBodSteps);
             }
         } elseif ($kategori === 'NON_PROJECT') {
-            if ($atasanIsBod && !$stepBod) {
+            if ($atasanIsBod && $resolvedBodSteps->isEmpty()) {
                 $nonProjectBod = $this->formatCompactApprovalStamp($stepAtasan);
+            } elseif ($atasanIsBod) {
+                $combinedBod = collect([$stepAtasan])->merge($resolvedBodSteps)->unique('id')->values();
+                $nonProjectBod = $this->formatFprdBodSignaturesHtml($combinedBod);
             } else {
                 $nonProjectGm = $this->formatCompactApprovalStamp($stepAtasan);
-                $nonProjectBod = $this->formatCompactApprovalStamp($stepBod);
+                $nonProjectBod = $this->formatFprdBodSignaturesHtml($resolvedBodSteps);
             }
         } else {
             $projectGm = $this->formatCompactApprovalStamp($stepAtasan);
-            if ($stepBod) {
-                $nonProjectBod = $this->formatCompactApprovalStamp($stepBod);
+            if ($resolvedBodSteps->isNotEmpty()) {
+                $nonProjectBod = $this->formatFprdBodSignaturesHtml($resolvedBodSteps);
             }
         }
 
@@ -1950,6 +1970,36 @@ class PdfService
             'realisasi_hc' => $hasRealisasi ? $hcStamp : '&nbsp;',
             'realisasi_fin' => $hasRealisasi ? $finStamp : '&nbsp;',
         ];
+    }
+
+    /**
+     * Render one or multiple BOD approval stamps inside the FPRD BOD signature box.
+     */
+    protected function formatFprdBodSignaturesHtml(Collection $bodSteps): string
+    {
+        if ($bodSteps->isEmpty()) {
+            return '&nbsp;';
+        }
+
+        if ($bodSteps->count() === 1) {
+            return $this->formatCompactApprovalStamp($bodSteps->first());
+        }
+
+        $chunks = $bodSteps->values()->chunk(2);
+        $html = '<table style="width:100%; border-collapse:collapse; border:none;">';
+        foreach ($chunks as $pair) {
+            $html .= '<tr>';
+            $colWidth = $pair->count() === 1 ? '100%' : '50%';
+            foreach ($pair as $bodStep) {
+                $html .= '<td style="width:' . $colWidth . '; border:none; text-align:center; vertical-align:top; padding:1px 2px;">'
+                    . $this->formatCompactApprovalStamp($bodStep)
+                    . '</td>';
+            }
+            $html .= '</tr>';
+        }
+        $html .= '</table>';
+
+        return $html;
     }
 
     public function getDefaultCustomHtmlForFpb(): string
@@ -2146,6 +2196,146 @@ class PdfService
         <ol class="perhatikan-items">
             <li>Surat permohonan cuti ini harus diajukan minimal 1 minggu sebelum cuti dijalankan.</li>
             <li>Sebelum ada persetujuan dari atasan, tidak diperkenankan untuk meninggalkan/mendahului cuti, kecuali sakit dengan surat keterangan dokter atau keperluan yang mendadak.</li>
+        </ol>
+    </div>
+</div>
+        ';
+    }
+
+    public function getDefaultCustomHtmlForFpi(): string
+    {
+        return '
+<div class="form-wrapper">
+    <!-- Header Logo & Title (Unified HC Header) -->
+    <table class="table-header">
+        <tr>
+            <td class="col-logo">
+                {{company_logo}}
+            </td>
+            <td class="col-title">
+                <h2>FORMULIR PERMOHONAN IZIN KARYAWAN (POTONG GAJI)</h2>
+                <div class="doc-meta-line">
+                    No. Formulir: <strong>{{form_id}}</strong> &nbsp;|&nbsp; No. Dokumen: <strong>{{document_number}}</strong>
+                </div>
+            </td>
+            <td class="col-header-stamp">
+                {{hc_verification_watermark}}
+            </td>
+        </tr>
+    </table>
+
+    <!-- DATA KARYAWAN -->
+    <div class="section-heading">DATA KARYAWAN</div>
+    <table class="table-bordered">
+        <tr>
+            <td class="col-label" style="width: 40%;">Nama Lengkap</td>
+            <td class="col-value" style="width: 60%; font-weight: bold;">{{submitter_name}}</td>
+        </tr>
+        <tr>
+            <td class="col-label">Divisi / Jabatan</td>
+            <td class="col-value">{{submitter_division}} / {{submitter_position}}</td>
+        </tr>
+    </table>
+
+    <!-- KETERANGAN IZIN -->
+    <div class="section-heading">KETERANGAN IZIN (TIDAK MEMOTONG SALDO CUTI)</div>
+    <table class="table-bordered">
+        <tr>
+            <td class="col-label" style="width: 40%;">Dasar Pengajuan Izin</td>
+            <td colspan="2" class="col-value">
+                {{chk.jenis_izin.belum_punya_jatah}} Belum Memiliki Jatah Cuti &nbsp;&nbsp;
+                {{chk.jenis_izin.jatah_cuti_habis}} Jatah Cuti Habis<br>
+                {{chk.jenis_izin.keperluan_pribadi}} Keperluan Pribadi / Keluarga &nbsp;&nbsp;
+                {{chk.jenis_izin.lainnya}} Izin Lainnya
+            </td>
+        </tr>
+        <tr>
+            <td class="col-label" style="width: 40%;">Lama izin mulai tanggal s/d tanggal</td>
+            <td style="width: 45%; text-align: center; font-size: 10.5px;">
+                {{tanggal_mulai}} &nbsp;&nbsp; s/d &nbsp;&nbsp; {{tanggal_selesai}}
+            </td>
+            <td style="width: 15%; text-align: center; font-weight: bold; font-size: 10.5px;">
+                {{jumlah_hari}} Hari
+            </td>
+        </tr>
+        <tr>
+            <td class="col-label">Status Pemotongan Gaji &amp; Cuti</td>
+            <td colspan="2" class="col-value" style="font-weight: bold; color: #b91c1c;">
+                Terhitung Potong Gaji (Unpaid Leave) &mdash; Tidak Mengurangi Saldo Cuti Tahunan
+            </td>
+        </tr>
+        <tr>
+            <td class="col-label">No telepon yang bisa dihubungi selama izin</td>
+            <td colspan="2" class="col-value">
+                {{no_telepon}}
+            </td>
+        </tr>
+        <tr>
+            <td colspan="3" class="col-alasan">
+                <div class="label-alasan">Keterangan / Alasan :</div>
+                <div class="text-alasan">{{alasan_izin}}</div>
+            </td>
+        </tr>
+    </table>
+
+    <!-- SELAMA IZIN TUGAS DIGANTIKAN OLEH -->
+    <div class="section-heading">SELAMA IZIN TUGAS DIGANTIKAN OLEH</div>
+    <table class="table-bordered">
+        <tr>
+            <td class="col-label" style="width: 40%;">Nama Lengkap</td>
+            <td class="col-value" style="width: 60%; font-weight: bold;">{{pegawai_pengganti_name}}</td>
+        </tr>
+        <tr>
+            <td class="col-label">Tanda tangan</td>
+            <td class="col-value" style="height: 38px; vertical-align: middle;">
+                {{pegawai_pengganti_signature}}
+            </td>
+        </tr>
+    </table>
+
+    <!-- Tanda Tangan 3 Kolom -->
+    <div class="sig-container">
+        <div class="sig-date">Surabaya, {{tanggal_surat}}</div>
+        <table class="sig-table">
+            <tr>
+                <td style="width: 33.3%;">Pemohon Izin,</td>
+                <td style="width: 33.3%;">Persetujuan Atasan,</td>
+                <td style="width: 33.3%;">HR & Regulatory</td>
+            </tr>
+            <tr class="sig-area">
+                <td>{{pemohon_signature}}</td>
+                <td>{{atasan_signature}}</td>
+                <td>{{hcm_signature}}</td>
+            </tr>
+            <tr class="sig-names">
+                <td>
+                    <div class="sig-person">( {{submitter_name}} )</div>
+                    <div class="sig-position">{{submitter_position}}</div>
+                </td>
+                <td>
+                    <div class="sig-person">( {{atasan_name}} )</div>
+                    <div class="sig-position">{{atasan_position}}</div>
+                </td>
+                <td>
+                    <div class="sig-person">( {{hcm_name}} )</div>
+                    <div class="sig-position">{{hcm_position}}</div>
+                </td>
+            </tr>
+        </table>
+    </div>
+
+    <!-- Catatan -->
+    <div class="catatan-section">
+        <div class="catatan-label">Catatan</div>
+        <div class="catatan-content">{{approval_notes}}</div>
+    </div>
+
+    <!-- Perhatikan : -->
+    <div class="perhatikan-section">
+        <div class="perhatikan-title">Perhatikan :</div>
+        <ol class="perhatikan-items">
+            <li>Formulir ini khusus bagi karyawan yang belum memiliki jatah cuti atau jatah cuti tahunannya telah habis, dan hari kerja izin yang diajukan diperhitungkan sebagai potong gaji (unpaid leave).</li>
+            <li>Pengajuan izin tidak memotong saldo cuti tahunan dan tetap memerlukan persetujuan Atasan serta Human Capital Manager sebelum izin dijalankan (kecuali keadaan mendadak).</li>
         </ol>
     </div>
 </div>

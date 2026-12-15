@@ -144,7 +144,7 @@ class SubmissionService
                 $submission->form_version = $formType->version;
             }
 
-            if ($formType->code === 'FPC') {
+            if (in_array($formType->code, ['FPC', 'FPI'], true)) {
                 $isoMulai = isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai'])
                     ? FormSubmission::normalizeDateIso((string) $formData['tanggal_mulai'])
                     : null;
@@ -158,7 +158,8 @@ class SubmissionService
                     if ($selesaiCarbon->lt($mulaiCarbon)) {
                         $mulaiFmt = FormSubmission::formatDateDisplay($isoMulai);
                         $selesaiFmt = FormSubmission::formatDateDisplay($isoSelesai);
-                        throw new Exception("Tanggal Selesai Cuti ({$selesaiFmt}) tidak boleh lebih awal dari Tanggal Mulai Cuti ({$mulaiFmt}).");
+                        $noun = $formType->code === 'FPI' ? 'Izin' : 'Cuti';
+                        throw new Exception("Tanggal Selesai {$noun} ({$selesaiFmt}) tidak boleh lebih awal dari Tanggal Mulai {$noun} ({$mulaiFmt}).");
                     }
                 }
             }
@@ -173,6 +174,19 @@ class SubmissionService
                 $selectedTrans = is_array($formData['transportasi'] ?? null) ? $formData['transportasi'] : [];
                 if (in_array('lainnya', $selectedTrans, true) && trim((string) ($formData['transportasi_lainnya'] ?? '')) === '') {
                     throw new Exception('Harap sebutkan keterangan transportasi lain-lain.');
+                }
+            }
+
+            if ($formType->code === 'FPRD' && strtolower(trim((string) ($formData['fprd_use_bod'] ?? ''))) === 'ya') {
+                $rawBodIds = is_array($formData['fprd_bod_user_ids'] ?? null) ? $formData['fprd_bod_user_ids'] : [];
+                $validBodIds = collect($rawBodIds)
+                    ->map(fn ($id): int => (int) $id)
+                    ->filter(fn (int $id): bool => $id > 0 && $id !== $user->id)
+                    ->unique()
+                    ->values();
+
+                if ($validBodIds->isEmpty()) {
+                    throw new Exception('Pilih minimal satu BOD (Direksi) yang menyetujui jika menggunakan persetujuan BOD.');
                 }
             }
 
@@ -320,7 +334,7 @@ class SubmissionService
         $normalizedTglSelesai = $isoTglSelesai ?? (isset($formData['tanggal_selesai']) && is_scalar($formData['tanggal_selesai']) ? (string) $formData['tanggal_selesai'] : null);
 
         $calculatedFpcDays = null;
-        if ($normalizedTglMulai && $normalizedTglSelesai && $formType->code === 'FPC') {
+        if ($normalizedTglMulai && $normalizedTglSelesai && in_array($formType->code, ['FPC', 'FPI'], true)) {
             try {
                 $calc = $this->calendarService->calculateLeaveDays($normalizedTglMulai, $normalizedTglSelesai);
                 $calculatedFpcDays = (int) $calc['counted_days'];
@@ -561,6 +575,46 @@ class SubmissionService
                     ]
                 );
             }
+        }
+
+        // Persist optional multi-BOD selection for Form Pengajuan dan Realisasi Dana (FPRD)
+        if ($formType->code === 'FPRD' && (array_key_exists('fprd_use_bod', $formData) || array_key_exists('fprd_bod_user_ids', $formData))) {
+            $useBod = strtolower(trim((string) ($formData['fprd_use_bod'] ?? 'tidak')));
+            $useBod = in_array($useBod, ['ya', 'tidak'], true) ? $useBod : 'tidak';
+
+            $rawBodIds = $useBod === 'ya' && is_array($formData['fprd_bod_user_ids'] ?? null)
+                ? $formData['fprd_bod_user_ids']
+                : [];
+            $cleanBodIds = collect($rawBodIds)
+                ->map(fn ($id): int => (int) $id)
+                ->filter(fn (int $id): bool => $id > 0)
+                ->unique()
+                ->values()
+                ->all();
+
+            FormSubmissionValue::updateOrCreate(
+                [
+                    'form_submission_id' => $submission->id,
+                    'field_name' => 'fprd_use_bod',
+                ],
+                [
+                    'form_field_id' => null,
+                    'field_label' => 'Gunakan Persetujuan BOD (Direksi)',
+                    'value' => $useBod,
+                ]
+            );
+
+            FormSubmissionValue::updateOrCreate(
+                [
+                    'form_submission_id' => $submission->id,
+                    'field_name' => 'fprd_bod_user_ids',
+                ],
+                [
+                    'form_field_id' => null,
+                    'field_label' => 'BOD (Direksi) Penyetuju',
+                    'value' => json_encode($cleanBodIds),
+                ]
+            );
         }
     }
 

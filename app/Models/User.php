@@ -144,6 +144,10 @@ class User extends Authenticatable
         $posName = strtolower((string) ($this->position?->name ?? ''));
         $divName = strtolower((string) ($this->division?->name ?? ''));
 
+        if (str_contains($posName, 'sekretaris')) {
+            return false;
+        }
+
         return str_contains($posName, 'direktur')
             || str_contains($posName, 'komisaris')
             || str_contains($divName, 'direksi')
@@ -396,5 +400,20 @@ class User extends Authenticatable
         return HppSigner::where('user_id', $this->id)
             ->orWhere('email', $this->email)
             ->exists();
+    }
+
+    /**
+     * Determine whether this user can access the folder-style Employee Submission Recap.
+     */
+    public function canAccessEmployeeRecap(): bool
+    {
+        return $this->isAdmin()
+            || $this->isSuperAdmin()
+            || $this->isGeneralManager()
+            || $this->isBod()
+            || $this->isHr()
+            || $this->canManageAnnualLeave()
+            || $this->canAccessHcDocumentConfirmation()
+            || $this->can('documents.view_all');
     }
 }
