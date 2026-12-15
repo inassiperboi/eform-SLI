@@ -630,4 +630,60 @@ class NewFormsFprdFbapFprTest extends TestCase
             ->assertSee('srcdoc=', false)
             ->assertSee('FORMULIR PENGUNDURAN DIRI KARYAWAN');
     }
+
+    public function test_hr_can_fill_and_edit_fprd_bank_transfer_details_during_review(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+
+        $submission = $submissionService->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-BANK-HR-01',
+            'pengajuan_tanggal' => '15/12/2026',
+            'pengajuan_nominal' => '750000',
+            'pengajuan_rincian' => 'Keperluan operasional proyek',
+            'dibayarkan_kepada' => '',
+            'transfer_bank' => '',
+            'transfer_atas_nama' => '',
+            'transfer_no_rekening' => '',
+        ], null, 'FPRD Rekening Diisi HR');
+
+        // HR melihat form edit Rekening Tujuan Transfer pada review
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $submission->id))
+            ->assertOk()
+            ->assertSee('Lengkapi / Edit Rekening Tujuan Transfer (Khusus HR)')
+            ->assertSee('Simpan Informasi Rekening');
+
+        // User non-HR / bukan Admin ditolak (403) saat mencoba mengedit rekening FPRD
+        $this->actingAs($this->employee)
+            ->post(route('verifier.fprd-bank.update', $submission->id), [
+                'dibayarkan_kepada' => 'Pihak Ilegal',
+            ])
+            ->assertForbidden();
+
+        // HR mengisi dan menyimpan rekening tujuan transfer
+        $this->actingAs($this->hcm)
+            ->post(route('verifier.fprd-bank.update', $submission->id), [
+                'dibayarkan_kepada' => 'PT Vendor Logistik',
+                'transfer_bank' => 'Mandiri',
+                'transfer_atas_nama' => 'PT Vendor Logistik Nusantara',
+                'transfer_no_rekening' => '1400099887766',
+            ])
+            ->assertRedirect();
+
+        $submission->refresh();
+        $this->assertSame('PT Vendor Logistik', $submission->getValue('dibayarkan_kepada'));
+        $this->assertSame('Mandiri', $submission->getValue('transfer_bank'));
+        $this->assertSame('PT Vendor Logistik Nusantara', $submission->getValue('transfer_atas_nama'));
+        $this->assertSame('1400099887766', (string) $submission->getValue('transfer_no_rekening'));
+
+        // Layout PDF ikut ter-update otomatis dengan data rekening yang diisi HR
+        $pdfHtml = app(PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString('PT Vendor Logistik', $pdfHtml);
+        $this->assertStringContainsString('1400099887766', $pdfHtml);
+    }
 }

@@ -93,6 +93,10 @@
         </div>
     </div>
 
+    @if($submission->canEditFprdBankDetails(auth()->user()))
+        @include('submissions._fprd_bank_editor')
+    @endif
+
     <!-- Status Banner -->
     @php
         $statusConfig = match($submission->status) {

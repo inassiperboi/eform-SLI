@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ApprovalHistory;
+use App\Models\AuditLog;
 use App\Models\FormApproval;
 use App\Models\FormSubmission;
+use App\Models\FormSubmissionValue;
 use App\Services\ApprovalService;
 use App\Services\PdfService;
 use Exception;
@@ -180,6 +183,79 @@ class VerifierController extends Controller
             'user',
             'pdfPreviewHtml'
         ));
+    }
+
+    public function updateFprdBank(Request $request, FormSubmission $submission): RedirectResponse
+    {
+        $user = Auth::user();
+        $submission->loadMissing(['formType.fields', 'values']);
+
+        abort_unless(
+            $submission->canEditFprdBankDetails($user),
+            403,
+            'Anda tidak berwenang melengkapi atau mengubah Rekening Tujuan Transfer pada dokumen ini.'
+        );
+
+        $validated = $request->validate([
+            'dibayarkan_kepada' => ['nullable', 'string', 'max:255'],
+            'transfer_bank' => ['nullable', 'string', 'max:255'],
+            'transfer_atas_nama' => ['nullable', 'string', 'max:255'],
+            'transfer_no_rekening' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $bankFieldLabels = [
+            'dibayarkan_kepada' => 'Dibayarkan Kepada',
+            'transfer_bank' => 'Bank',
+            'transfer_atas_nama' => 'Nama Pemilik Rekening',
+            'transfer_no_rekening' => 'No. Rekening',
+        ];
+
+        $fieldsByName = $submission->formType?->fields?->keyBy('name') ?? collect();
+        $oldValues = [];
+        $newValues = [];
+
+        foreach ($bankFieldLabels as $fieldName => $defaultLabel) {
+            $oldVal = (string) ($submission->getValue($fieldName) ?? '');
+            $newVal = trim((string) ($validated[$fieldName] ?? ''));
+            $oldValues[$fieldName] = $oldVal;
+            $newValues[$fieldName] = $newVal;
+
+            $fieldDef = $fieldsByName->get($fieldName);
+            FormSubmissionValue::updateOrCreate(
+                [
+                    'form_submission_id' => $submission->id,
+                    'field_name' => $fieldName,
+                ],
+                [
+                    'form_field_id' => $fieldDef?->id,
+                    'field_label' => $fieldDef?->label ?? $defaultLabel,
+                    'value' => $newVal,
+                ]
+            );
+        }
+
+        ApprovalHistory::create([
+            'form_submission_id' => $submission->id,
+            'user_id' => $user->id,
+            'action' => 'UPDATE_FPRD_BANK',
+            'step_order' => (int) ($submission->current_step_order ?? 1),
+            'step_name' => 'Pembaruan Rekening Tujuan Transfer (HR)',
+            'previous_status' => $submission->status,
+            'new_status' => $submission->status,
+            'comments' => "Informasi Rekening Tujuan Transfer diperbarui oleh {$user->name}.",
+            'action_at' => now(),
+        ]);
+
+        AuditLog::log(
+            action: 'UPDATE_FPRD_BANK',
+            notes: "HR ({$user->name}) memperbarui Rekening Tujuan Transfer pada {$submission->document_number}.",
+            auditable: $submission,
+            oldValues: $oldValues,
+            newValues: $newValues,
+            documentNumber: $submission->document_number
+        );
+
+        return back()->with('success', 'Informasi Rekening Tujuan Transfer berhasil disimpan dan diperbarui di dokumen.');
     }
 
     public function approve(Request $request, FormSubmission $submission): RedirectResponse

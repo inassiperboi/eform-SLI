@@ -118,6 +118,10 @@
         </div>
     @endif
 
+    @if($submission->canEditFprdBankDetails(auth()->user()))
+        @include('submissions._fprd_bank_editor')
+    @endif
+
     <!-- View Mode Switcher: Layout PDF (Default) vs Rincian Data -->
     <div class="bg-white rounded-2xl p-2 border border-slate-200 shadow-xs inline-flex items-center gap-1.5 text-xs">
         <button type="button"

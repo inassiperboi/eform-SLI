@@ -741,4 +741,20 @@ class FormSubmission extends Model
 
         return $meta['date'];
     }
+
+    /**
+     * Determine whether the user (HR / Admin) may fill or edit FPRD bank transfer details before completion.
+     */
+    public function canEditFprdBankDetails(User $user): bool
+    {
+        if (strtoupper((string) ($this->formType?->code ?? '')) !== 'FPRD') {
+            return false;
+        }
+
+        if (in_array($this->status, [self::STATUS_COMPLETED, self::STATUS_REJECTED, self::STATUS_VOID], true)) {
+            return false;
+        }
+
+        return $user->isHr() || $user->isHumanCapitalManager() || $user->isAdmin();
+    }
 }

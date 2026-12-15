@@ -78,6 +78,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/handover', [VerifierController::class, 'handover'])->name('handover');
         Route::get('/history', [VerifierController::class, 'history'])->name('history');
         Route::get('/{submission}/review', [VerifierController::class, 'review'])->name('review');
+        Route::post('/{submission}/fprd-bank', [VerifierController::class, 'updateFprdBank'])->name('fprd-bank.update');
         Route::post('/{submission}/approve', [VerifierController::class, 'approve'])->name('approve');
         Route::post('/{submission}/reject', [VerifierController::class, 'reject'])->name('reject');
     });
