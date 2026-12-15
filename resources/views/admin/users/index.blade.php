@@ -165,6 +165,11 @@
                                     Manajemen Kebijakan
                                 </span>
                             @endif
+                            @if(($u->active_form_delegations_count ?? 0) > 0)
+                                <span class="inline-block px-2 py-0.5 rounded text-[9px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200 mt-1">
+                                    Delegasi: {{ $u->active_form_delegations_count }} Form
+                                </span>
+                            @endif
                         </td>
                         <td class="py-3 px-4">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {{ $u->is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800' }}">

@@ -2,15 +2,23 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AuditLog;
+use App\Models\FormMenu;
 use App\Models\HppCustomer;
 use App\Models\HppDocument;
+use App\Models\HppDocumentContributor;
+use App\Models\HppDocumentVersion;
+use App\Models\HppItem;
 use App\Models\HppProject;
 use App\Models\HppRevision;
 use App\Models\HppShippingCondition;
 use App\Models\HppSupplier;
+use App\Models\HppUnit;
 use App\Models\User;
+use App\Services\FormDelegationService;
 use App\Services\HppCalculationService;
 use App\Services\HppPdfService;
+use App\Services\HppVersionHistoryService;
 use App\Services\HppWorkflowService;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -26,8 +34,10 @@ class HppDocumentController extends Controller
     public function __construct(
         public HppWorkflowService $workflowService,
         public HppCalculationService $calculationService,
-        public HppPdfService $pdfService
+        public HppPdfService $pdfService,
+        public ?HppVersionHistoryService $versionService = null
     ) {
+        $this->versionService = $this->versionService ?? app(HppVersionHistoryService::class);
     }
 
     /**
@@ -38,11 +48,16 @@ class HppDocumentController extends Controller
         $user = Auth::user();
         abort_unless($user->hasAnyHppVisibility(), 403, 'Anda tidak memiliki hak akses ke modul rahasia FORM HPP 1.');
 
-        $query = HppDocument::with(['project', 'currentRevision', 'creator']);
+        $query = HppDocument::with(['project', 'currentRevision', 'creator', 'representedEmployee', 'contributors']);
 
         if (!$user->canAccessHpp()) {
             $query->where(function ($q) use ($user): void {
                 $q->where('created_by', $user->id)
+                    ->orWhere('created_by_user_id', $user->id)
+                    ->orWhere('represented_employee_id', $user->id)
+                    ->orWhereHas('contributors', function ($cq) use ($user): void {
+                        $cq->where('user_id', $user->id);
+                    })
                     ->orWhereHas('revisions.signers', function ($sq) use ($user): void {
                         $sq->where('user_id', $user->id)
                             ->orWhere('email', $user->email);
@@ -105,7 +120,7 @@ class HppDocumentController extends Controller
     public function create(Request $request): View
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp(), 403, 'Hanya pengguna Divisi Bisnis / Admin berwenang yang dapat membuat FORM HPP 1.');
+        abort_unless($user->canCreateHpp(), 403, 'Hanya pengguna Divisi Bisnis / Admin / pemegang delegasi yang dapat membuat FORM HPP 1.');
 
         return view('hpp.form', $this->buildFormViewData(null, $request->integer('project_id') ?: null));
     }
@@ -116,10 +131,16 @@ class HppDocumentController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp(), 403, 'Akses ditolak.');
+        abort_unless($user->canCreateHpp(), 403, 'Akses ditolak.');
 
-        $payload = $this->validatePayload($request);
-        $document = $this->workflowService->createDocument($user, $payload);
+        $isDraftMode = $request->input('after_save') !== 'submit';
+        $payload = $this->validatePayload($request, $user, null, $isDraftMode);
+
+        try {
+            $document = $this->workflowService->createDocument($user, $payload);
+        } catch (DomainException $e) {
+            return back()->withInput()->withErrors(['represented_employee_id' => $e->getMessage()])->with('error', $e->getMessage());
+        }
 
         if ($request->input('after_save') === 'submit') {
             try {
@@ -131,6 +152,7 @@ class HppDocumentController extends Controller
             } catch (DomainException $e) {
                 return redirect()
                     ->route('hpp.edit', $document->id)
+                    ->withInput()
                     ->with('error', $e->getMessage());
             }
         }
@@ -143,7 +165,7 @@ class HppDocumentController extends Controller
 
         return redirect()
             ->route('hpp.edit', $document->id)
-            ->with('success', "Draft FORM HPP 1 ({$document->currentRevision->document_number}) berhasil disimpan.");
+            ->with('success', "Draft FORM HPP 1 ({$document->currentRevision->document_number}) berhasil disimpan ke database.");
     }
 
     /**
@@ -152,7 +174,11 @@ class HppDocumentController extends Controller
     public function edit(HppDocument $document): View|RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($document->isAccessibleBy($user) && ($user->canAccessHpp() || (int) $document->created_by === (int) $user->id), 403, 'Akses ditolak.');
+        abort_unless(
+            $document->isAccessibleBy($user) && $document->canBeEditedBy($user),
+            403,
+            'Anda hanya memiliki akses Lihat (Viewer) atau tidak berwenang mengedit dokumen HPP 1 ini.'
+        );
 
         $revision = $document->currentRevision()->with([
             'logisticsItems',
@@ -178,14 +204,26 @@ class HppDocumentController extends Controller
     public function update(Request $request, HppDocument $document): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($document->isAccessibleBy($user) && ($user->canAccessHpp() || (int) $document->created_by === (int) $user->id), 403, 'Akses ditolak.');
+        abort_unless(
+            $document->isAccessibleBy($user) && $document->canBeEditedBy($user),
+            403,
+            'Anda tidak memiliki izin Editor untuk mengubah dokumen HPP 1 ini.'
+        );
 
         $revision = $document->currentRevision()->firstOrFail();
-        $payload = $this->validatePayload($request);
+        $isDraftMode = $request->input('after_save') !== 'submit';
+        $payload = $this->validatePayload($request, $user, $document, $isDraftMode);
 
         try {
-            $updated = $this->workflowService->updateRevision($revision, $user, $payload);
+            $updated = $this->workflowService->updateRevision($revision, $user, $payload, $isDraftMode ? 'draft_saved' : 'updated');
         } catch (DomainException $e) {
+            if (str_contains($e->getMessage(), 'Konflik versi')) {
+                return back()->withInput()->with('error', $e->getMessage());
+            }
+            if (str_contains($e->getMessage(), 'delegasi')) {
+                return back()->withInput()->withErrors(['represented_employee_id' => $e->getMessage()])->with('error', $e->getMessage());
+            }
+
             return redirect()->route('hpp.show', $document->id)->with('error', $e->getMessage());
         }
 
@@ -199,6 +237,7 @@ class HppDocumentController extends Controller
             } catch (DomainException $e) {
                 return redirect()
                     ->route('hpp.edit', $document->id)
+                    ->withInput()
                     ->with('error', $e->getMessage());
             }
         }
@@ -211,7 +250,60 @@ class HppDocumentController extends Controller
 
         return redirect()
             ->route('hpp.edit', $document->id)
-            ->with('success', "Perubahan dokumen {$updated->document_number} berhasil disimpan.");
+            ->with('success', "Draft perubahan dokumen {$updated->document_number} berhasil disimpan.");
+    }
+
+    /**
+     * Persistent database autosave endpoint for draft/editable HPP 1 documents.
+     */
+    public function autosave(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        $documentId = $request->integer('document_id') ?: null;
+
+        if ($documentId) {
+            $document = HppDocument::findOrFail($documentId);
+            if (!$document->isAccessibleBy($user) || !$document->canBeEditedBy($user)) {
+                return response()->json(['message' => 'Anda tidak memiliki izin Editor untuk menyimpan dokumen ini.'], 403);
+            }
+        } else {
+            if (!$user->canCreateHpp()) {
+                return response()->json(['message' => 'Anda tidak memiliki hak akses membuat dokumen FORM HPP 1.'], 403);
+            }
+            $document = null;
+        }
+
+        $payload = $this->validatePayload($request, $user, $document, true);
+
+        try {
+            if ($document === null) {
+                $document = $this->workflowService->createDocument($user, $payload);
+                $revision = $document->currentRevision;
+            } else {
+                $revision = $document->currentRevision()->firstOrFail();
+                $revision = $this->workflowService->updateRevision($revision, $user, $payload, 'autosaved');
+                $document = $document->fresh();
+            }
+        } catch (DomainException $e) {
+            $status = str_contains($e->getMessage(), 'Konflik versi') ? 409 : 422;
+
+            return response()->json([
+                'conflict' => $status === 409,
+                'message' => $e->getMessage(),
+                'current_version_lock' => $document?->fresh()?->version_lock,
+            ], $status);
+        }
+
+        return response()->json([
+            'document_id' => $document->id,
+            'document_number' => $revision->document_number,
+            'edit_url' => route('hpp.edit', $document->id),
+            'update_url' => route('hpp.update', $document->id),
+            'heartbeat_url' => route('hpp.heartbeat', $document->id),
+            'version_lock' => (int) $document->version_lock,
+            'current_version_number' => (int) $document->current_version_number,
+            'last_modified_text' => 'Terakhir disimpan ' . ($document->last_modified_at?->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') ?? now()->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i')) . ' oleh ' . $document->displayLastModifiedByFor($user),
+        ]);
     }
 
     /**
@@ -225,7 +317,16 @@ class HppDocumentController extends Controller
         $document->load([
             'project',
             'creator',
+            'createdByUser',
+            'representedEmployee.position',
+            'updatedByUser',
+            'delegation',
+            'contributors.user.position',
+            'versions' => fn ($q) => $q->with('details')->limit(15),
             'revisions.creator',
+            'revisions.createdByUser',
+            'revisions.updatedByUser',
+            'revisions.representedEmployee',
             'revisions.signers',
             'approvalHistories' => fn ($q) => $q->with('revision')->limit(50),
         ]);
@@ -262,12 +363,27 @@ class HppDocumentController extends Controller
 
         $actionableSigner = $this->workflowService->getActionableSignerForUser($revision, $user);
 
+        $auditLogs = $user->canViewDocumentAudit()
+            ? AuditLog::with('user')
+                ->where('auditable_type', HppDocument::class)
+                ->where('auditable_id', $document->id)
+                ->latest()
+                ->limit(50)
+                ->get()
+            : collect();
+
+        $collaboratorCandidates = $document->canManageContributors($user)
+            ? User::with('position')->where('is_active', true)->where('id', '!=', $document->created_by)->orderBy('name')->get()
+            : collect();
+
         return view('hpp.show', compact(
             'document',
             'revision',
             'compareAgainst',
             'compareDiff',
-            'actionableSigner'
+            'actionableSigner',
+            'auditLogs',
+            'collaboratorCandidates'
         ));
     }
 
@@ -333,14 +449,18 @@ class HppDocumentController extends Controller
     public function submit(HppDocument $document): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($document->isAccessibleBy($user) && ($user->canAccessHpp() || (int) $document->created_by === (int) $user->id), 403, 'Akses ditolak.');
+        abort_unless(
+            $document->isAccessibleBy($user) && $document->canBeEditedBy($user),
+            403,
+            'Akses ditolak.'
+        );
 
         $revision = $document->currentRevision()->firstOrFail();
 
         try {
             $submitted = $this->workflowService->submitForApproval($revision, $user);
         } catch (DomainException $e) {
-            return redirect()->route('hpp.preview', $document->id)->with('error', $e->getMessage());
+            return redirect()->route('hpp.edit', $document->id)->with('error', $e->getMessage());
         }
 
         return redirect()
@@ -349,12 +469,175 @@ class HppDocumentController extends Controller
     }
 
     /**
+     * Add or update a contributor (Viewer / Editor) for collaborative work on this HPP 1 document.
+     */
+    public function storeContributor(Request $request, HppDocument $document): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($document->canManageContributors($user), 403, 'Hanya pembuat dokumen atau Administrator yang dapat mengatur kontributor.');
+
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'role' => ['required', 'in:editor,viewer'],
+        ], [
+            'user_id.required' => 'Pilih pegawai yang akan ditambahkan sebagai kontributor.',
+            'role.in' => 'Peran kontributor harus Editor atau Viewer.',
+        ]);
+
+        $targetUser = User::findOrFail((int) $validated['user_id']);
+        HppDocumentContributor::updateOrCreate(
+            [
+                'hpp_document_id' => $document->id,
+                'user_id' => $targetUser->id,
+            ],
+            [
+                'role' => $validated['role'],
+                'added_by' => $user->id,
+            ]
+        );
+
+        AuditLog::log(
+            action: 'HPP1_ADD_CONTRIBUTOR',
+            notes: "Menambahkan {$targetUser->name} sebagai {$validated['role']} pada {$document->base_document_number}",
+            auditable: $document,
+            newValues: [
+                'contributor_user_id' => $targetUser->id,
+                'contributor_name' => $targetUser->name,
+                'role' => $validated['role'],
+            ],
+            documentNumber: $document->base_document_number
+        );
+
+        return back()->with('success', "{$targetUser->name} berhasil ditambahkan sebagai kontributor (" . strtoupper($validated['role']) . ').');
+    }
+
+    /**
+     * Remove a contributor's shared access from this HPP 1 document.
+     */
+    public function destroyContributor(HppDocument $document, HppDocumentContributor $contributor): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($document->canManageContributors($user), 403, 'Akses ditolak.');
+        abort_unless((int) $contributor->hpp_document_id === (int) $document->id, 404);
+
+        $removedName = $contributor->user?->name ?? ('User #' . $contributor->user_id);
+        $contributor->delete();
+
+        AuditLog::log(
+            action: 'HPP1_REMOVE_CONTRIBUTOR',
+            notes: "Mencabut akses kontributor {$removedName} dari {$document->base_document_number}",
+            auditable: $document,
+            documentNumber: $document->base_document_number
+        );
+
+        return back()->with('success', "Akses kontributor {$removedName} berhasil dihapus.");
+    }
+
+    /**
+     * Update live editor presence heartbeat and return concurrent editing status.
+     */
+    public function heartbeat(HppDocument $document): JsonResponse
+    {
+        $user = Auth::user();
+        if (!$document->isAccessibleBy($user) || !$document->canBeEditedBy($user)) {
+            return response()->json(['message' => 'Akses ditolak.'], 403);
+        }
+
+        $concurrentEditor = $document->activeConcurrentEditor($user);
+
+        if (!$concurrentEditor || (int) $document->editing_by_user_id === (int) $user->id) {
+            $document->editing_by_user_id = $user->id;
+            $document->editing_heartbeat_at = now();
+            $document->save();
+        }
+
+        return response()->json([
+            'version_lock' => (int) $document->version_lock,
+            'other_editor' => $concurrentEditor?->name,
+            'last_modified_by' => $document->last_modified_by_name,
+        ]);
+    }
+
+    /**
+     * Display Google Docs-style Version History & Version Comparison for this HPP 1 document.
+     */
+    public function versionsIndex(Request $request, HppDocument $document): View
+    {
+        $user = Auth::user();
+        abort_unless($document->isAccessibleBy($user), 403, 'Anda tidak memiliki akses ke riwayat versi dokumen ini.');
+
+        $document->load(['project', 'representedEmployee', 'currentRevision']);
+        $versions = HppDocumentVersion::with('details')
+            ->where('hpp_document_id', $document->id)
+            ->orderByDesc('version_number')
+            ->get();
+
+        $compareDiff = null;
+        $compareFromVersion = null;
+        $compareToVersion = null;
+
+        if ($request->filled('compare_from') && $request->filled('compare_to')) {
+            $compareFromVersion = $versions->firstWhere('id', $request->integer('compare_from'));
+            $compareToVersion = $versions->firstWhere('id', $request->integer('compare_to'));
+
+            if ($compareFromVersion && $compareToVersion) {
+                $compareDiff = $this->versionService->computeSnapshotDiffs(
+                    (array) $compareFromVersion->snapshot_payload,
+                    (array) $compareToVersion->snapshot_payload
+                );
+            }
+        }
+
+        return view('hpp.versions', compact(
+            'document',
+            'versions',
+            'compareFromVersion',
+            'compareToVersion',
+            'compareDiff'
+        ));
+    }
+
+    /**
+     * Inspect a specific historical version in read-only mode.
+     */
+    public function versionShow(HppDocument $document, HppDocumentVersion $version): View
+    {
+        $user = Auth::user();
+        abort_unless($document->isAccessibleBy($user), 403, 'Akses ditolak.');
+        abort_unless((int) $version->hpp_document_id === (int) $document->id, 404);
+
+        $version->load('details');
+        $snapshot = (array) $version->snapshot_payload;
+
+        return view('hpp.version-preview', compact('document', 'version', 'snapshot'));
+    }
+
+    /**
+     * Restore a previous version into a new immutable version without deleting newer history.
+     */
+    public function restoreVersion(HppDocument $document, HppDocumentVersion $version): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($document->isAccessibleBy($user) && $document->canBeEditedBy($user), 403, 'Anda tidak memiliki izin Editor untuk memulihkan versi.');
+
+        try {
+            $updated = $this->versionService->restoreVersion($document, $version, $user, $this->workflowService);
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()
+            ->route('hpp.versions.index', $document->id)
+            ->with('success', "Berhasil memulihkan data dari V{$version->version_number} menjadi versi terbaru V{$document->fresh()->current_version_number} ({$updated->document_number}).");
+    }
+
+    /**
      * Create a new revision amendment (-1, -2, ...) preserving prior revision data untouched.
      */
     public function amend(Request $request, HppDocument $document): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp() || (int) $document->created_by === (int) $user->id, 403, 'Akses ditolak.');
+        abort_unless($user->canAccessHpp() || (int) $document->created_by === (int) $user->id || (int) $document->created_by_user_id === (int) $user->id, 403, 'Akses ditolak.');
 
         $validated = $request->validate([
             'revision_reason' => ['nullable', 'string', 'max:500'],
@@ -377,7 +660,7 @@ class HppDocumentController extends Controller
     public function storeProject(Request $request): JsonResponse|RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp(), 403, 'Akses ditolak.');
+        abort_unless($user->canCreateHpp(), 403, 'Akses ditolak.');
 
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:30', 'unique:hpp_projects,code'],
@@ -412,7 +695,7 @@ class HppDocumentController extends Controller
     public function storeShippingCondition(Request $request): JsonResponse|RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp(), 403, 'Akses ditolak.');
+        abort_unless($user->canCreateHpp(), 403, 'Akses ditolak.');
 
         $validated = $request->validate([
             'hpp_project_id' => ['nullable', 'exists:hpp_projects,id'],
@@ -443,7 +726,7 @@ class HppDocumentController extends Controller
     public function calculatePreview(Request $request): JsonResponse
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp(), 403, 'Akses ditolak.');
+        abort_unless($user->canCreateHpp(), 403, 'Akses ditolak.');
 
         $payload = $this->extractPayload($request);
         $result = $this->calculationService->calculateFromPayload($payload);
@@ -457,7 +740,7 @@ class HppDocumentController extends Controller
     public function downloadLivePdf(Request $request): Response
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp(), 403, 'Akses ditolak.');
+        abort_unless($user->canCreateHpp(), 403, 'Akses ditolak.');
 
         $payload = $this->extractPayload($request);
         $calculated = $this->calculationService->calculateFromPayload($payload);
@@ -480,7 +763,7 @@ class HppDocumentController extends Controller
     public function destroy(HppDocument $document): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp() || (int) $document->created_by === (int) $user->id, 403, 'Akses ditolak.');
+        abort_unless($user->canAccessHpp() || (int) $document->created_by === (int) $user->id || (int) $document->created_by_user_id === (int) $user->id, 403, 'Akses ditolak.');
 
         if ($document->revisions()->whereNotIn('status', [HppDocument::STATUS_DRAFT, HppDocument::STATUS_PREVIEW])->exists()) {
             return back()->with('error', 'Dokumen yang sudah pernah diajukan atau memiliki riwayat persetujuan tidak boleh dihapus.');
@@ -522,6 +805,29 @@ class HppDocumentController extends Controller
         $nextSequence = (int) HppDocument::where('base_document_number', 'like', '%/SLI/%/' . now()->format('Y'))
             ->max('sequence_number') + 1;
 
+        $authUser = Auth::user();
+        $hppMenu = FormMenu::resolveForHpp1();
+        $selectableEmployees = app(FormDelegationService::class)->getSelectableEmployeesForMenu($authUser, $hppMenu);
+        if ($document && $document->represented_employee_id) {
+            $already = $selectableEmployees->contains(fn (User $u): bool => (int) $u->id === (int) $document->represented_employee_id);
+            if (!$already) {
+                $existingRep = User::with(['position', 'division', 'department'])->find($document->represented_employee_id);
+                if ($existingRep) {
+                    $selectableEmployees = $selectableEmployees->push($existingRep)->values();
+                }
+            }
+        }
+        $hasDelegationAccess = $selectableEmployees->count() > 1;
+        $selectedRepresentedId = (int) ($revision?->represented_employee_id ?? $document?->represented_employee_id ?? $authUser->id);
+
+        $masterItemsQuery = HppItem::with('defaultUnit')->where('is_active', true);
+        if ($revision?->hpp_item_id) {
+            $masterItemsQuery->orWhere('id', $revision->hpp_item_id);
+        }
+        $masterItems = $masterItemsQuery->orderBy('name')->get();
+        $masterUnits = HppUnit::where('is_active', true)->orderBy('code')->get();
+        $concurrentEditor = $document?->activeConcurrentEditor($authUser);
+
         return [
             'document' => $document,
             'revision' => $revision,
@@ -531,7 +837,13 @@ class HppDocumentController extends Controller
             'customers' => $customers,
             'suppliers' => $suppliers,
             'shippingConditionTemplates' => $shippingConditionTemplates,
+            'masterItems' => $masterItems,
+            'masterUnits' => $masterUnits,
+            'concurrentEditor' => $concurrentEditor,
             'users' => $users,
+            'selectableEmployees' => $selectableEmployees,
+            'hasDelegationAccess' => $hasDelegationAccess,
+            'selectedRepresentedId' => $selectedRepresentedId,
         ];
     }
 
@@ -540,20 +852,30 @@ class HppDocumentController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function validatePayload(Request $request): array
+    private function validatePayload(Request $request, ?User $actor = null, ?HppDocument $existingDocument = null, bool $isDraftMode = false): array
     {
         $raw = $this->extractPayload($request);
+        $actor ??= Auth::user();
+        $hasDelegationAccess = $actor
+            ? app(FormDelegationService::class)->hasActiveDelegationForMenu($actor, FormMenu::resolveForHpp1())
+            : false;
+
+        $reqRule = $isDraftMode ? ['nullable'] : ['required'];
 
         return Validator::make($raw, [
-            'hpp_project_id' => ['required_without:project_name', 'nullable', 'integer', 'exists:hpp_projects,id'],
-            'document_date' => ['required', 'date'],
+            'represented_employee_id' => (!$isDraftMode && $hasDelegationAccess) ? ['required', 'integer', 'exists:users,id'] : ['nullable', 'integer', 'exists:users,id'],
+            'expected_version_lock' => ['nullable', 'integer', 'min:1'],
+            'hpp_project_id' => $isDraftMode ? ['nullable', 'integer', 'exists:hpp_projects,id'] : ['required_without:project_name', 'nullable', 'integer', 'exists:hpp_projects,id'],
+            'document_date' => array_merge($reqRule, ['date']),
             'hpp_customer_id' => ['nullable', 'integer', 'exists:hpp_customers,id'],
-            'customer_name' => ['required', 'string', 'max:255'],
+            'customer_name' => array_merge($reqRule, ['string', 'max:255']),
             'project_name' => ['nullable', 'string', 'max:255'],
             'project_location' => ['nullable', 'string', 'max:255'],
             'loading_origin' => ['nullable', 'string', 'max:255'],
-            'item_name' => ['required', 'string', 'max:255'],
+            'hpp_item_id' => ['nullable', 'integer', 'exists:hpp_items,id'],
+            'item_name' => array_merge($reqRule, ['string', 'max:255']),
             'quantity' => ['nullable', 'numeric', 'min:0'],
+            'hpp_unit_id' => ['nullable', 'integer', 'exists:hpp_units,id'],
             'unit' => ['nullable', 'string', 'max:40'],
             'header_note' => ['nullable', 'string'],
             'logistics_section_label' => ['nullable', 'string', 'max:60'],
@@ -567,16 +889,36 @@ class HppDocumentController extends Controller
             'approval_mode' => ['nullable', 'in:sequential,parallel'],
             'revision_summary' => ['nullable', 'string', 'max:1000'],
             'logistics_items' => ['nullable', 'array'],
-            'logistics_items.*.item_name' => ['required_with:logistics_items', 'string', 'max:255'],
+            'logistics_items.*.item_name' => $isDraftMode ? ['nullable', 'string', 'max:255'] : ['required_with:logistics_items', 'string', 'max:255'],
+            'logistics_items.*.offer_month' => ['nullable', 'string', 'max:80'],
             'logistics_items.*.price' => ['nullable', 'numeric', 'min:0'],
             'logistics_items.*.qty_factor' => ['nullable', 'numeric', 'min:0.0001'],
+            'logistics_items.*.conversion_quantity' => ['nullable', 'numeric', 'min:0.0001'],
+            'logistics_items.*.hpp1_unit' => ['nullable', 'string', 'max:40'],
             'material_items' => ['nullable', 'array'],
-            'material_items.*.item_name' => ['required_with:material_items', 'string', 'max:255'],
+            'material_items.*.item_name' => $isDraftMode ? ['nullable', 'string', 'max:255'] : ['required_with:material_items', 'string', 'max:255'],
             'material_items.*.price' => ['nullable', 'numeric', 'min:0'],
+            'material_items.*.hpp1_unit' => ['nullable', 'string', 'max:40'],
+            'material_items.*.conversion_factor' => ['nullable', 'numeric', 'min:0.0001'],
+            'material_items.*.conversion_quantity' => ['nullable', 'numeric', 'min:0.0001'],
             'shipping_conditions' => ['nullable', 'array'],
             'alternatives' => ['nullable', 'array'],
             'document_notes' => ['nullable', 'array'],
             'signers' => ['nullable', 'array'],
+        ], [
+            'represented_employee_id.required' => 'Field Atas Nama wajib dipilih sebelum mengajukan tanda tangan.',
+            'hpp_project_id.required_without' => 'Proyek Master (Sequence Nomor) wajib dipilih atau isi Nama Proyek terlebih dahulu.',
+            'hpp_project_id.exists' => 'Proyek Master yang dipilih tidak valid.',
+            'document_date.required' => 'Tanggal dokumen HPP 1 wajib diisi.',
+            'document_date.date' => 'Format tanggal dokumen tidak valid.',
+            'customer_name.required' => 'Nama Customer wajib diisi sebelum mengajukan tanda tangan.',
+            'item_name.required' => 'Nama Barang / Item wajib diisi sebelum mengajukan tanda tangan.',
+            'quantity.numeric' => 'Quantity barang harus berupa angka.',
+            'additional_cost_percent.numeric' => 'Persentase biaya tambahan harus berupa angka.',
+            'logistics_items.*.item_name.required_with' => 'Nama item pada tabel logistik wajib diisi.',
+            'logistics_items.*.price.numeric' => 'Harga vendor pada tabel logistik harus berupa angka.',
+            'material_items.*.item_name.required_with' => 'Nama item pada tabel material wajib diisi.',
+            'material_items.*.price.numeric' => 'Harga pada tabel material harus berupa angka.',
         ])->validate();
     }
 

@@ -216,7 +216,11 @@
                                                                 $isTimeCol = (($repColTypes[$k] ?? '') === 'time' || \App\Models\FormSubmission::isTimeFieldOrName(null, (string) $k));
                                                             @endphp
                                                             @if($isCurrencyCol)
-                                                                <td class="py-1.5 px-3 text-right font-mono font-semibold whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($row[$k] ?? 0) }}</td>
+                                                                @if($k === 'estimasi_harga' && (!isset($row[$k]) || $row[$k] === ''))
+                                                                    <td class="py-1.5 px-3 text-right font-mono text-slate-400">-</td>
+                                                                @else
+                                                                    <td class="py-1.5 px-3 text-right font-mono font-semibold whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($row[$k] ?? 0) }}</td>
+                                                                @endif
                                                             @elseif($isDateCol)
                                                                 <td class="py-1.5 px-3 font-mono whitespace-nowrap">{{ \App\Models\FormSubmission::formatDateDisplay(isset($row[$k]) && is_scalar($row[$k]) ? (string) $row[$k] : null) }}</td>
                                                             @elseif($isTimeCol)
@@ -228,10 +232,10 @@
                                                     </tr>
                                                     @endforeach
                                                 </tbody>
-                                                @if($primarySumCol !== null)
+                                                @if($primarySumCol !== null && ($primarySumCol !== 'estimasi_harga' || $sumNominal > 0))
                                                     <tfoot class="bg-emerald-50 border-t border-emerald-200">
                                                         <tr>
-                                                            <td colspan="{{ max(1, count($keys) - 1) }}" class="py-1.5 px-3 text-right font-bold text-slate-800">TOTAL BIAYA</td>
+                                                            <td colspan="{{ max(1, count($keys) - 1) }}" class="py-1.5 px-3 text-right font-bold text-slate-800">{{ $val->field_name === 'daftar_barang' ? 'TOTAL ESTIMASI HARGA' : 'TOTAL BIAYA' }}</td>
                                                             <td class="py-1.5 px-3 text-right font-black font-mono text-[#007c36] whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($sumNominal) }}</td>
                                                         </tr>
                                                         <tr class="bg-[#fbf9f5] border-t border-emerald-200/70">

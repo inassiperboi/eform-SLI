@@ -175,6 +175,8 @@
                 </label>
             </div>
 
+            @include('admin.users._delegation_manager')
+
             <div class="pt-4 border-t border-slate-100 flex items-center justify-end space-x-3">
                 <a href="{{ route('admin.users.index') }}" class="px-4 py-2 bg-[#f7f5ef] text-slate-700 font-semibold rounded-xl">
                     Batal

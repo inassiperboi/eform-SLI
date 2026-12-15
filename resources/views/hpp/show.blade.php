@@ -15,11 +15,19 @@
             </div>
             <h1 class="text-xl font-bold text-slate-900 mt-1">{{ $revision->project_name }} &mdash; {{ $revision->customer_name }}</h1>
             <p class="text-xs text-slate-500 mt-0.5">
-                Barang: <strong>{{ $revision->item_name }}</strong>
+                Barang: <strong>{{ $revision->item_name ?: '-' }}</strong>
                 @if($revision->quantity !== null)
                     ({{ number_format((float) $revision->quantity, 0, ',', '.') }} {{ $revision->unit }})
                 @endif
-                &bull; Dibuat oleh {{ $document->creator?->name ?? '-' }} &bull; {{ $revision->document_date?->translatedFormat('d F Y') }}
+                &bull; Atas Nama: <strong>{{ $document->displayOwnerName() }}</strong> &bull; {{ $revision->document_date?->translatedFormat('d F Y') ?? '-' }}
+                <br>
+                <span class="text-[11px] text-slate-600">
+                    Terakhir diubah <strong>{{ ($document->last_modified_at ?? $document->updated_at)?->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') }}</strong>
+                    @if($document->last_modified_at || $document->last_modified_by_name)
+                        oleh <strong>{{ $document->displayLastModifiedByFor(auth()->user()) }}</strong>
+                    @endif
+                    &bull; Versi Tersimpan: <strong>V{{ $document->current_version_number ?: 1 }}</strong>
+                </span>
             </p>
         </div>
 
@@ -30,11 +38,11 @@
                 </a>
             @endif
 
-            @if($revision->id === $document->current_revision_id && $revision->isEditable() && (auth()->user()->canAccessHpp() || (int) $document->created_by === (int) auth()->id()))
+            @if($revision->id === $document->current_revision_id && $revision->isEditable() && $document->canBeEditedBy(auth()->user()))
                 <a href="{{ route('hpp.edit', $document->id) }}" class="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl">
                     Buka Live PDF Editor
                 </a>
-                <form method="POST" action="{{ route('hpp.submit', $document->id) }}" onsubmit="return confirm('Kirim dokumen untuk tanda tangan sekarang? Dokumen akan dikunci.')">
+                <form method="POST" action="{{ route('hpp.submit', $document->id) }}" onsubmit="return confirm('Kirim dokumen untuk tanda tangan sekarang? Dokumen akan dikunci.');">
                     @csrf
                     <button type="submit" class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-xs">
                         Ajukan Tanda Tangan
@@ -42,15 +50,83 @@
                 </form>
             @endif
 
-            @if($revision->id === $document->current_revision_id && !$revision->isEditable() && (auth()->user()->canAccessHpp() || (int) $document->created_by === (int) auth()->id()))
+            @if($revision->id === $document->current_revision_id && !$revision->isEditable() && $document->canBeEditedBy(auth()->user()))
                 <button type="button" @click="showAmendModal = true" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs">
                     Buat Amendment / Revisi Baru
                 </button>
             @endif
 
+            <a href="{{ route('hpp.versions.index', $document->id) }}" class="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold rounded-xl">
+                Riwayat Perubahan (V{{ $document->current_version_number ?: 1 }})
+            </a>
+
             <a href="{{ route('hpp.pdf.download', [$document->id, 'revision_id' => $revision->id]) }}" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl">
                 Download PDF
             </a>
+        </div>
+    </div>
+
+    <!-- Collaboration / Contributors Panel (Multi-User Shared Document) -->
+    <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+                <h2 class="text-sm font-bold text-slate-900">Kolaborasi &amp; Kontributor Dokumen (Shared Access)</h2>
+                <p class="text-[11px] text-slate-500">Pembuat dokumen dapat menambahkan beberapa pegawai sebagai Editor (mengisi/melanjutkan) atau Viewer (melihat saja).</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px]">
+                {{ $document->contributors->count() }} Kontributor
+            </span>
+        </div>
+
+        @if($document->canManageContributors(auth()->user()) && $collaboratorCandidates->isNotEmpty())
+            <form method="POST" action="{{ route('hpp.contributors.store', $document->id) }}" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-xl bg-[#fbf9f5] border border-[#ded8cb]">
+                @csrf
+                <div class="sm:col-span-6">
+                    <label class="block font-bold text-slate-700 mb-1">Tambah Kontributor</label>
+                    <select name="user_id" required class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">
+                        <option value="">-- Pilih Pegawai --</option>
+                        @foreach($collaboratorCandidates as $cand)
+                            <option value="{{ $cand->id }}">{{ $cand->name }} ({{ $cand->employee_id ?? '-' }}) &mdash; {{ $cand->position?->name ?? 'Pegawai' }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="sm:col-span-3">
+                    <label class="block font-bold text-slate-700 mb-1">Hak Akses</label>
+                    <select name="role" class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">
+                        <option value="editor">Editor (Dapat Mengisi &amp; Edit)</option>
+                        <option value="viewer">Viewer (Hanya Lihat)</option>
+                    </select>
+                </div>
+                <div class="sm:col-span-3">
+                    <button type="submit" class="w-full py-2 px-4 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl">
+                        + Tambah Kontributor
+                    </button>
+                </div>
+            </form>
+        @endif
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            @forelse($document->contributors as $contrib)
+                <div class="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2 bg-slate-50/60">
+                    <div class="min-w-0">
+                        <div class="font-bold text-slate-900 truncate">{{ $contrib->user?->name ?? '-' }}</div>
+                        <div class="text-[10px] text-slate-500 truncate">{{ $contrib->user?->position?->name ?? 'Pegawai' }}</div>
+                        <span class="inline-block mt-1 px-2 py-0.5 rounded text-[9px] font-bold uppercase {{ $contrib->role === 'editor' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700' }}">
+                            {{ $contrib->role === 'editor' ? 'Editor' : 'Viewer' }}
+                        </span>
+                    </div>
+                    @if($document->canManageContributors(auth()->user()))
+                        <form method="POST" action="{{ route('hpp.contributors.destroy', [$document->id, $contrib->id]) }}"
+                              onsubmit="return confirm('Hapus akses kontributor {{ addslashes($contrib->user?->name ?? '') }}?');">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 rounded-lg">Hapus</button>
+                        </form>
+                    @endif
+                </div>
+            @empty
+                <div class="col-span-full text-slate-400 text-[11px]">Belum ada kontributor tambahan pada dokumen ini.</div>
+            @endforelse
         </div>
     </div>
 
@@ -226,9 +302,15 @@
             <h2 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Riwayat Aktivitas &amp; Persetujuan</h2>
             <div class="space-y-2 max-h-80 overflow-y-auto">
                 @forelse($document->approvalHistories as $hist)
+                    @php
+                        $isSignerDecision = $hist->hpp_signer_id !== null || in_array($hist->action, ['approved', 'rejected', 'revision_requested'], true);
+                        $visibleActorName = ($isSignerDecision || auth()->user()->canViewDocumentAudit())
+                            ? $hist->actor_name
+                            : $document->displayOwnerName();
+                    @endphp
                     <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
                         <div class="flex items-center justify-between">
-                            <span class="font-bold text-slate-800">{{ strtoupper($hist->action) }} &mdash; {{ $hist->actor_name }}</span>
+                            <span class="font-bold text-slate-800">{{ strtoupper($hist->action) }} &mdash; {{ $visibleActorName }}</span>
                             <span class="text-[10px] text-slate-400">{{ $hist->created_at?->format('d/m/Y H:i') }}</span>
                         </div>
                         <div class="text-[11px] text-slate-600 mt-1">{{ $hist->notes }}</div>
@@ -242,6 +324,80 @@
             </div>
         </div>
     </div>
+
+    @if(auth()->user()->canViewDocumentAudit())
+        <!-- INTERNAL DOCUMENT AUDIT PANEL (Strictly Admin / Audit Permission Only) -->
+        <div class="bg-slate-900 text-slate-100 rounded-2xl p-6 border border-slate-700 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-700 pb-3">
+                <div class="flex items-center space-x-2">
+                    <span class="px-2 py-0.5 rounded bg-amber-400 text-slate-900 font-bold text-[10px] uppercase tracking-wider">Audit Internal</span>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-white">Detail Audit Dokumen FORM HPP 1</h2>
+                </div>
+                <span class="text-[10px] text-slate-400">Hanya terlihat oleh Administrator &amp; Pemilik Izin Audit</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Nomor Dokumen</span>
+                    <span class="font-mono font-bold text-white">{{ $revision->document_number }}</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Dibuat Oleh (Created By)</span>
+                    <span class="font-bold text-amber-300">{{ $document->createdByUser?->name ?? $document->creator?->name ?? '-' }}</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Atas Nama (Represented Employee)</span>
+                    <span class="font-bold text-emerald-300">{{ $document->displayOwnerName() }}</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Menu Form</span>
+                    <span class="font-semibold text-white">FORM HPP 1 (HPP1)</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Tanggal Pembuatan</span>
+                    <span class="font-mono font-semibold text-white">{{ $document->created_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') }} WIB</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Terakhir Diubah Oleh</span>
+                    <span class="font-bold text-sky-300">{{ $document->updatedByUser?->name ?? $document->createdByUser?->name ?? $document->creator?->name ?? '-' }}</span>
+                    <span class="text-[10px] text-slate-400 font-mono block">{{ $document->updated_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') }} WIB</span>
+                </div>
+            </div>
+
+            <div class="space-y-2 pt-2">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Riwayat Aktivitas &amp; Perubahan Audit</div>
+                <div class="space-y-2 max-h-60 overflow-y-auto pr-1 text-[11px]">
+                    @forelse($auditLogs ?? collect() as $log)
+                        <div class="p-3 rounded-xl bg-slate-800/60 border border-slate-700 space-y-1">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="font-mono font-bold text-amber-300">{{ $log->action }}</span>
+                                <span class="text-[10px] text-slate-400 font-mono">{{ $log->created_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') }} WIB &bull; Aktor: {{ $log->user_name }}</span>
+                            </div>
+                            <div class="text-slate-200">{{ $log->notes }}</div>
+                            @if(!empty($log->old_values) || !empty($log->new_values))
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 text-[10px] font-mono">
+                                    @if(!empty($log->old_values))
+                                        <div class="p-2 rounded bg-rose-950/50 border border-rose-800/60 text-rose-200 break-all">
+                                            <span class="font-bold block text-rose-300">Nilai Lama:</span>
+                                            {{ json_encode($log->old_values, JSON_UNESCAPED_UNICODE) }}
+                                        </div>
+                                    @endif
+                                    @if(!empty($log->new_values))
+                                        <div class="p-2 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-200 break-all">
+                                            <span class="font-bold block text-emerald-300">Nilai Baru:</span>
+                                            {{ json_encode($log->new_values, JSON_UNESCAPED_UNICODE) }}
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
+                        </div>
+                    @empty
+                        <div class="text-slate-400">Belum ada catatan log audit tambahan untuk dokumen ini.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+    @endif
 
     <!-- Amendment Modal -->
     <div x-show="showAmendModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">

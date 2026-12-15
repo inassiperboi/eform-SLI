@@ -16,7 +16,7 @@
             <a href="{{ route('hpp.approvals.history') }}" class="inline-flex items-center px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl transition">
                 Approval History
             </a>
-            @if(auth()->user()->canAccessHpp())
+            @if(auth()->user()->canCreateHpp())
                 <a href="{{ route('hpp.create') }}" class="inline-flex items-center px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-sm transition">
                     + Buat FORM HPP 1 Baru
                 </a>
@@ -102,14 +102,20 @@
                                 <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $badgeClass }}">{{ $doc->status }}</span>
                             </td>
                             <td class="px-4 py-3">
-                                <div class="font-medium text-slate-800">{{ $doc->creator?->name ?? '-' }}</div>
-                                <div class="text-[10px] text-slate-400">Update {{ $doc->updated_at?->diffForHumans() }}</div>
+                                <div class="font-medium text-slate-800">{{ $doc->displayOwnerName() }}</div>
+                                <div class="text-[10px] text-slate-500">
+                                    Terakhir diubah {{ ($doc->last_modified_at ?? $doc->updated_at)?->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') }}
+                                    @if($doc->last_modified_at || $doc->last_modified_by_name)
+                                        oleh <strong>{{ $doc->displayLastModifiedByFor(auth()->user()) }}</strong>
+                                    @endif
+                                </div>
                             </td>
                             <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                                 <a href="{{ route('hpp.show', $doc->id) }}" class="inline-flex px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg">Detail</a>
-                                @if($rev && $rev->isEditable() && (auth()->user()->canAccessHpp() || (int) $doc->created_by === (int) auth()->id()))
+                                @if($rev && $rev->isEditable() && $doc->canBeEditedBy(auth()->user()))
                                     <a href="{{ route('hpp.edit', $doc->id) }}" class="inline-flex px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold rounded-lg">Buka Editor PDF</a>
                                 @endif
+                                <a href="{{ route('hpp.versions.index', $doc->id) }}" class="inline-flex px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-lg">V{{ $doc->current_version_number ?: 1 }}</a>
                                 <a href="{{ route('hpp.pdf.download', $doc->id) }}" class="inline-flex px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white font-semibold rounded-lg">Download PDF</a>
                             </td>
                         </tr>

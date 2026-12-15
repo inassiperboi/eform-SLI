@@ -223,7 +223,7 @@
                                 <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                                 <span>Daftar FORM HPP 1</span>
                             </a>
-                            @if(auth()->user()->canAccessHpp())
+                            @if(auth()->user()->canCreateHpp())
                             <a href="{{ route('hpp.create') }}"
                                class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('hpp.create') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
                                 <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
@@ -245,6 +245,18 @@
                                 <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                 <span>Approval History HPP 1</span>
                             </a>
+                            @if(auth()->user()->canManageHppMasters())
+                            <a href="{{ route('hpp.master.items.index') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('hpp.master.items.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
+                                <span>Master Item HPP 1</span>
+                            </a>
+                            <a href="{{ route('hpp.master.units.index') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('hpp.master.units.*') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3"></path></svg>
+                                <span>Master Satuan HPP 1</span>
+                            </a>
+                            @endif
                         </div>
                     </div>
                     @endif

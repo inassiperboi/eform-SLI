@@ -6,9 +6,11 @@ use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Division;
 use App\Models\FormAttachment;
+use App\Models\FormMenu;
 use App\Models\FormSubmission;
 use App\Models\FormType;
 use App\Models\User;
+use App\Services\FormDelegationService;
 use App\Services\PdfService;
 use App\Services\SubmissionService;
 use Exception;
@@ -32,8 +34,11 @@ class SubmissionController extends Controller
         $search = $request->query('search');
         $formTypeId = $request->query('form_type_id');
 
-        $query = FormSubmission::with(['formType', 'currentApproval'])
-            ->where('user_id', $user->id);
+        $query = FormSubmission::with(['formType', 'currentApproval', 'representedEmployee'])
+            ->where(function ($q) use ($user): void {
+                $q->where('user_id', $user->id)
+                    ->orWhere('created_by_user_id', $user->id);
+            });
 
         if ($status === 'draft') {
             $query->where('status', FormSubmission::STATUS_DRAFT);
@@ -104,11 +109,31 @@ class SubmissionController extends Controller
 
         $user = Auth::user();
 
+        $formMenu = FormMenu::resolveForFormType($formType);
+        $delegationService = app(FormDelegationService::class);
+        $selectableEmployees = $delegationService->getSelectableEmployeesForMenu($user, $formMenu);
+
+        // Preserve unchanged represented employee when opening an existing draft even if grant changed later
+        if ($submission && $submission->represented_employee_id) {
+            $alreadyInList = $selectableEmployees->contains(fn (User $u): bool => (int) $u->id === (int) $submission->represented_employee_id);
+            if (!$alreadyInList) {
+                $existingRep = User::with(['position', 'division', 'department'])->find($submission->represented_employee_id);
+                if ($existingRep) {
+                    $selectableEmployees = $selectableEmployees->push($existingRep)->values();
+                }
+            }
+        }
+
+        $requestedRepId = request()->input('represented_employee_id', old('represented_employee_id', $submission?->represented_employee_id ?? $user->id));
+        $representedUser = $selectableEmployees->first(fn (User $u): bool => (int) $u->id === (int) $requestedRepId) ?? $user;
+        $representedUser->loadMissing(['position', 'division', 'department']);
+        $hasDelegationAccess = $selectableEmployees->count() > 1;
+
         // Load fields ordered
         $fields = $formType->fields()->where('is_visible', true)->orderBy('order_index')->get();
 
-        // Scope employee selector users to user's division
-        $divisionEmployees = User::where('division_id', $user->division_id)
+        // Scope employee selector users to represented employee's division
+        $divisionEmployees = User::where('division_id', $representedUser->division_id)
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
@@ -130,8 +155,8 @@ class SubmissionController extends Controller
         if ($formType->code === 'FPC') {
             $currentYear = (int) date('Y');
             $calendarService = app(\App\Services\WorkCalendarService::class);
-            $breakdown = $user->getAnnualLeaveBreakdown($currentYear, $submission?->id);
-            $nextYearBreakdown = $user->getAnnualLeaveBreakdown($currentYear + 1, $submission?->id);
+            $breakdown = $representedUser->getAnnualLeaveBreakdown($currentYear, $submission?->id);
+            $nextYearBreakdown = $representedUser->getAnnualLeaveBreakdown($currentYear + 1, $submission?->id);
 
             $remainingByYear = [
                 (string) $currentYear => $breakdown['remaining'],
@@ -148,7 +173,7 @@ class SubmissionController extends Controller
                 if ($isoExistingStart !== null) {
                     $existingYear = (int) substr($isoExistingStart, 0, 4);
                     if (!isset($remainingByYear[(string) $existingYear])) {
-                        $remainingByYear[(string) $existingYear] = $user->getRemainingAnnualLeaveDays($existingYear, $submission?->id);
+                        $remainingByYear[(string) $existingYear] = $representedUser->getRemainingAnnualLeaveDays($existingYear, $submission?->id);
                     }
                     if (!isset($calendarYears[(string) $existingYear])) {
                         $calendarYears[(string) $existingYear] = $calendarService->getClientCalculationPayload($existingYear);
@@ -197,12 +222,12 @@ class SubmissionController extends Controller
 
         // Prefill recipient name for SPPD if empty
         if ($formType->code === 'FSPPD' && !isset($existingValues['penerima_tugas_nama'])) {
-            $existingValues['penerima_tugas_nama'] = $user->name;
+            $existingValues['penerima_tugas_nama'] = $representedUser->name;
         }
 
-        // Prefill department radio for FPRD based on user's division/department
+        // Prefill department radio for FPRD based on represented user's division/department
         if ($formType->code === 'FPRD' && !isset($existingValues['departemen'])) {
-            $divDept = strtolower((string) (($user->division?->name ?? '') . ' ' . ($user->department?->name ?? '')));
+            $divDept = strtolower((string) (($representedUser->division?->name ?? '') . ' ' . ($representedUser->department?->name ?? '')));
             if (str_contains($divDept, 'pemasaran') || str_contains($divDept, 'marketing')) {
                 $existingValues['departemen'] = 'MKT';
             } elseif (str_contains($divDept, 'keuangan') || str_contains($divDept, 'fat') || str_contains($divDept, 'accounting')) {
@@ -226,7 +251,7 @@ class SubmissionController extends Controller
                 ->with(['position', 'division'])
                 ->orderBy('name')
                 ->get()
-                ->filter(fn (User $candidate): bool => $candidate->isBod() && $candidate->id !== $user->id)
+                ->filter(fn (User $candidate): bool => $candidate->isBod() && $candidate->id !== $representedUser->id)
                 ->values();
         }
 
@@ -241,6 +266,9 @@ class SubmissionController extends Controller
             'leaveStats',
             'izinCalendarYears',
             'bodUsers',
+            'selectableEmployees',
+            'hasDelegationAccess',
+            'representedUser',
             'user'
         ));
     }
@@ -256,8 +284,12 @@ class SubmissionController extends Controller
             $request->merge(['lampiran' => [$request->file('lampiran')]]);
         }
 
+        $formMenu = FormMenu::resolveForFormType($formType);
+        $hasDelegationAccess = app(FormDelegationService::class)->hasActiveDelegationForMenu(Auth::user(), $formMenu);
+
         $rules = [
             'submission_title' => $action === 'draft' ? ['nullable', 'string', 'max:255'] : ['required', 'string', 'max:255'],
+            'represented_employee_id' => $hasDelegationAccess ? ['required', 'integer', 'exists:users,id'] : ['nullable', 'integer', 'exists:users,id'],
             'lampiran' => ['nullable'],
             'lampiran.*' => ['nullable', 'file', 'max:2048', 'mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png'],
             'remove_attachments' => ['nullable', 'array'],
@@ -266,6 +298,7 @@ class SubmissionController extends Controller
 
         $messages = [
             'submission_title.required' => 'Judul / Perihal pengajuan wajib diisi.',
+            'represented_employee_id.required' => 'Field Atas Nama wajib dipilih sebelum menyimpan atau mengajukan dokumen.',
             'lampiran.*.max' => 'Ukuran setiap berkas lampiran tidak boleh melebihi 2MB.',
             'lampiran.*.mimes' => 'Format berkas lampiran harus berupa PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, atau PNG.',
         ];
@@ -321,6 +354,8 @@ class SubmissionController extends Controller
 
             return redirect()->route('submissions.show', $submission->id)
                 ->with('success', "Pengajuan berhasil disubmit dengan nomor dokumen: {$submission->document_number}. Proses persetujuan telah dimulai.");
+        } catch (\DomainException $e) {
+            return back()->withInput()->withErrors(['represented_employee_id' => $e->getMessage()])->with('error', $e->getMessage());
         } catch (Exception $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
@@ -340,8 +375,9 @@ class SubmissionController extends Controller
     {
         $user = Auth::user();
 
-        // Authorization check: User can view own submission, or verifiers/admins/HC recap viewers can view
-        if ($submission->user_id !== $user->id && !$user->isAdmin() && !$user->isVerifier() && !$user->canAccessEmployeeRecap()) {
+        // Authorization check: Represented owner, delegated creator, verifiers, admins, or HC recap viewers can view
+        $isParticipant = $submission->user_id === $user->id || ($submission->created_by_user_id !== null && $submission->created_by_user_id === $user->id);
+        if (!$isParticipant && !$user->isAdmin() && !$user->isVerifier() && !$user->canAccessEmployeeRecap()) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat dokumen ini.');
         }
 
@@ -351,10 +387,23 @@ class SubmissionController extends Controller
             'attachments',
             'approvals.user',
             'histories.user',
-            'currentApproval'
+            'currentApproval',
+            'createdByUser',
+            'representedEmployee.position',
+            'updatedByUser',
+            'delegation',
         ]);
 
-        return view('submissions.show', compact('submission', 'user'));
+        $auditLogs = $user->canViewDocumentAudit()
+            ? AuditLog::with('user')
+                ->where('auditable_type', FormSubmission::class)
+                ->where('auditable_id', $submission->id)
+                ->latest()
+                ->limit(50)
+                ->get()
+            : collect();
+
+        return view('submissions.show', compact('submission', 'user', 'auditLogs'));
     }
 
     public function destroy(FormSubmission $submission): RedirectResponse
@@ -397,8 +446,8 @@ class SubmissionController extends Controller
             abort(404, 'Berkas lampiran tidak ditemukan pada dokumen ini.');
         }
 
-        // Authorization: Submitter, Assigned Verifier / Verifier role, or Admin
-        $isSubmitter = $submission->user_id === $user->id;
+        // Authorization: Submitter / Represented employee, Delegated Creator, Assigned Verifier / Verifier role, or Admin
+        $isSubmitter = $submission->user_id === $user->id || ($submission->created_by_user_id !== null && $submission->created_by_user_id === $user->id);
         $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
         $isAdmin = $user->isAdmin();
         $canViewRecap = $user->canAccessEmployeeRecap();
@@ -431,7 +480,7 @@ class SubmissionController extends Controller
             abort(404, 'Berkas lampiran tidak ditemukan pada dokumen ini.');
         }
 
-        $isSubmitter = $submission->user_id === $user->id;
+        $isSubmitter = $submission->user_id === $user->id || ($submission->created_by_user_id !== null && $submission->created_by_user_id === $user->id);
         $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
         $isAdmin = $user->isAdmin();
         $isHcRecipient = $user->canAccessHcDocumentConfirmation();

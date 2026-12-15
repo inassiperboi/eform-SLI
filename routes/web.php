@@ -17,6 +17,7 @@ use App\Http\Controllers\FormBuilderController;
 use App\Http\Controllers\HcDocumentConfirmationController;
 use App\Http\Controllers\HppApprovalController;
 use App\Http\Controllers\HppDocumentController;
+use App\Http\Controllers\HppMasterDataController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PdfTemplateController;
 use App\Http\Controllers\ProfileController;
@@ -96,6 +97,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [EmployeeRecapController::class, 'index'])->name('index');
         Route::get('/{employee}', [EmployeeRecapController::class, 'show'])->name('show');
     });
+
+    // Dedicated Internal Audit Route (accessible by Admin and users with audit permission)
+    Route::get('/audit-dokumen', [AuditTrailController::class, 'index'])->name('audit.documents');
 
     // Administrator Routes
     Route::prefix('admin')->name('admin.')->group(function () {
@@ -188,15 +192,29 @@ Route::middleware('auth')->group(function () {
         Route::post('/settings', [MonitoringController::class, 'updateSettings'])->name('settings.update');
     });
 
-    // FORM HPP 1 Module (Divisi Bisnis & Authorized Signers)
+    // FORM HPP 1 Module (Divisi Bisnis, Contributors & Authorized Signers)
     Route::prefix('hpp')->name('hpp.')->group(function () {
         Route::get('/', [HppDocumentController::class, 'index'])->name('index');
         Route::get('/create', [HppDocumentController::class, 'create'])->name('create');
         Route::post('/', [HppDocumentController::class, 'store'])->name('store');
+        Route::post('/autosave', [HppDocumentController::class, 'autosave'])->name('autosave');
         Route::post('/projects', [HppDocumentController::class, 'storeProject'])->name('projects.store');
         Route::post('/shipping-conditions', [HppDocumentController::class, 'storeShippingCondition'])->name('shipping-conditions.store');
         Route::post('/calculate-preview', [HppDocumentController::class, 'calculatePreview'])->name('calculate-preview');
         Route::post('/live-pdf', [HppDocumentController::class, 'downloadLivePdf'])->name('live-pdf');
+
+        // Master Item & Master Satuan HPP 1
+        Route::prefix('master')->name('master.')->group(function () {
+            Route::get('/items', [HppMasterDataController::class, 'itemsIndex'])->name('items.index');
+            Route::post('/items', [HppMasterDataController::class, 'storeItem'])->name('items.store');
+            Route::put('/items/{item}', [HppMasterDataController::class, 'updateItem'])->name('items.update');
+            Route::post('/items/{item}/toggle', [HppMasterDataController::class, 'toggleItem'])->name('items.toggle');
+
+            Route::get('/units', [HppMasterDataController::class, 'unitsIndex'])->name('units.index');
+            Route::post('/units', [HppMasterDataController::class, 'storeUnit'])->name('units.store');
+            Route::put('/units/{unit}', [HppMasterDataController::class, 'updateUnit'])->name('units.update');
+            Route::post('/units/{unit}/toggle', [HppMasterDataController::class, 'toggleUnit'])->name('units.toggle');
+        });
 
         Route::get('/approvals/inbox', [HppApprovalController::class, 'inbox'])->name('approvals.inbox');
         Route::get('/approvals/history', [HppApprovalController::class, 'history'])->name('approvals.history');
@@ -205,6 +223,14 @@ Route::middleware('auth')->group(function () {
         Route::get('/{document}/edit', [HppDocumentController::class, 'edit'])->name('edit');
         Route::put('/{document}', [HppDocumentController::class, 'update'])->name('update');
         Route::delete('/{document}', [HppDocumentController::class, 'destroy'])->name('destroy');
+
+        Route::post('/{document}/contributors', [HppDocumentController::class, 'storeContributor'])->name('contributors.store');
+        Route::delete('/{document}/contributors/{contributor}', [HppDocumentController::class, 'destroyContributor'])->name('contributors.destroy');
+        Route::post('/{document}/heartbeat', [HppDocumentController::class, 'heartbeat'])->name('heartbeat');
+
+        Route::get('/{document}/versions', [HppDocumentController::class, 'versionsIndex'])->name('versions.index');
+        Route::get('/{document}/versions/{version}', [HppDocumentController::class, 'versionShow'])->name('versions.show');
+        Route::post('/{document}/versions/{version}/restore', [HppDocumentController::class, 'restoreVersion'])->name('versions.restore');
 
         Route::get('/{document}/preview', [HppDocumentController::class, 'preview'])->name('preview');
         Route::get('/{document}/pdf/preview', [HppDocumentController::class, 'streamPreviewPdf'])->name('pdf.preview');

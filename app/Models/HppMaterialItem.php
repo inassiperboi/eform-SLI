@@ -12,12 +12,17 @@ class HppMaterialItem extends Model
 
     protected $fillable = [
         'hpp_revision_id',
+        'hpp_item_id',
         'option_number',
         'item_name',
         'hpp_supplier_id',
         'supplier_name',
         'price',
         'unit',
+        'hpp1_unit',
+        'conversion_factor',
+        'conversion_quantity',
+        'hpp1_price',
         'price_condition',
         'so_destination',
         'sort_order',
@@ -29,8 +34,12 @@ class HppMaterialItem extends Model
     protected function casts(): array
     {
         return [
+            'hpp_item_id' => 'integer',
             'option_number' => 'integer',
             'price' => 'float',
+            'conversion_factor' => 'float',
+            'conversion_quantity' => 'float',
+            'hpp1_price' => 'float',
             'sort_order' => 'integer',
         ];
     }

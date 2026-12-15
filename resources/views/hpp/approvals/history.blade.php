@@ -51,7 +51,7 @@
                             </td>
                             <td class="px-4 py-3">
                                 <div class="font-bold text-slate-900">{{ $rev?->project_name }}</div>
-                                <div class="text-[11px] text-slate-500">Pembuat: {{ $doc->creator?->name ?? '-' }}</div>
+                                <div class="text-[11px] text-slate-500">Atas Nama: {{ $doc->displayOwnerName() }}</div>
                             </td>
                             <td class="px-4 py-3">
                                 <div>{{ $rev?->submitted_at?->format('d/m/Y H:i') ?? 'Belum diajukan' }}</div>
@@ -98,11 +98,17 @@
         <h2 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Log Aktivitas Persetujuan Terbaru</h2>
         <div class="space-y-2 text-xs">
             @forelse($recentLogs as $log)
+                @php
+                    $isSignerDecision = $log->hpp_signer_id !== null || in_array($log->action, ['approved', 'rejected', 'revision_requested'], true);
+                    $visibleActorName = ($isSignerDecision || auth()->user()->canViewDocumentAudit())
+                        ? $log->actor_name
+                        : ($log->document?->displayOwnerName() ?? '-');
+                @endphp
                 <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-2">
                     <div>
                         <span class="font-mono font-bold text-slate-900">{{ $log->revision?->document_number ?? '-' }}</span>
                         <span class="mx-1.5 px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold text-[10px] uppercase">{{ $log->action }}</span>
-                        <span class="font-semibold text-slate-800">{{ $log->actor_name }}</span>
+                        <span class="font-semibold text-slate-800">{{ $visibleActorName }}</span>
                         @if($log->signer_group)
                             <span class="text-slate-500">({{ ucfirst($log->signer_group) }})</span>
                         @endif

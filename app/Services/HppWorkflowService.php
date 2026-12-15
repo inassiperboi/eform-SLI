@@ -3,14 +3,17 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\FormMenu;
 use App\Models\HppApprovalHistory;
 use App\Models\HppCustomer;
 use App\Models\HppDocument;
+use App\Models\HppItem;
 use App\Models\HppProject;
 use App\Models\HppRevision;
 use App\Models\HppShippingCondition;
 use App\Models\HppSigner;
 use App\Models\HppSupplier;
+use App\Models\HppUnit;
 use App\Models\User;
 use Carbon\Carbon;
 use DomainException;
@@ -21,8 +24,12 @@ class HppWorkflowService
 {
     public function __construct(
         public HppCalculationService $calculationService,
-        public HppPdfService $pdfService
+        public HppPdfService $pdfService,
+        public ?FormDelegationService $delegationService = null,
+        public ?HppVersionHistoryService $versionService = null
     ) {
+        $this->delegationService = $this->delegationService ?? app(FormDelegationService::class);
+        $this->versionService = $this->versionService ?? app(HppVersionHistoryService::class);
     }
 
     /**
@@ -66,14 +73,36 @@ class HppWorkflowService
             $customer = $this->resolveOrCreateCustomer($payload, $user);
             $this->registerMasterSuppliersAndConditions($payload, $project, $user);
 
+            $menu = FormMenu::resolveForHpp1();
+            $resolved = $this->delegationService->resolveRepresentedEmployee(
+                actor: $user,
+                menu: $menu,
+                requestedEmployeeId: $payload['represented_employee_id'] ?? null
+            );
+            $representedUser = $resolved['represented_user'];
+
+            $resolvedItem = !empty($payload['hpp_item_id']) ? HppItem::find((int) $payload['hpp_item_id']) : null;
+            $resolvedUnit = !empty($payload['hpp_unit_id']) ? HppUnit::find((int) $payload['hpp_unit_id']) : null;
+            $itemName = trim((string) ($payload['item_name'] ?? $resolvedItem?->name ?? ''));
+            $unitLabel = trim((string) ($payload['unit'] ?? $resolvedUnit?->code ?? $resolvedItem?->standard_unit ?? 'sak')) ?: 'sak';
+
             $document = HppDocument::create([
                 'hpp_project_id' => $project->id,
                 'sequence_number' => $sequenceNumber,
                 'base_document_number' => $baseNumber,
                 'current_revision_number' => 0,
                 'status' => HppDocument::STATUS_DRAFT,
+                'version_lock' => 1,
+                'current_version_number' => 1,
                 'created_by' => $user->id,
+                'created_by_user_id' => $user->id,
+                'represented_employee_id' => $representedUser->id,
+                'delegation_id' => $resolved['delegation_id'],
                 'updated_by' => $user->id,
+                'last_modified_at' => now(),
+                'last_modified_by_name' => $user->name,
+                'editing_by_user_id' => $user->id,
+                'editing_heartbeat_at' => now(),
             ]);
 
             $revision = HppRevision::create([
@@ -81,15 +110,17 @@ class HppWorkflowService
                 'revision_number' => 0,
                 'document_number' => $baseNumber,
                 'status' => HppDocument::STATUS_DRAFT,
-                'document_date' => $payload['document_date'] ?? now()->toDateString(),
+                'document_date' => !empty($payload['document_date']) ? (string) $payload['document_date'] : now()->toDateString(),
                 'hpp_customer_id' => $customer?->id,
-                'customer_name' => trim((string) $payload['customer_name']),
-                'project_name' => trim((string) ($payload['project_name'] ?: $project->name)),
+                'customer_name' => trim((string) ($payload['customer_name'] ?? '')),
+                'project_name' => trim((string) (($payload['project_name'] ?? '') ?: $project->name)),
                 'project_location' => trim((string) ($payload['project_location'] ?? $project->default_location ?? '')),
                 'loading_origin' => trim((string) ($payload['loading_origin'] ?? $project->default_loading_origin ?? '')),
-                'item_name' => trim((string) $payload['item_name']),
+                'hpp_item_id' => $resolvedItem?->id,
+                'item_name' => $itemName,
                 'quantity' => isset($payload['quantity']) && $payload['quantity'] !== '' ? (float) $payload['quantity'] : null,
-                'unit' => trim((string) ($payload['unit'] ?? 'sak')) ?: 'sak',
+                'hpp_unit_id' => $resolvedUnit?->id,
+                'unit' => $unitLabel,
                 'header_note' => trim((string) ($payload['header_note'] ?? '')),
                 'logistics_section_label' => trim((string) ($payload['logistics_section_label'] ?? 'OPSI 1')) ?: 'OPSI 1',
                 'material_section_title' => trim((string) ($payload['material_section_title'] ?? 'B. DATA BARANG / MATERIAL')) ?: 'B. DATA BARANG / MATERIAL',
@@ -102,6 +133,10 @@ class HppWorkflowService
                 'approval_mode' => ($payload['approval_mode'] ?? 'sequential') === 'parallel' ? 'parallel' : 'sequential',
                 'revision_summary' => trim((string) ($payload['revision_summary'] ?? 'Dokumen awal')),
                 'created_by' => $user->id,
+                'created_by_user_id' => $user->id,
+                'updated_by_user_id' => $user->id,
+                'represented_employee_id' => $representedUser->id,
+                'delegation_id' => $resolved['delegation_id'],
             ]);
 
             $document->current_revision_id = $revision->id;
@@ -109,6 +144,14 @@ class HppWorkflowService
 
             $this->calculationService->syncRevisionItemsAndCalculations($revision, $payload);
             $this->syncSigners($revision, $payload['signers'] ?? []);
+
+            $this->versionService->recordVersionIfChanged(
+                document: $document,
+                revision: $revision->fresh(),
+                actor: $user,
+                actionType: 'created',
+                customSummary: 'Versi awal dokumen dibuat.'
+            );
 
             $this->recordHistory(
                 document: $document,
@@ -122,8 +165,16 @@ class HppWorkflowService
 
             AuditLog::log(
                 action: 'HPP1_CREATED',
-                notes: "Membuat dokumen HPP 1 {$revision->document_number}",
+                notes: "Membuat dokumen HPP 1 {$revision->document_number} atas nama {$representedUser->name}",
                 auditable: $document,
+                newValues: [
+                    'created_by_user_id' => $user->id,
+                    'created_by_name' => $user->name,
+                    'represented_employee_id' => $representedUser->id,
+                    'represented_employee_name' => $representedUser->name,
+                    'delegation_id' => $resolved['delegation_id'],
+                    'form_menu' => FormMenu::CODE_HPP1,
+                ],
                 documentNumber: $revision->document_number
             );
 
@@ -136,14 +187,33 @@ class HppWorkflowService
      *
      * @param array<string, mixed> $payload
      */
-    public function updateRevision(HppRevision $revision, User $user, array $payload): HppRevision
-    {
+    public function updateRevision(
+        HppRevision $revision,
+        User $user,
+        array $payload,
+        string $versionAction = 'updated',
+        ?string $versionSummary = null,
+        ?int $restoredFromVersionId = null
+    ): HppRevision {
         if ($revision->isLocked()) {
             throw new DomainException('Dokumen yang sudah diajukan atau disetujui tidak dapat diedit secara langsung. Gunakan fitur Amendment / Revisi.');
         }
 
-        return DB::transaction(function () use ($revision, $user, $payload): HppRevision {
+        return DB::transaction(function () use ($revision, $user, $payload, $versionAction, $versionSummary, $restoredFromVersionId): HppRevision {
             $document = $revision->document()->lockForUpdate()->firstOrFail();
+
+            if (
+                isset($payload['expected_version_lock'])
+                && (int) $payload['expected_version_lock'] > 0
+                && (int) $payload['expected_version_lock'] !== (int) $document->version_lock
+            ) {
+                $editorName = $document->last_modified_by_name ?: 'pengguna lain';
+
+                throw new DomainException(
+                    "Konflik versi terdeteksi: dokumen ini baru saja disimpan oleh {$editorName} (versi #{$document->version_lock}). Muat ulang halaman agar perubahan Anda tidak menimpa data terbaru."
+                );
+            }
+
             $project = $document->project;
 
             $customer = $this->resolveOrCreateCustomer($payload, $user);
@@ -154,17 +224,40 @@ class HppWorkflowService
                 ? HppDocument::STATUS_DRAFT
                 : $oldStatus;
 
+            $menu = FormMenu::resolveForHpp1();
+            $requestedRepId = $payload['represented_employee_id'] ?? $revision->represented_employee_id ?? $document->represented_employee_id;
+            $oldRepId = $revision->represented_employee_id ?? $document->represented_employee_id;
+
+            $resolved = $this->delegationService->resolveRepresentedEmployee(
+                actor: $user,
+                menu: $menu,
+                requestedEmployeeId: $requestedRepId,
+                existingHpp: $document
+            );
+            $representedUser = $resolved['represented_user'];
+
+            $resolvedItem = !empty($payload['hpp_item_id']) ? HppItem::find((int) $payload['hpp_item_id']) : null;
+            $resolvedUnit = !empty($payload['hpp_unit_id']) ? HppUnit::find((int) $payload['hpp_unit_id']) : null;
+            $itemName = trim((string) ($payload['item_name'] ?? $resolvedItem?->name ?? ''));
+            $unitLabel = trim((string) ($payload['unit'] ?? $resolvedUnit?->code ?? $resolvedItem?->standard_unit ?? 'sak')) ?: 'sak';
+
             $revision->update([
                 'status' => $newStatus,
-                'document_date' => $payload['document_date'] ?? $revision->document_date,
+                'document_date' => !empty($payload['document_date']) ? (string) $payload['document_date'] : $revision->document_date,
                 'hpp_customer_id' => $customer?->id ?? $revision->hpp_customer_id,
-                'customer_name' => trim((string) $payload['customer_name']),
-                'project_name' => trim((string) ($payload['project_name'] ?: $project->name)),
-                'project_location' => trim((string) ($payload['project_location'] ?? '')),
-                'loading_origin' => trim((string) ($payload['loading_origin'] ?? '')),
-                'item_name' => trim((string) $payload['item_name']),
+                'customer_name' => trim((string) ($payload['customer_name'] ?? '')),
+                'project_name' => trim((string) (($payload['project_name'] ?? '') ?: $project->name)),
+                'project_location' => array_key_exists('project_location', $payload)
+                    ? trim((string) ($payload['project_location'] ?? ''))
+                    : (string) ($revision->project_location ?? ''),
+                'loading_origin' => array_key_exists('loading_origin', $payload)
+                    ? trim((string) ($payload['loading_origin'] ?? ''))
+                    : (string) ($revision->loading_origin ?? ''),
+                'hpp_item_id' => $resolvedItem?->id ?? $revision->hpp_item_id,
+                'item_name' => $itemName,
                 'quantity' => isset($payload['quantity']) && $payload['quantity'] !== '' ? (float) $payload['quantity'] : null,
-                'unit' => trim((string) ($payload['unit'] ?? 'sak')) ?: 'sak',
+                'hpp_unit_id' => $resolvedUnit?->id ?? $revision->hpp_unit_id,
+                'unit' => $unitLabel,
                 'header_note' => trim((string) ($payload['header_note'] ?? '')),
                 'logistics_section_label' => trim((string) ($payload['logistics_section_label'] ?? 'OPSI 1')) ?: 'OPSI 1',
                 'material_section_title' => trim((string) ($payload['material_section_title'] ?? 'B. DATA BARANG / MATERIAL')) ?: 'B. DATA BARANG / MATERIAL',
@@ -176,32 +269,79 @@ class HppWorkflowService
                 'validity_note' => trim((string) ($payload['validity_note'] ?? 'Harga dapat berubah sewaktu-waktu')),
                 'approval_mode' => ($payload['approval_mode'] ?? 'sequential') === 'parallel' ? 'parallel' : 'sequential',
                 'revision_summary' => trim((string) ($payload['revision_summary'] ?? $revision->revision_summary ?? '')),
-            ]);
-
-            $document->update([
-                'status' => $newStatus,
-                'updated_by' => $user->id,
+                'updated_by_user_id' => $user->id,
+                'represented_employee_id' => $representedUser->id,
+                'delegation_id' => $resolved['delegation_id'],
             ]);
 
             $this->calculationService->syncRevisionItemsAndCalculations($revision, $payload);
             $this->syncSigners($revision, $payload['signers'] ?? []);
 
-            $this->recordHistory(
+            $recordedVersion = $this->versionService->recordVersionIfChanged(
                 document: $document,
-                revision: $revision,
-                user: $user,
-                action: 'updated',
-                fromStatus: $oldStatus,
-                toStatus: $newStatus,
-                notes: "Memperbarui data {$revision->document_number}."
+                revision: $revision->fresh(),
+                actor: $user,
+                actionType: $versionAction,
+                customSummary: $versionSummary,
+                restoredFromVersionId: $restoredFromVersionId
             );
 
-            AuditLog::log(
-                action: 'HPP1_UPDATED',
-                notes: "Memperbarui dokumen HPP 1 {$revision->document_number}",
-                auditable: $document,
-                documentNumber: $revision->document_number
-            );
+            $nextLock = $recordedVersion !== null || $versionAction !== 'autosaved'
+                ? ((int) $document->version_lock + 1)
+                : (int) $document->version_lock;
+
+            $document->update([
+                'status' => $newStatus,
+                'version_lock' => $nextLock,
+                'updated_by' => $user->id,
+                'represented_employee_id' => $representedUser->id,
+                'delegation_id' => $resolved['delegation_id'],
+                'last_modified_at' => now(),
+                'last_modified_by_name' => $user->name,
+                'editing_by_user_id' => $user->id,
+                'editing_heartbeat_at' => now(),
+            ]);
+
+            if ($oldRepId !== null && (int) $oldRepId !== (int) $representedUser->id) {
+                $oldRepUser = User::find($oldRepId);
+                AuditLog::log(
+                    action: 'HPP1_UPDATE_REPRESENTED_EMPLOYEE',
+                    notes: "Mengubah Atas Nama {$revision->document_number} dari " . ($oldRepUser?->name ?? ('User #' . $oldRepId)) . " ke {$representedUser->name}.",
+                    auditable: $document,
+                    oldValues: ['represented_employee_id' => $oldRepId, 'represented_employee_name' => $oldRepUser?->name],
+                    newValues: ['represented_employee_id' => $representedUser->id, 'represented_employee_name' => $representedUser->name],
+                    documentNumber: $revision->document_number
+                );
+            }
+
+            if ($versionAction !== 'autosaved' || $recordedVersion !== null) {
+                $this->recordHistory(
+                    document: $document,
+                    revision: $revision,
+                    user: $user,
+                    action: $versionAction === 'autosaved' ? 'autosaved' : ($versionAction === 'restored' ? 'restored' : 'updated'),
+                    fromStatus: $oldStatus,
+                    toStatus: $newStatus,
+                    notes: $versionSummary ?: "Memperbarui data {$revision->document_number}."
+                );
+
+                AuditLog::log(
+                    action: $versionAction === 'autosaved' ? 'HPP1_AUTOSAVED' : 'HPP1_UPDATED',
+                    notes: "Memperbarui dokumen HPP 1 {$revision->document_number} atas nama {$representedUser->name}",
+                    auditable: $document,
+                    newValues: [
+                        'created_by_user_id' => $document->created_by_user_id ?? $document->created_by,
+                        'updated_by_user_id' => $user->id,
+                        'updated_by_name' => $user->name,
+                        'represented_employee_id' => $representedUser->id,
+                        'represented_employee_name' => $representedUser->name,
+                        'delegation_id' => $resolved['delegation_id'],
+                        'form_menu' => FormMenu::CODE_HPP1,
+                        'version_number' => $document->current_version_number,
+                    ],
+                    documentNumber: $revision->document_number
+                );
+            }
 
             return $revision->fresh([
                 'document.project',
@@ -258,6 +398,19 @@ class HppWorkflowService
             throw new DomainException('Dokumen ini sudah diajukan atau telah selesai diproses.');
         }
 
+        if ($revision->document_date === null) {
+            throw new DomainException('Tanggal dokumen wajib diisi sebelum mengajukan tanda tangan.');
+        }
+        if (trim((string) $revision->customer_name) === '') {
+            throw new DomainException('Nama Customer wajib diisi sebelum mengajukan tanda tangan.');
+        }
+        if (trim((string) $revision->project_name) === '') {
+            throw new DomainException('Nama Proyek wajib diisi sebelum mengajukan tanda tangan.');
+        }
+        if (trim((string) $revision->item_name) === '') {
+            throw new DomainException('Nama Barang / Item wajib diisi sebelum mengajukan tanda tangan.');
+        }
+
         $signers = $revision->signers()->orderByRaw($this->signerGroupOrderSql())->orderBy('order_index')->orderBy('id')->get();
         if ($signers->isEmpty()) {
             throw new DomainException('Tambahkan minimal satu penandatangan pada kelompok Membuat, Mengetahui, atau Menyetujui sebelum mengajukan dokumen.');
@@ -287,7 +440,17 @@ class HppWorkflowService
             $document->update([
                 'status' => HppDocument::STATUS_WAITING_SIGNATURE,
                 'updated_by' => $user->id,
+                'last_modified_at' => now(),
+                'last_modified_by_name' => $user->name,
             ]);
+
+            $this->versionService->recordVersionIfChanged(
+                document: $document,
+                revision: $revision->fresh(),
+                actor: $user,
+                actionType: 'submitted',
+                customSummary: "Dokumen {$revision->document_number} diajukan untuk persetujuan tanda tangan."
+            );
 
             $this->notifyNextSigners($revision, $signers);
 
@@ -582,6 +745,10 @@ class HppWorkflowService
             $newRevision->archived_pdf_path = null;
             $newRevision->archived_pdf_hash = null;
             $newRevision->created_by = $user->id;
+            $newRevision->created_by_user_id = $user->id;
+            $newRevision->updated_by_user_id = $user->id;
+            $newRevision->represented_employee_id = $previous->represented_employee_id ?? $document->represented_employee_id ?? $user->id;
+            $newRevision->delegation_id = $previous->delegation_id ?? $document->delegation_id;
             $newRevision->save();
 
             foreach ($previous->logisticsItems as $item) {
@@ -646,8 +813,19 @@ class HppWorkflowService
                 'current_revision_number' => $nextRevisionNumber,
                 'current_revision_id' => $newRevision->id,
                 'status' => HppDocument::STATUS_DRAFT,
+                'version_lock' => (int) $document->version_lock + 1,
                 'updated_by' => $user->id,
+                'last_modified_at' => now(),
+                'last_modified_by_name' => $user->name,
             ]);
+
+            $this->versionService->recordVersionIfChanged(
+                document: $document,
+                revision: $newRevision->fresh(),
+                actor: $user,
+                actionType: 'amended',
+                customSummary: "Membuat Amendment resmi {$newRevision->document_number}."
+            );
 
             $this->recordHistory(
                 document: $document,
@@ -839,7 +1017,14 @@ class HppWorkflowService
             }
         }
 
-        $projectName = trim((string) ($payload['project_name'] ?? 'Proyek Umum'));
+        $projectName = trim((string) ($payload['project_name'] ?? ''));
+        if ($projectName === '') {
+            $fallback = HppProject::where('is_active', true)->orderBy('id')->lockForUpdate()->first();
+            if ($fallback) {
+                return $fallback;
+            }
+            $projectName = 'Proyek Umum SLI';
+        }
         $matched = HppProject::whereRaw('LOWER(name) = ?', [strtolower($projectName)])
             ->lockForUpdate()
             ->first();

@@ -27,8 +27,17 @@ class HppDocument extends Model
         'current_revision_number',
         'current_revision_id',
         'status',
+        'version_lock',
+        'current_version_number',
         'created_by',
+        'created_by_user_id',
+        'represented_employee_id',
+        'delegation_id',
         'updated_by',
+        'last_modified_at',
+        'last_modified_by_name',
+        'editing_by_user_id',
+        'editing_heartbeat_at',
     ];
 
     /**
@@ -40,6 +49,16 @@ class HppDocument extends Model
             'sequence_number' => 'integer',
             'current_revision_number' => 'integer',
             'current_revision_id' => 'integer',
+            'version_lock' => 'integer',
+            'current_version_number' => 'integer',
+            'created_by' => 'integer',
+            'created_by_user_id' => 'integer',
+            'represented_employee_id' => 'integer',
+            'delegation_id' => 'integer',
+            'updated_by' => 'integer',
+            'last_modified_at' => 'datetime',
+            'editing_by_user_id' => 'integer',
+            'editing_heartbeat_at' => 'datetime',
         ];
     }
 
@@ -63,9 +82,88 @@ class HppDocument extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    public function createdByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    public function representedEmployee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'represented_employee_id');
+    }
+
+    public function updatedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'updated_by');
+    }
+
+    public function delegation(): BelongsTo
+    {
+        return $this->belongsTo(FormDelegation::class, 'delegation_id');
+    }
+
+    /**
+     * Public/business-facing owner identity ("Atas Nama"), falling back to legacy creator when undelegated.
+     */
+    public function displayOwnerName(): string
+    {
+        return $this->representedEmployee?->name ?? $this->creator?->name ?? '-';
+    }
+
+    /**
+     * Last modifier label safe for business views (masks internal delegator unless viewer holds audit access).
+     */
+    public function displayLastModifiedByFor(?User $viewer = null): string
+    {
+        if ($viewer && $viewer->canViewDocumentAudit()) {
+            return (string) ($this->last_modified_by_name ?: $this->updatedByUser?->name ?: $this->creator?->name ?: 'User');
+        }
+
+        if (
+            $this->delegation_id !== null
+            && ((int) ($this->updated_by ?? $this->created_by_user_id) === (int) $this->created_by_user_id)
+        ) {
+            return $this->displayOwnerName();
+        }
+
+        return (string) ($this->last_modified_by_name ?: $this->displayOwnerName());
+    }
+
     public function approvalHistories(): HasMany
     {
         return $this->hasMany(HppApprovalHistory::class)->orderByDesc('created_at')->orderByDesc('id');
+    }
+
+    public function contributors(): HasMany
+    {
+        return $this->hasMany(HppDocumentContributor::class)->orderBy('id');
+    }
+
+    public function versions(): HasMany
+    {
+        return $this->hasMany(HppDocumentVersion::class)->orderByDesc('version_number');
+    }
+
+    public function editingByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'editing_by_user_id');
+    }
+
+    public function activeConcurrentEditor(?User $viewer = null): ?User
+    {
+        if (
+            !$this->editing_by_user_id
+            || !$this->editing_heartbeat_at
+            || $this->editing_heartbeat_at->lt(now()->subMinutes(3))
+        ) {
+            return null;
+        }
+
+        if ($viewer && (int) $this->editing_by_user_id === (int) $viewer->id) {
+            return null;
+        }
+
+        return $this->editingByUser;
     }
 
     /**
@@ -89,7 +187,15 @@ class HppDocument extends Model
             return true;
         }
 
-        if ((int) $this->created_by === (int) $user->id) {
+        if (
+            (int) $this->created_by === (int) $user->id
+            || ($this->created_by_user_id !== null && (int) $this->created_by_user_id === (int) $user->id)
+            || ($this->represented_employee_id !== null && (int) $this->represented_employee_id === (int) $user->id)
+        ) {
+            return true;
+        }
+
+        if ($this->contributors()->where('user_id', $user->id)->exists()) {
             return true;
         }
 
@@ -99,5 +205,35 @@ class HppDocument extends Model
                     ->orWhere('email', $user->email);
             })
             ->exists();
+    }
+
+    /**
+     * Determine whether the given user has editing privileges on this document.
+     */
+    public function canBeEditedBy(User $user): bool
+    {
+        if (
+            $user->canAccessHpp()
+            || (int) $this->created_by === (int) $user->id
+            || ($this->created_by_user_id !== null && (int) $this->created_by_user_id === (int) $user->id)
+        ) {
+            return true;
+        }
+
+        return $this->contributors()
+            ->where('user_id', $user->id)
+            ->where('role', HppDocumentContributor::ROLE_EDITOR)
+            ->exists();
+    }
+
+    /**
+     * Determine whether the given user may manage collaborators/contributors on this document.
+     */
+    public function canManageContributors(User $user): bool
+    {
+        return $user->isAdmin()
+            || $user->canAccessHpp()
+            || (int) $this->created_by === (int) $user->id
+            || ($this->created_by_user_id !== null && (int) $this->created_by_user_id === (int) $user->id);
     }
 }

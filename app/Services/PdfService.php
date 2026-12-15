@@ -644,12 +644,17 @@ class PdfService
                             $isTimeCol = (($repColTypes[$h] ?? '') === 'time' || FormSubmission::isTimeFieldOrName(null, (string) $h));
 
                             if ($isCurrencyCol) {
-                                $numVal = FormSubmission::parseNumericValue($cellVal);
-                                if ($h === $primaryCurrencyCol) {
-                                    $sumNominal += $numVal;
+                                $isEmptyOptionalCurrency = ($h === 'estimasi_harga' && ($cellVal === '' || $cellVal === null));
+                                if ($isEmptyOptionalCurrency) {
+                                    $tableHtml .= '<td style="border:1px solid #000; padding:4px 6px; font-size:10px; text-align:right; color:#64748b;">-</td>';
+                                } else {
+                                    $numVal = FormSubmission::parseNumericValue($cellVal);
+                                    if ($h === $primaryCurrencyCol) {
+                                        $sumNominal += $numVal;
+                                    }
+                                    $formattedCell = FormSubmission::formatCurrencyDisplay($numVal);
+                                    $tableHtml .= "<td style=\"border:1px solid #000; padding:4px 6px; font-size:10px; text-align:right; font-weight:bold; white-space:nowrap;\">{$formattedCell}</td>";
                                 }
-                                $formattedCell = FormSubmission::formatCurrencyDisplay($numVal);
-                                $tableHtml .= "<td style=\"border:1px solid #000; padding:4px 6px; font-size:10px; text-align:right; font-weight:bold; white-space:nowrap;\">{$formattedCell}</td>";
                             } elseif ($isDateCol && !empty($cellVal) && is_scalar($cellVal)) {
                                 $tableHtml .= "<td style=\"border:1px solid #000; padding:4px 6px; font-size:10px;\">" . htmlspecialchars(FormSubmission::formatDateDisplay((string) $cellVal, '-')) . "</td>";
                             } elseif ($isTimeCol && !empty($cellVal) && is_scalar($cellVal)) {
@@ -661,10 +666,13 @@ class PdfService
                         $tableHtml .= '</tr>';
                     }
 
-                    if ($hasNominal) {
-                        $totalLabel = $val->field_name === 'rincian_biaya'
-                            ? 'TOTAL BIAYA PELATIHAN'
-                            : 'TOTAL RINCIAN BIAYA';
+                    $showSummaryFooter = $hasNominal && ($primaryCurrencyCol !== 'estimasi_harga' || $sumNominal > 0);
+                    if ($showSummaryFooter) {
+                        $totalLabel = match ($val->field_name) {
+                            'rincian_biaya' => 'TOTAL BIAYA PELATIHAN',
+                            'daftar_barang' => 'TOTAL ESTIMASI HARGA',
+                            default => 'TOTAL RINCIAN BIAYA',
+                        };
                         $formattedSum = FormSubmission::formatCurrencyDisplay($sumNominal);
                         $terbilangStr = FormSubmission::terbilang($sumNominal);
 
@@ -949,11 +957,16 @@ class PdfService
                             $isTimeCol = (($repColTypes[$k] ?? '') === 'time' || FormSubmission::isTimeFieldOrName(null, (string) $k));
 
                             if ($isCurrencyCol) {
-                                $numVal = FormSubmission::parseNumericValue($cellVal);
-                                if ($k === $primaryCurrencyCol) {
-                                    $sumNominal += $numVal;
+                                $isEmptyOptionalCurrency = ($k === 'estimasi_harga' && ($cellVal === '' || $cellVal === null));
+                                if ($isEmptyOptionalCurrency) {
+                                    $displayVal .= '<td style="border:1px solid #cbd5e1; padding:4px 6px; font-size:10px; text-align:right; color:#64748b;">-</td>';
+                                } else {
+                                    $numVal = FormSubmission::parseNumericValue($cellVal);
+                                    if ($k === $primaryCurrencyCol) {
+                                        $sumNominal += $numVal;
+                                    }
+                                    $displayVal .= "<td style=\"border:1px solid #cbd5e1; padding:4px 6px; font-size:10px; text-align:right; font-weight:bold; white-space:nowrap;\">" . FormSubmission::formatCurrencyDisplay($numVal) . "</td>";
                                 }
-                                $displayVal .= "<td style=\"border:1px solid #cbd5e1; padding:4px 6px; font-size:10px; text-align:right; font-weight:bold; white-space:nowrap;\">" . FormSubmission::formatCurrencyDisplay($numVal) . "</td>";
                             } elseif ($isDateCol && !empty($cellVal) && is_scalar($cellVal)) {
                                 $displayVal .= "<td style=\"border:1px solid #cbd5e1; padding:4px 6px; font-size:10px;\">" . htmlspecialchars(FormSubmission::formatDateDisplay((string) $cellVal, '-')) . "</td>";
                             } elseif ($isTimeCol && !empty($cellVal) && is_scalar($cellVal)) {
@@ -964,9 +977,10 @@ class PdfService
                         }
                         $displayVal .= '</tr>';
                     }
-                    if ($hasNominal) {
+                    if ($hasNominal && ($primaryCurrencyCol !== 'estimasi_harga' || $sumNominal > 0)) {
+                        $summaryTitle = $val->field_name === 'daftar_barang' ? 'TOTAL ESTIMASI HARGA' : 'TOTAL BIAYA';
                         $displayVal .= '<tr style="background:#f8fafc;">';
-                        $displayVal .= '<td colspan="' . max(1, count($keys) - 1) . '" style="border:1px solid #cbd5e1; padding:4px 6px; font-size:10px; text-align:right; font-weight:bold;">TOTAL BIAYA</td>';
+                        $displayVal .= '<td colspan="' . max(1, count($keys) - 1) . '" style="border:1px solid #cbd5e1; padding:4px 6px; font-size:10px; text-align:right; font-weight:bold;">' . $summaryTitle . '</td>';
                         $displayVal .= '<td style="border:1px solid #cbd5e1; padding:4px 6px; font-size:10px; text-align:right; font-weight:bold; white-space:nowrap;">' . FormSubmission::formatCurrencyDisplay($sumNominal) . '</td>';
                         $displayVal .= '</tr>';
                         $displayVal .= '<tr style="background:#fbf9f5;">';

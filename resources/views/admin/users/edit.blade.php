@@ -186,6 +186,8 @@
                 </label>
             </div>
 
+            @include('admin.users._delegation_manager')
+
             <div class="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div>
                     @if($user->id !== auth()->id() && (!$user->isSuperAdmin() || auth()->user()->isSuperAdmin()))

@@ -34,34 +34,50 @@
             <input type="hidden" name="submission_id" value="{{ $submission->id }}">
         @endif
 
-        <!-- SECTION 1: Submitter Identity (Read-only snapshot from logged in user) -->
-        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs">
-            <div class="flex items-center space-x-2 border-b border-slate-200 pb-3 mb-4">
-                <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
-                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-800">Identitas Pengaju (Otomatis dari Akun Login)</h2>
+        <!-- SECTION 1: Submitter / Represented Employee Identity -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <div class="flex items-center space-x-2">
+                    <svg class="w-4 h-4 text-[#007c36]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-800">
+                        {{ $hasDelegationAccess ? 'Identitas Pegawai pada Dokumen (Atas Nama)' : 'Informasi Umum Pengajuan' }}
+                    </h2>
+                </div>
+                @if($hasDelegationAccess)
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 self-start sm:self-auto">
+                        Delegasi Pembuatan Form Aktif
+                    </span>
+                @endif
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                    <span class="text-[10px] text-slate-400 uppercase font-semibold block">Nama Pegawai</span>
-                    <span class="font-bold text-slate-800 text-sm">{{ $user->name }}</span>
+            @if($hasDelegationAccess)
+                <div class="p-4 rounded-xl bg-[#fbf9f5] border border-[#ded8cb] space-y-2">
+                    <label for="representedEmployeeSelect" class="block text-xs font-bold text-slate-800">
+                        Atas Nama <span class="text-rose-500">*</span>
+                    </label>
+                    <select name="represented_employee_id"
+                            id="representedEmployeeSelect"
+                            required
+                            onchange="const url = new URL(window.location.href); url.searchParams.set('represented_employee_id', this.value); window.location.href = url.toString();"
+                            class="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-300 rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#007c36]">
+                        @foreach($selectableEmployees as $empOption)
+                            <option value="{{ $empOption->id }}" {{ (int) $representedUser->id === (int) $empOption->id ? 'selected' : '' }}>
+                                {{ $empOption->name }} ({{ $empOption->employee_id ?? 'SLI-EMP-' . $empOption->id }}) &mdash; {{ $empOption->position?->name ?? 'Pegawai' }}
+                            </option>
+                        @endforeach
+                    </select>
+                    <p class="text-[11px] text-slate-500">
+                        Identitas dokumen, kuota cuti, dan jalur persetujuan akan mengikuti pegawai yang dipilih pada dropdown <strong>Atas Nama</strong> ini.
+                    </p>
+                    @error('represented_employee_id')
+                        <p class="text-[11px] font-semibold text-rose-600">{{ $message }}</p>
+                    @enderror
                 </div>
-                <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                    <span class="text-[10px] text-slate-400 uppercase font-semibold block">NIP / ID Karyawan</span>
-                    <span class="font-bold text-slate-800 font-mono">{{ $user->employee_id ?? 'SLI-EMP-' . $user->id }}</span>
-                </div>
-                <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                    <span class="text-[10px] text-slate-400 uppercase font-semibold block">Divisi & Departemen</span>
-                    <span class="font-bold text-slate-800 truncate block">{{ $user->division?->name ?? '-' }}</span>
-                    <span class="text-[10px] text-slate-500 truncate block">{{ $user->department?->name ?? 'Semua Departemen' }}</span>
-                </div>
-                <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                    <span class="text-[10px] text-slate-400 uppercase font-semibold block">Jabatan Pengaju</span>
-                    <span class="font-bold text-blue-700 block">{{ $user->position?->name ?? 'Staff' }}</span>
-                </div>
-            </div>
+            @else
+                <input type="hidden" name="represented_employee_id" value="{{ $representedUser->id }}">
+            @endif
 
-            <div class="mt-4">
+            <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Judul / Perihal Ringkas Pengajuan <span class="text-rose-500">*</span></label>
                 <input type="text" name="submission_title" required
                        value="{{ old('submission_title', $submission?->title ?? ($formType->name . ' - ' . date('d/m/Y'))) }}"

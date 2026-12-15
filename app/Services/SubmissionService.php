@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\FormApproval;
 use App\Models\FormAttachment;
 use App\Models\FormField;
+use App\Models\FormMenu;
 use App\Models\FormSubmission;
 use App\Models\FormSubmissionValue;
 use App\Models\FormType;
@@ -20,9 +21,11 @@ class SubmissionService
 {
     public function __construct(
         protected WorkflowResolutionService $workflowService,
-        protected ?WorkCalendarService $calendarService = null
+        protected ?WorkCalendarService $calendarService = null,
+        protected ?FormDelegationService $delegationService = null
     ) {
         $this->calendarService = $calendarService ?? app(WorkCalendarService::class);
+        $this->delegationService = $delegationService ?? app(FormDelegationService::class);
     }
 
     /**
@@ -70,31 +73,27 @@ class SubmissionService
 
             if ($submissionId) {
                 $submission = FormSubmission::where('id', $submissionId)
-                    ->where('user_id', $user->id)
+                    ->where(function ($q) use ($user): void {
+                        $q->where('user_id', $user->id)
+                            ->orWhere('created_by_user_id', $user->id);
+                    })
                     ->where('status', FormSubmission::STATUS_DRAFT)
                     ->lockForUpdate()
                     ->firstOrFail();
             } else {
                 $isNew = true;
                 $submission = new FormSubmission();
-                $submission->user_id = $user->id;
                 $submission->form_type_id = $formType->id;
                 $submission->form_version = $formType->version;
                 $submission->status = FormSubmission::STATUS_DRAFT;
+                $submission->created_by_user_id = $user->id;
             }
 
-            // Always snapshot submitter identity from active logged in user
-            $submission->submitter_name = $user->name;
-            $submission->submitter_employee_id = $user->employee_id ?? 'SLI-EMP-' . $user->id;
-            $submission->submitter_division_name = $user->division?->name;
-            $submission->submitter_division_id = $user->division_id;
-            $submission->submitter_department_name = $user->department?->name;
-            $submission->submitter_department_id = $user->department_id;
-            $submission->submitter_position_name = $user->position?->name;
-            $submission->submitter_position_id = $user->position_id;
-            $submission->submitter_email = $user->email;
-            $submission->title = $title ?: ($formType->name . ' - ' . date('d/m/Y H:i'));
+            $oldRepId = $submission->exists ? $submission->represented_employee_id : null;
+            $resolved = $this->applyRepresentedEmployeeSnapshot($submission, $user, $formType, $formData);
+            $representedUser = $resolved['represented_user'];
 
+            $submission->title = $title ?: ($formType->name . ' - ' . date('d/m/Y H:i'));
             $submission->save();
 
             // Save field values
@@ -103,10 +102,42 @@ class SubmissionService
             // Save attachments
             $this->saveAttachments($submission, $user, $uploadedFiles, $removeAttachmentIds);
 
+            if (!$isNew && $oldRepId !== null && (int) $oldRepId !== (int) $representedUser->id) {
+                $oldRepUser = User::find($oldRepId);
+                ApprovalHistory::create([
+                    'form_submission_id' => $submission->id,
+                    'user_id' => $user->id,
+                    'action' => 'UPDATE_REPRESENTED_EMPLOYEE',
+                    'step_order' => 0,
+                    'step_name' => 'Perubahan Identitas Atas Nama',
+                    'previous_status' => 'draft',
+                    'new_status' => 'draft',
+                    'comments' => 'Perubahan identitas Atas Nama dari ' . ($oldRepUser?->name ?? ('User #' . $oldRepId)) . ' menjadi ' . $representedUser->name . '.',
+                    'ip_address' => request()->ip(),
+                    'action_at' => now(),
+                ]);
+
+                AuditLog::log(
+                    action: 'UPDATE_REPRESENTED_EMPLOYEE',
+                    notes: "Mengubah Atas Nama draft #{$submission->id} ({$formType->code}).",
+                    auditable: $submission,
+                    oldValues: ['represented_employee_id' => $oldRepId, 'represented_employee_name' => $oldRepUser?->name],
+                    newValues: ['represented_employee_id' => $representedUser->id, 'represented_employee_name' => $representedUser->name]
+                );
+            }
+
             AuditLog::log(
                 action: $isNew ? 'CREATE_DRAFT' : 'UPDATE_DRAFT',
-                notes: "Pengguna menyimpan draft dokumen formulir {$formType->name}",
-                auditable: $submission
+                notes: ($isNew ? 'Menyimpan draft baru ' : 'Memperbarui draft ') . "formulir {$formType->name} atas nama {$representedUser->name}",
+                auditable: $submission,
+                newValues: [
+                    'created_by_user_id' => $submission->created_by_user_id ?? $user->id,
+                    'created_by_name' => $user->name,
+                    'represented_employee_id' => $representedUser->id,
+                    'represented_employee_name' => $representedUser->name,
+                    'delegation_id' => $resolved['delegation_id'],
+                    'form_menu' => $formType->code,
+                ]
             );
 
             return $submission;
@@ -130,7 +161,10 @@ class SubmissionService
 
             if ($submissionId) {
                 $submission = FormSubmission::where('id', $submissionId)
-                    ->where('user_id', $user->id)
+                    ->where(function ($q) use ($user): void {
+                        $q->where('user_id', $user->id)
+                            ->orWhere('created_by_user_id', $user->id);
+                    })
                     ->lockForUpdate()
                     ->firstOrFail();
 
@@ -139,10 +173,14 @@ class SubmissionService
                 }
             } else {
                 $submission = new FormSubmission();
-                $submission->user_id = $user->id;
                 $submission->form_type_id = $formType->id;
                 $submission->form_version = $formType->version;
+                $submission->created_by_user_id = $user->id;
             }
+
+            $oldRepId = $submission->exists ? $submission->represented_employee_id : null;
+            $resolved = $this->applyRepresentedEmployeeSnapshot($submission, $user, $formType, $formData);
+            $representedUser = $resolved['represented_user'];
 
             if (in_array($formType->code, ['FPC', 'FPI'], true)) {
                 $isoMulai = isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai'])
@@ -193,20 +231,11 @@ class SubmissionService
             // Generate unique official document number
             $documentNumber = $this->generateDocumentNumber($formType);
 
-            // Submitter snapshot
+            // Represented employee snapshot was already resolved above; attach submission metadata cleanly
             $submission->document_number = $documentNumber;
             $submission->status = FormSubmission::STATUS_WAITING_APPROVAL;
             $submission->submitted_by = $user->id;
             $submission->submitted_at = now();
-            $submission->submitter_name = $user->name;
-            $submission->submitter_employee_id = $user->employee_id ?? 'SLI-EMP-' . $user->id;
-            $submission->submitter_division_name = $user->division?->name;
-            $submission->submitter_division_id = $user->division_id;
-            $submission->submitter_department_name = $user->department?->name;
-            $submission->submitter_department_id = $user->department_id;
-            $submission->submitter_position_name = $user->position?->name;
-            $submission->submitter_position_id = $user->position_id;
-            $submission->submitter_email = $user->email;
             $submission->title = $title ?: ($formType->name . ' - ' . date('d/m/Y'));
             $submission->current_step_order = 1;
             $submission->approved_steps_count = 0;
@@ -219,11 +248,11 @@ class SubmissionService
             // Save attachments
             $this->saveAttachments($submission, $user, $uploadedFiles, $removeAttachmentIds);
 
-            // Resolve approval steps
+            // Resolve approval steps (always resolves based on represented employee on document)
             $steps = $this->workflowService->resolveWorkflowForSubmission($submission);
 
             if (empty($steps)) {
-                if ($user->skip_level2_approval && $user->skip_level3_approval) {
+                if ($representedUser->skip_level2_approval && $representedUser->skip_level3_approval) {
                     $submission->total_steps = 0;
                     $submission->current_step_order = 0;
                     $submission->approved_steps_count = 0;
@@ -249,8 +278,16 @@ class SubmissionService
 
                     AuditLog::log(
                         action: 'SUBMIT_DOCUMENT',
-                        notes: "Pengajuan dokumen #{$documentNumber} berhasil disubmit dan selesai otomatis (Approval Level 2 & 3 dilewati).",
-                        auditable: $submission
+                        notes: "Pengajuan dokumen #{$documentNumber} berhasil disubmit atas nama {$representedUser->name} dan selesai otomatis (Approval Level 2 & 3 dilewati).",
+                        auditable: $submission,
+                        newValues: [
+                            'created_by_user_id' => $submission->created_by_user_id ?? $user->id,
+                            'created_by_name' => $user->name,
+                            'represented_employee_id' => $representedUser->id,
+                            'represented_employee_name' => $representedUser->name,
+                            'delegation_id' => $resolved['delegation_id'],
+                            'form_menu' => $formType->code,
+                        ]
                     );
 
                     return $submission;
@@ -307,14 +344,82 @@ class SubmissionService
             }
 
             // Audit Log
+            if ($oldRepId !== null && (int) $oldRepId !== (int) $representedUser->id) {
+                $oldRepUser = User::find($oldRepId);
+                AuditLog::log(
+                    action: 'UPDATE_REPRESENTED_EMPLOYEE',
+                    notes: "Mengubah Atas Nama saat submit #{$documentNumber}.",
+                    auditable: $submission,
+                    oldValues: ['represented_employee_id' => $oldRepId, 'represented_employee_name' => $oldRepUser?->name],
+                    newValues: ['represented_employee_id' => $representedUser->id, 'represented_employee_name' => $representedUser->name],
+                    documentNumber: $documentNumber
+                );
+            }
+
             AuditLog::log(
                 action: 'SUBMIT_DOCUMENT',
-                notes: "Pengajuan dokumen #{$documentNumber} berhasil disubmit dengan total {$submission->total_steps} tahapan persetujuan.",
-                auditable: $submission
+                notes: "Pengajuan dokumen #{$documentNumber} berhasil disubmit atas nama {$representedUser->name} dengan total {$submission->total_steps} tahapan persetujuan.",
+                auditable: $submission,
+                newValues: [
+                    'created_by_user_id' => $submission->created_by_user_id ?? $user->id,
+                    'created_by_name' => $user->name,
+                    'represented_employee_id' => $representedUser->id,
+                    'represented_employee_name' => $representedUser->name,
+                    'delegation_id' => $resolved['delegation_id'],
+                    'form_menu' => $formType->code,
+                ],
+                documentNumber: $documentNumber
             );
 
             return $submission;
         });
+    }
+
+    /**
+     * Resolve authorized Represented Employee ("Atas Nama") and populate snapshot + audit fields cleanly.
+     *
+     * @return array{represented_user: User, delegation_id: ?int, is_delegated: bool}
+     */
+    protected function applyRepresentedEmployeeSnapshot(FormSubmission $submission, User $actor, FormType $formType, array $formData): array
+    {
+        $menu = FormMenu::resolveForFormType($formType);
+        $requestedRepId = $formData['represented_employee_id'] ?? ($submission->exists ? $submission->represented_employee_id : null);
+
+        $resolved = $this->delegationService->resolveRepresentedEmployee(
+            actor: $actor,
+            menu: $menu,
+            requestedEmployeeId: $requestedRepId,
+            existingSubmission: $submission->exists ? $submission : null
+        );
+
+        /** @var User $representedUser */
+        $representedUser = $resolved['represented_user'];
+
+        if (!$submission->created_by_user_id) {
+            $submission->created_by_user_id = $actor->id;
+        }
+
+        $submission->updated_by_user_id = $actor->id;
+        $submission->user_id = $representedUser->id;
+        $submission->represented_employee_id = $representedUser->id;
+        $submission->delegation_id = $resolved['delegation_id'];
+        $submission->setRelation('user', $representedUser);
+
+        $submission->submitter_name = $representedUser->name;
+        $submission->submitter_employee_id = $representedUser->employee_id ?? 'SLI-EMP-' . $representedUser->id;
+        $submission->submitter_division_name = $representedUser->division?->name;
+        $submission->submitter_division_id = $representedUser->division_id;
+        $submission->submitter_department_name = $representedUser->department?->name;
+        $submission->submitter_department_id = $representedUser->department_id;
+        $submission->submitter_position_name = $representedUser->position?->name;
+        $submission->submitter_position_id = $representedUser->position_id;
+        $submission->submitter_email = $representedUser->email;
+
+        return [
+            'represented_user' => $representedUser,
+            'delegation_id' => $resolved['delegation_id'],
+            'is_delegated' => $resolved['is_delegated'],
+        ];
     }
 
     /**

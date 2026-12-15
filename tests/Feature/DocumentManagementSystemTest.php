@@ -2465,4 +2465,70 @@ class DocumentManagementSystemTest extends TestCase
         $showRes->assertSee('Diterima & Selesai Diperiksa');
         $showRes->assertSee('Berkas cuti lengkap dan lampiran valid. Sudah diarsipkan HC.');
     }
+
+    public function test_fpb_has_optional_estimasi_harga_column_on_form_show_and_pdf(): void
+    {
+        $employee = User::where('username', 'inas.nz')->firstOrFail();
+        $fpb = FormType::where('code', 'FPB')->firstOrFail();
+
+        $this->actingAs($employee)->get(route('forms.apply', $fpb->id))
+            ->assertOk()
+            ->assertSee('Estimasi Harga (Opsional)')
+            ->assertDontSee('name="daftar_barang[\' + rIndex + \'][estimasi_harga]" required');
+
+        // 1. Submit FPB dengan kolom estimasi_harga dikosongkan
+        $this->actingAs($employee)->post(route('forms.submit', $fpb->id), [
+            'action' => 'submit',
+            'submission_title' => 'FPB Tanpa Estimasi Harga',
+            'keperluan' => 'Pengadaan perlengkapan gudang',
+            'tanggal_dibutuhkan' => '25/12/2026',
+            'prioritas' => 'sedang',
+            'lokasi_penyerahan' => 'Gudang Surabaya',
+            'daftar_barang' => [
+                [
+                    'nama_barang' => 'Lakban Bening',
+                    'jumlah' => 20,
+                    'satuan' => 'Roll',
+                    'spesifikasi' => '48mm',
+                    'estimasi_harga' => '',
+                ],
+            ],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $subBlank = FormSubmission::where('title', 'FPB Tanpa Estimasi Harga')->firstOrFail();
+        $pdfService = app(\App\Services\PdfService::class);
+        $htmlBlank = $pdfService->renderHtml($subBlank);
+        $this->assertStringNotContainsString('TOTAL ESTIMASI HARGA', $htmlBlank);
+        $this->assertNotEmpty(\Barryvdh\DomPDF\Facade\Pdf::loadHTML($htmlBlank)->output());
+
+        // 2. Submit FPB dengan kolom estimasi_harga diisi
+        $this->actingAs($employee)->post(route('forms.submit', $fpb->id), [
+            'action' => 'submit',
+            'submission_title' => 'FPB Dengan Estimasi Harga',
+            'keperluan' => 'Pengadaan rak & scanner',
+            'tanggal_dibutuhkan' => '26/12/2026',
+            'prioritas' => 'urgent',
+            'lokasi_penyerahan' => 'Gudang Maritim',
+            'daftar_barang' => [
+                [
+                    'nama_barang' => 'Barcode Scanner',
+                    'jumlah' => 2,
+                    'satuan' => 'Unit',
+                    'spesifikasi' => 'Honeywell 2D',
+                    'estimasi_harga' => '1500000',
+                ],
+            ],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $subFilled = FormSubmission::where('title', 'FPB Dengan Estimasi Harga')->firstOrFail();
+        $this->actingAs($employee)->get(route('submissions.show', $subFilled->id))
+            ->assertOk()
+            ->assertSee('TOTAL ESTIMASI HARGA')
+            ->assertSee('1.500.000');
+
+        $htmlFilled = $pdfService->renderHtml($subFilled);
+        $this->assertStringContainsString('TOTAL ESTIMASI HARGA', $htmlFilled);
+        $this->assertStringContainsString('Rp 1.500.000,00', $htmlFilled);
+        $this->assertNotEmpty(\Barryvdh\DomPDF\Facade\Pdf::loadHTML($htmlFilled)->output());
+    }
 }

@@ -3,7 +3,10 @@
 @section('content')
 @php
     $isEdit = $document !== null && $revision !== null;
+
     $initialPayload = [
+        'expected_version_lock' => (int) ($document?->version_lock ?? 1),
+        'represented_employee_id' => $selectedRepresentedId,
         'hpp_project_id' => $revision?->document?->hpp_project_id ?? $selectedProjectId ?? ($projects->first()?->id ?? ''),
         'document_date' => $revision?->document_date?->format('Y-m-d') ?? now()->toDateString(),
         'hpp_customer_id' => $revision?->hpp_customer_id ?? '',
@@ -11,8 +14,10 @@
         'project_name' => $revision?->project_name ?? ($projects->firstWhere('id', $selectedProjectId ?? $projects->first()?->id)?->name ?? ''),
         'project_location' => $revision?->project_location ?? ($projects->firstWhere('id', $selectedProjectId ?? $projects->first()?->id)?->default_location ?? ''),
         'loading_origin' => $revision?->loading_origin ?? ($projects->firstWhere('id', $selectedProjectId ?? $projects->first()?->id)?->default_loading_origin ?? ''),
+        'hpp_item_id' => $revision?->hpp_item_id ?? '',
         'item_name' => $revision?->item_name ?? '',
         'quantity' => $revision?->quantity ?? '',
+        'hpp_unit_id' => $revision?->hpp_unit_id ?? '',
         'unit' => $revision?->unit ?? 'sak',
         'header_note' => $revision?->header_note ?? '',
         'logistics_section_label' => $revision?->logistics_section_label ?? 'OPSI 1',
@@ -27,12 +32,16 @@
         'revision_summary' => $revision?->revision_summary ?? 'Dokumen awal',
         'logistics_items' => $revision
             ? $revision->logisticsItems->map(fn ($i) => [
+                'hpp_item_id' => $i->hpp_item_id ?? '',
                 'item_name' => $i->item_name,
                 'supplier_name' => $i->supplier_name ?? '',
+                'offer_month' => $i->offer_month ?: ($i->offer_date ? $i->offer_date->translatedFormat('F Y') : ''),
                 'offer_date' => $i->offer_date?->format('Y-m-d') ?? '',
                 'price' => (float) $i->price,
-                'price_unit' => $i->price_unit ?? '/ctn',
+                'price_unit' => $i->price_unit ?? 'CTN',
                 'qty_factor' => (float) ($i->qty_factor ?: 1),
+                'conversion_quantity' => (float) ($i->conversion_quantity ?: 1),
+                'hpp1_unit' => $i->hpp1_unit ?? ($revision->unit ?? 'sak'),
                 'price_condition' => $i->price_condition ?? '',
                 'tax_inclusion' => $i->tax_inclusion ?? '',
                 'additional_note' => $i->additional_note ?? '',
@@ -40,11 +49,15 @@
             : [],
         'material_items' => $revision
             ? $revision->materialItems->map(fn ($m) => [
+                'hpp_item_id' => $m->hpp_item_id ?? '',
                 'option_number' => (int) $m->option_number,
                 'item_name' => $m->item_name,
                 'supplier_name' => $m->supplier_name ?? '',
                 'price' => (float) $m->price,
                 'unit' => $m->unit ?? 'sak',
+                'hpp1_unit' => $m->hpp1_unit ?? ($m->unit ?? 'sak'),
+                'conversion_factor' => (float) ($m->conversion_factor ?: 1),
+                'conversion_quantity' => (float) ($m->conversion_quantity ?: 1),
                 'price_condition' => $m->price_condition ?? '',
                 'so_destination' => $m->so_destination ?? '',
             ])->values()->all()
@@ -87,11 +100,36 @@
                 'email' => $s->email ?? '',
             ])->values()->all()
             : [
-                ['signer_group' => 'membuat', 'order_index' => 1, 'user_id' => auth()->id(), 'name' => auth()->user()->name, 'position' => auth()->user()->position?->name ?? 'Pembuat', 'email' => auth()->user()->email],
+                $hasDelegationAccess
+                    ? ['signer_group' => 'membuat', 'order_index' => 1, 'user_id' => null, 'name' => '', 'position' => '', 'email' => '']
+                    : ['signer_group' => 'membuat', 'order_index' => 1, 'user_id' => auth()->id(), 'name' => auth()->user()->name, 'position' => auth()->user()->position?->name ?? 'Pembuat', 'email' => auth()->user()->email],
                 ['signer_group' => 'mengetahui', 'order_index' => 1, 'user_id' => null, 'name' => '', 'position' => '', 'email' => ''],
                 ['signer_group' => 'menyetujui', 'order_index' => 1, 'user_id' => null, 'name' => '', 'position' => '', 'email' => ''],
             ],
     ];
+
+    if (old('payload_json')) {
+        $restoredOld = json_decode((string) old('payload_json'), true);
+        if (is_array($restoredOld)) {
+            $initialPayload = array_merge($initialPayload, $restoredOld);
+        }
+    }
+
+    $masterItemsMeta = $masterItems->map(fn ($item) => [
+        'id' => $item->id,
+        'code' => $item->code,
+        'name' => $item->name,
+        'category' => $item->category ?? '',
+        'default_unit_id' => $item->default_unit_id,
+        'standard_unit' => $item->standard_unit ?? ($item->defaultUnit?->code ?? 'sak'),
+        'is_active' => (bool) $item->is_active,
+    ])->values();
+
+    $masterUnitsMeta = $masterUnits->map(fn ($u) => [
+        'id' => $u->id,
+        'code' => $u->code,
+        'name' => $u->name,
+    ])->values();
 
     $projectsMeta = $projects->map(fn ($p) => [
         'id' => $p->id,
@@ -111,43 +149,90 @@
         'FOB',
     ];
     $logoAsset = file_exists(public_path('images/logo-sli.png')) ? asset('images/logo-sli.png') : null;
+    $lastModifiedInitialText = $document && $document->last_modified_at
+        ? 'Terakhir diubah ' . $document->last_modified_at->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') . ' oleh ' . $document->displayLastModifiedByFor(auth()->user())
+        : '';
 @endphp
 
 <div x-data="hppLiveEditor()" x-init="init()" class="space-y-4 pb-16">
     <!-- Top Master Project & Action Toolbar -->
-    <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-        <div class="flex flex-col md:flex-row md:items-center gap-3 flex-1">
-            <a href="{{ route('hpp.index') }}" class="text-xs font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap">&larr; Daftar HPP 1</a>
-            <div class="h-4 w-px bg-slate-200 hidden md:block"></div>
-            <div class="flex flex-wrap items-center gap-2 flex-1 text-xs">
-                <label class="font-bold text-slate-700 whitespace-nowrap">Proyek Master (Sequence Nomor) <span class="text-rose-600">*</span></label>
-                <select x-model="form.hpp_project_id" @change="onProjectChange()" {{ $isEdit ? 'disabled' : '' }}
-                        class="min-w-[240px] max-w-sm px-3 py-1.5 border border-slate-300 rounded-xl bg-white disabled:bg-slate-100 font-semibold text-slate-800 focus:ring-2 focus:ring-[#007c36]">
-                    <option value="">-- Pilih Proyek Master --</option>
-                    <template x-for="p in projects" :key="p.id">
-                        <option :value="p.id" x-text="p.code + ' - ' + p.name + ' (Seq #' + String(p.next_sequence || 1).padStart(3, '0') + ')'"></option>
+    <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-2.5">
+        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+            <div class="flex flex-col md:flex-row md:items-center gap-3 flex-1">
+                <a href="{{ route('hpp.index') }}" class="text-xs font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap">&larr; Daftar HPP 1</a>
+                <div class="h-4 w-px bg-slate-200 hidden md:block"></div>
+                <div class="flex flex-wrap items-center gap-2 flex-1 text-xs">
+                    <label class="font-bold text-slate-700 whitespace-nowrap">Proyek Master (Sequence Nomor) <span class="text-rose-600">*</span></label>
+                    <select x-model="form.hpp_project_id" @change="onProjectChange()" :disabled="Boolean(documentId)"
+                            class="min-w-[230px] max-w-sm px-3 py-1.5 border border-slate-300 rounded-xl bg-white disabled:bg-slate-100 font-semibold text-slate-800 focus:ring-2 focus:ring-[#007c36]">
+                        <option value="">-- Pilih Proyek Master --</option>
+                        <template x-for="p in projects" :key="p.id">
+                            <option :value="p.id" x-text="p.code + ' - ' + p.name + ' (Seq #' + String(p.next_sequence || 1).padStart(3, '0') + ')'"></option>
+                        </template>
+                    </select>
+                    <template x-if="!documentId">
+                        <button type="button" @click="showProjectModal = true" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl">
+                            + Proyek Baru
+                        </button>
                     </template>
-                </select>
-                @if(!$isEdit)
-                    <button type="button" @click="showProjectModal = true" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl">
-                        + Proyek Baru
-                    </button>
-                @endif
-                <span x-show="autosaveStatus" x-text="autosaveStatus" class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold"></span>
+                    @if($hasDelegationAccess)
+                        <div class="flex items-center gap-1.5 pl-1">
+                            <label class="font-bold text-indigo-800 whitespace-nowrap">Atas Nama <span class="text-rose-600">*</span></label>
+                            <select x-model="form.represented_employee_id" :required="afterSaveAction === 'submit'"
+                                    class="min-w-[200px] max-w-xs px-3 py-1.5 border border-indigo-300 rounded-xl bg-indigo-50/40 font-semibold text-slate-900 focus:ring-2 focus:ring-[#007c36]">
+                                @foreach($selectableEmployees as $empOpt)
+                                    <option value="{{ $empOpt->id }}">
+                                        {{ $empOpt->name }} ({{ $empOpt->employee_id ?? 'SLI-EMP-' . $empOpt->id }}) &mdash; {{ $empOpt->position?->name ?? 'Pegawai' }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <a x-show="versionsUrl" x-cloak :href="versionsUrl" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition">
+                    Riwayat Versi (V<span x-text="currentVersionNumber"></span>)
+                </a>
+                <button type="button" @click="submitAction('draft')" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition">
+                    Simpan Draft
+                </button>
+                <button type="button" @click="downloadLivePdf()" class="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-xl transition">
+                    Download PDF
+                </button>
+                <button type="button" @click="openSubmitConfirm()" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md transition">
+                    Ajukan Tanda Tangan &rarr;
+                </button>
             </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-            <button type="button" @click="submitAction('draft')" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition">
-                Simpan Draft
-            </button>
-            <button type="button" @click="downloadLivePdf()" class="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-xl transition">
-                Download PDF
-            </button>
-            <button type="button" @click="openSubmitConfirm()" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md transition">
-                Ajukan Tanda Tangan &rarr;
-            </button>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+            <div class="flex flex-wrap items-center gap-2">
+                <span x-show="autosaveStatus"
+                      :class="{
+                          'bg-emerald-50 text-emerald-700 border-emerald-200': autosaveState === 'saved',
+                          'bg-amber-50 text-amber-800 border-amber-200': autosaveState === 'saving' || autosaveState === 'offline',
+                          'bg-rose-50 text-rose-700 border-rose-200': autosaveState === 'error'
+                      }"
+                      class="px-2.5 py-0.5 rounded-lg border font-semibold"
+                      x-text="autosaveStatus"></span>
+                <span x-show="lastModifiedText" x-text="lastModifiedText" class="text-slate-500 font-medium"></span>
+            </div>
+            <div x-show="concurrentEditorName" x-cloak class="px-2.5 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold">
+                <span x-text="concurrentEditorName"></span> sedang aktif membuka dokumen ini
+            </div>
         </div>
+    </div>
+
+    <div x-show="versionConflictMessage" x-cloak class="max-w-[1140px] mx-auto p-4 bg-rose-50 border border-rose-300 rounded-2xl text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <div class="font-bold">Konflik Perubahan Terdeteksi</div>
+            <p x-text="versionConflictMessage"></p>
+        </div>
+        <button type="button" @click="window.location.reload()" class="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-xl">
+            Muat Ulang Versi Terbaru
+        </button>
     </div>
 
     @if ($errors->any())
@@ -170,11 +255,9 @@
     </form>
 
     <!-- Main Form Wrapping the Live A4 Document Sheet -->
-    <form x-ref="mainForm" method="POST" action="{{ $isEdit ? route('hpp.update', $document->id) : route('hpp.store') }}" @submit="prepareSubmit">
+    <form x-ref="mainForm" method="POST" :action="updateUrl || storeUrl" @submit="prepareSubmit">
         @csrf
-        @if($isEdit)
-            @method('PUT')
-        @endif
+        <input type="hidden" name="_method" :value="documentId ? 'PUT' : 'POST'">
         <input type="hidden" name="payload_json" x-model="serializedPayload">
         <input type="hidden" name="after_save" x-model="afterSaveAction">
 
@@ -203,7 +286,7 @@
                             </div>
                             <div class="flex items-center justify-between gap-2">
                                 <span class="font-bold">TANGGAL :</span>
-                                <input type="date" x-model="form.document_date" required
+                                <input type="date" x-model="form.document_date" :required="afterSaveAction === 'submit'"
                                        class="border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none bg-transparent text-right font-semibold py-0 px-1 text-[11px]">
                             </div>
                             <div class="flex items-center justify-between gap-2">
@@ -223,7 +306,7 @@
                                 <td class="bg-amber-100/90 px-1.5 py-0.5 border border-amber-200/80">
                                     <div class="flex items-center gap-1">
                                         <span class="font-bold">:</span>
-                                        <input type="text" list="customerSuggestions" x-model="form.customer_name" required placeholder="Ketik nama customer..."
+                                        <input type="text" list="customerSuggestions" x-model="form.customer_name" :required="afterSaveAction === 'submit'" placeholder="Ketik nama customer..."
                                                class="w-full bg-transparent border-0 focus:outline-none font-bold px-1 py-0.5">
                                     </div>
                                 </td>
@@ -233,7 +316,7 @@
                                 <td class="bg-amber-100/90 px-1.5 py-0.5 border border-amber-200/80">
                                     <div class="flex items-center gap-1">
                                         <span class="font-bold">:</span>
-                                        <input type="text" x-model="form.project_name" required placeholder="Nama proyek..."
+                                        <input type="text" x-model="form.project_name" :required="afterSaveAction === 'submit'" placeholder="Nama proyek..."
                                                class="w-full bg-transparent border-0 focus:outline-none font-bold px-1 py-0.5">
                                     </div>
                                 </td>
@@ -249,17 +332,49 @@
                                 </td>
                             </tr>
                             <tr>
-                                <td class="font-bold py-0.5 pr-2">Nama Barang &amp; QTY <span class="text-rose-600">*</span></td>
+                                <td class="font-bold py-0.5 pr-2 align-top">Nama Barang &amp; QTY <span class="text-rose-600">*</span></td>
                                 <td class="px-1.5 py-0.5">
-                                    <div class="flex items-center gap-1.5">
+                                    <div class="flex flex-wrap items-center gap-1.5 relative">
                                         <span>:</span>
-                                        <input type="text" x-model="form.item_name" required placeholder="Nama barang / komoditas..."
-                                               class="flex-1 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none font-semibold px-1 py-0.5">
+                                        <div class="flex-1 min-w-[190px] relative" @click.away="showHeaderItemDropdown = false">
+                                            <input type="text"
+                                                   x-model="form.item_name"
+                                                   @focus="showHeaderItemDropdown = true"
+                                                   @input="form.hpp_item_id = ''; showHeaderItemDropdown = true"
+                                                   :required="afterSaveAction === 'submit'"
+                                                   placeholder="Cari atau pilih Master Item..."
+                                                   class="w-full bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none font-semibold px-1 py-0.5">
+                                            <div x-show="showHeaderItemDropdown && filteredMasterItems(form.item_name).length > 0" x-cloak
+                                                 class="absolute left-0 right-0 top-full mt-0.5 bg-white border border-slate-300 rounded-lg shadow-xl max-h-44 overflow-y-auto z-40 text-[10.5px]">
+                                                <template x-for="mi in filteredMasterItems(form.item_name)" :key="mi.id">
+                                                    <button type="button" @click="selectHeaderMasterItem(mi)"
+                                                            class="w-full text-left px-2.5 py-1.5 hover:bg-emerald-50 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2">
+                                                        <span>
+                                                            <span class="font-mono text-[9.5px] text-slate-500" x-text="mi.code"></span>
+                                                            <strong class="text-slate-900" x-text="mi.name"></strong>
+                                                        </span>
+                                                        <span class="text-[9.5px] text-emerald-700 font-semibold" x-text="mi.standard_unit"></span>
+                                                    </button>
+                                                </template>
+                                            </div>
+                                        </div>
+                                        @if(auth()->user()->canManageHppMasters())
+                                            <button type="button" @click="openQuickItemModal('header', null)" title="Tambah ke Master Item"
+                                                    class="px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[9px] font-bold">
+                                                +Item
+                                            </button>
+                                        @endif
                                         <span class="text-slate-400">QTY:</span>
                                         <input type="number" step="any" min="0" x-model.number="form.quantity" placeholder="0"
-                                               class="w-20 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none text-right font-mono px-1 py-0.5">
-                                        <input type="text" x-model="form.unit" placeholder="sak"
-                                               class="w-16 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none px-1 py-0.5">
+                                               class="w-16 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none text-right font-mono px-1 py-0.5">
+                                        <input type="text" list="unitSuggestions" x-model="form.unit" @input="syncHeaderUnitId()" placeholder="sak"
+                                               class="w-16 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none px-1 py-0.5 uppercase font-semibold">
+                                        @if(auth()->user()->canManageHppMasters())
+                                            <button type="button" @click="showUnitModal = true" title="Tambah Master Satuan"
+                                                    class="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded text-[9px] font-bold">
+                                                +Sat
+                                            </button>
+                                        @endif
                                     </div>
                                 </td>
                             </tr>
@@ -311,15 +426,15 @@
                 <table class="w-full border-collapse border border-slate-800 text-[10.5px] mb-2">
                     <thead>
                         <tr class="bg-slate-100 font-bold text-center">
-                            <th class="border border-slate-700 px-1.5 py-1 w-[17%]">Nama Item</th>
+                            <th class="border border-slate-700 px-1.5 py-1 w-[15%]">Nama Item</th>
                             <th class="border border-slate-700 px-1 py-1 w-[4%]">op.</th>
                             <th class="border border-slate-700 px-1.5 py-1 w-[10%]">Nama Supplier</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[9%]">TGL Penawaran</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[14%]">Harga &amp; Pengali</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[11%]">HPP 1</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[10%]">Kondisi harga</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[10%]">Inc. PPN/PPH</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[10%]">Ket. Tambahan</th>
+                            <th class="border border-slate-700 px-1 py-1 w-[10%]">Bulan Penawaran</th>
+                            <th class="border border-slate-700 px-1.5 py-1 w-[19%]">Harga Vendor &amp; Konversi</th>
+                            <th class="border border-slate-700 px-1.5 py-1 w-[12%]">HPP 1 &amp; Satuan Akhir</th>
+                            <th class="border border-slate-700 px-1.5 py-1 w-[9%]">Kondisi harga</th>
+                            <th class="border border-slate-700 px-1.5 py-1 w-[8%]">Inc. PPN/PPH</th>
+                            <th class="border border-slate-700 px-1.5 py-1 w-[8%]">Ket. Tambahan</th>
                             <th class="border border-slate-700 px-1 py-1 w-[5%] bg-slate-200 text-[9px]">Aksi</th>
                         </tr>
                     </thead>
@@ -327,7 +442,7 @@
                         <template x-for="(row, idx) in form.logistics_items" :key="idx">
                             <tr class="hover:bg-amber-50/30">
                                 <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" x-model="row.item_name" placeholder="Nama item..."
+                                    <input type="text" list="masterItemSuggestions" x-model="row.item_name" @change="matchLogisticsMasterItem(row)" placeholder="Pilih / ketik item..."
                                            class="w-full bg-transparent border-0 focus:outline-none px-0.5 py-0.5">
                                 </td>
                                 <td class="border border-slate-700 px-1 py-0.5 text-center font-bold" x-text="idx + 1"></td>
@@ -336,20 +451,31 @@
                                            class="w-full bg-transparent border-0 focus:outline-none text-center px-0.5 py-0.5">
                                 </td>
                                 <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="date" x-model="row.offer_date"
-                                           class="w-full bg-transparent border-0 focus:outline-none text-[10px] py-0.5">
+                                    <input type="text" x-model="row.offer_month" placeholder="Desember 2026"
+                                           class="w-full bg-transparent border-0 focus:outline-none text-[10px] py-0.5 text-center">
                                 </td>
                                 <td class="border border-slate-700 px-1 py-0.5">
-                                    <div class="flex items-center gap-1">
-                                        <input type="number" step="any" min="0" x-model.number="row.price"
+                                    <div class="flex flex-wrap items-center gap-1">
+                                        <input type="number" step="any" min="0" x-model.number="row.price" title="Harga dari vendor"
                                                class="w-20 bg-transparent border-0 border-b border-dashed border-slate-300 focus:outline-none text-right font-mono py-0.5">
-                                        <input type="text" x-model="row.price_unit" class="w-10 bg-transparent border-0 focus:outline-none text-[10px] text-slate-600">
-                                        <span class="text-[9px] text-slate-400">&times;</span>
+                                        <input type="text" list="unitSuggestions" x-model="row.price_unit" title="Satuan harga vendor" placeholder="CTN"
+                                               class="w-11 bg-transparent border-0 border-b border-dashed border-slate-200 focus:outline-none text-[10px] text-slate-700 text-center uppercase">
+                                        <span class="text-[9px] text-slate-400" title="Pengali">&times;</span>
                                         <input type="number" step="any" min="0.0001" x-model.number="row.qty_factor" title="Faktor Pengali"
-                                               class="w-9 bg-transparent border-0 border-b border-dashed border-slate-300 focus:outline-none text-center font-mono text-[10px]">
+                                               class="w-8 bg-transparent border-0 border-b border-dashed border-slate-300 focus:outline-none text-center font-mono text-[10px]">
+                                        <span class="text-[9px] text-slate-400" title="Pembagi konversi ke satuan HPP 1">&divide;</span>
+                                        <input type="number" step="any" min="0.0001" x-model.number="row.conversion_quantity" title="Kuantitas Konversi (mis. isi per CTN)"
+                                               class="w-8 bg-transparent border-0 border-b border-dashed border-slate-300 focus:outline-none text-center font-mono text-[10px]">
                                     </div>
                                 </td>
-                                <td class="border border-slate-700 px-1.5 py-0.5 text-right font-bold font-mono bg-emerald-50/40" x-text="formatNum(logisticsRowTotal(row))"></td>
+                                <td class="border border-slate-700 px-1 py-0.5 bg-emerald-50/40">
+                                    <div class="flex items-center justify-end gap-1">
+                                        <span class="font-bold font-mono text-right" x-text="formatNum(logisticsRowTotal(row))"></span>
+                                        <span class="text-[9px] text-slate-400">/</span>
+                                        <input type="text" list="unitSuggestions" x-model="row.hpp1_unit" title="Satuan akhir HPP 1" placeholder="sak"
+                                               class="w-10 bg-transparent border-0 border-b border-dashed border-emerald-300 focus:outline-none text-[9.5px] font-bold text-emerald-900 text-center uppercase">
+                                    </div>
+                                </td>
                                 <td class="border border-slate-700 px-1 py-0.5">
                                     <input type="text" x-model="row.price_condition" placeholder="Kondisi"
                                            class="w-full bg-transparent border-0 focus:outline-none text-center px-0.5 py-0.5">
@@ -442,13 +568,14 @@
                 <table class="w-full border-collapse border border-slate-800 text-[10.5px] mb-5">
                     <thead>
                         <tr class="bg-slate-100 font-bold text-center">
-                            <th class="border border-slate-700 px-2 py-1 w-[24%]">Nama Item</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[6%]">op.</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[14%]">Supplier</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[14%]">Harga</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[8%]">Satuan</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[14%]">Kondisi Harga</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[15%]">SO Tujuan</th>
+                            <th class="border border-slate-700 px-2 py-1 w-[20%]">Nama Item</th>
+                            <th class="border border-slate-700 px-1 py-1 w-[5%]">op.</th>
+                            <th class="border border-slate-700 px-2 py-1 w-[12%]">Supplier</th>
+                            <th class="border border-slate-700 px-2 py-1 w-[12%]">Harga Vendor</th>
+                            <th class="border border-slate-700 px-1 py-1 w-[13%]">Satuan Vendor &amp; Konversi</th>
+                            <th class="border border-slate-700 px-1 py-1 w-[13%]">Satuan &amp; Nilai HPP 1</th>
+                            <th class="border border-slate-700 px-2 py-1 w-[10%]">Kondisi Harga</th>
+                            <th class="border border-slate-700 px-2 py-1 w-[10%]">SO Tujuan</th>
                             <th class="border border-slate-700 px-1 py-1 w-[5%] bg-slate-200 text-[9px]">Aksi</th>
                         </tr>
                     </thead>
@@ -456,7 +583,7 @@
                         <template x-for="(mat, mIdx) in form.material_items" :key="mIdx">
                             <tr class="hover:bg-amber-50/30">
                                 <td class="border border-slate-700 px-1.5 py-0.5">
-                                    <input type="text" x-model="mat.item_name" placeholder="Nama barang/material..." class="w-full bg-transparent border-0 focus:outline-none">
+                                    <input type="text" list="masterItemSuggestions" x-model="mat.item_name" @change="matchMaterialMasterItem(mat)" placeholder="Pilih / ketik barang..." class="w-full bg-transparent border-0 focus:outline-none">
                                 </td>
                                 <td class="border border-slate-700 px-1 py-0.5 text-center">
                                     <input type="number" min="1" x-model.number="mat.option_number" class="w-full bg-transparent border-0 text-center font-bold focus:outline-none">
@@ -468,7 +595,20 @@
                                     <input type="number" step="any" min="0" x-model.number="mat.price" class="w-full bg-transparent border-0 text-right font-mono font-bold focus:outline-none">
                                 </td>
                                 <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" x-model="mat.unit" class="w-full bg-transparent border-0 text-center focus:outline-none">
+                                    <div class="flex items-center justify-center gap-0.5 text-[10px]">
+                                        <input type="text" list="unitSuggestions" x-model="mat.unit" placeholder="TON" class="w-10 bg-transparent border-0 border-b border-dashed border-slate-200 text-center uppercase focus:outline-none">
+                                        <span class="text-slate-400">&times;</span>
+                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_factor" title="Faktor Konversi" class="w-8 bg-transparent border-0 border-b border-dashed border-slate-200 text-center font-mono focus:outline-none">
+                                        <span class="text-slate-400">&divide;</span>
+                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_quantity" title="Pembagi Konversi" class="w-8 bg-transparent border-0 border-b border-dashed border-slate-200 text-center font-mono focus:outline-none">
+                                    </div>
+                                </td>
+                                <td class="border border-slate-700 px-1 py-0.5 bg-emerald-50/40">
+                                    <div class="flex items-center justify-between gap-1">
+                                        <span class="font-mono font-bold text-emerald-950" x-text="formatNum(materialHpp1Price(mat))"></span>
+                                        <span class="text-[9px] text-slate-400">/</span>
+                                        <input type="text" list="unitSuggestions" x-model="mat.hpp1_unit" placeholder="sak" class="w-10 bg-transparent border-0 border-b border-dashed border-emerald-300 text-center uppercase font-bold text-emerald-900 focus:outline-none">
+                                    </div>
                                 </td>
                                 <td class="border border-slate-700 px-1.5 py-0.5">
                                     <input type="text" x-model="mat.price_condition" placeholder="FOB / Franco" class="w-full bg-transparent border-0 text-center focus:outline-none">
@@ -549,7 +689,7 @@
                             </tr>
                             <tr class="bg-yellow-200">
                                 <td class="border border-slate-700 px-2 py-0.5" x-text="': ' + (alt.material_name || 'Material')"></td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + (form.unit || 'sak')"></td>
+                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></td>
                                 <td rowspan="3" class="border border-slate-700 px-2.5 py-1 align-middle text-[10px]">
                                     <div>Subtotal: <strong class="font-mono" x-text="formatRp(altSubtotal(alt))"></strong></div>
                                     <div class="flex items-center gap-1">
@@ -564,17 +704,17 @@
                                 </td>
                                 <td rowspan="3" class="border border-slate-700 px-2 py-1 text-center align-middle bg-yellow-100">
                                     <div class="text-[9px] text-slate-600 font-semibold">TOTAL HPP1 (Round Up)</div>
-                                    <div class="text-sm font-extrabold text-emerald-950 font-mono" x-text="formatRp(altFinalTotal(alt)) + ' /' + (form.unit || 'sak')"></div>
+                                    <div class="text-sm font-extrabold text-emerald-950 font-mono" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
                                     <div class="text-[9px] font-bold" x-text="form.tax_note"></div>
                                 </td>
                             </tr>
                             <tr class="bg-yellow-200">
                                 <td class="border border-slate-700 px-2 py-0.5">Biaya Logistik</td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altLogisticsPrice(alt)) + ' /' + (form.unit || 'sak')"></td>
+                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></td>
                             </tr>
                             <tr class="bg-yellow-200 font-bold">
                                 <td class="border border-slate-700 px-2 py-0.5">TOTAL HPP1</td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altFinalTotal(alt)) + ' /' + (form.unit || 'sak')"></td>
+                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altFinalTotal(alt)) + ' /' + altUnit(alt)"></td>
                             </tr>
                         </table>
                     </template>
@@ -593,14 +733,14 @@
                             </tr>
                             <tr class="bg-sky-200">
                                 <td class="border border-slate-700 px-2 py-0.5" x-text="': ' + alt.material_name"></td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + (form.unit || 'sak')"></td>
+                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></td>
                                 <td rowspan="3" class="border border-slate-700 px-2.5 py-1 align-middle text-[10px]">
                                     <div x-text="'Include ' + (form.additional_cost_label || 'Biaya Tambahan') + ' ' + altPercent(alt) + '%'"></div>
                                     <div x-show="alt.marketing_note" x-text="alt.marketing_note"></div>
                                 </td>
                                 <td rowspan="3" class="border border-slate-700 px-2 py-1 text-center align-middle bg-sky-100">
                                     <div class="text-[9px] text-sky-800 font-bold">HPP 1 FINAL (Round Up)</div>
-                                    <div class="text-sm font-extrabold text-sky-950 font-mono" x-text="formatRp(altFinalTotal(alt)) + ' /' + (form.unit || 'sak')"></div>
+                                    <div class="text-sm font-extrabold text-sky-950 font-mono" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
                                     <div class="text-[9px] font-bold" x-text="form.tax_note"></div>
                                 </td>
                             </tr>
@@ -738,6 +878,16 @@
             <option value="{{ $sup->name }}"></option>
         @endforeach
     </datalist>
+    <datalist id="masterItemSuggestions">
+        @foreach($masterItems as $mi)
+            <option value="{{ $mi->name }}">{{ $mi->code }} ({{ $mi->standard_unit ?? $mi->defaultUnit?->code ?? 'sak' }})</option>
+        @endforeach
+    </datalist>
+    <datalist id="unitSuggestions">
+        @foreach($masterUnits as $mu)
+            <option value="{{ $mu->code }}">{{ $mu->name }}</option>
+        @endforeach
+    </datalist>
     <datalist id="shippingConditionSuggestions">
         @foreach($defaultConditionSuggestions as $sug)
             <option value="{{ $sug }}"></option>
@@ -795,12 +945,86 @@
             </div>
         </div>
     </div>
+
+    <!-- Quick Add Master Item Modal -->
+    <div x-show="showItemModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-sm font-bold text-slate-900">Tambah Master Item HPP 1</h3>
+                <button type="button" @click="showItemModal = false" class="text-slate-400 hover:text-slate-700 font-bold">&times;</button>
+            </div>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Nama Item / Barang *</label>
+                    <input type="text" x-model="newItem.name" placeholder="Contoh: Semen Portland 50kg" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Kode Item (Opsional)</label>
+                    <input type="text" x-model="newItem.code" placeholder="Otomatis jika dikosongkan" class="w-full px-3 py-2 border border-slate-300 rounded-xl uppercase">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Kategori</label>
+                    <input type="text" x-model="newItem.category" placeholder="Material / Logistik / dll" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Satuan Standar</label>
+                    <input type="text" list="unitSuggestions" x-model="newItem.standard_unit" placeholder="SAK / TON / CTN" class="w-full px-3 py-2 border border-slate-300 rounded-xl uppercase">
+                </div>
+                <div x-show="itemModalError" x-text="itemModalError" class="text-rose-600 font-semibold"></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" @click="showItemModal = false" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">Batal</button>
+                <button type="button" @click="saveNewMasterItem()" class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl">Simpan Master Item</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Add Master Satuan Modal -->
+    <div x-show="showUnitModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-sm font-bold text-slate-900">Tambah Master Satuan HPP 1</h3>
+                <button type="button" @click="showUnitModal = false" class="text-slate-400 hover:text-slate-700 font-bold">&times;</button>
+            </div>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Kode Satuan *</label>
+                    <input type="text" x-model="newUnit.code" placeholder="Contoh: SAK / TON / M3" class="w-full px-3 py-2 border border-slate-300 rounded-xl uppercase">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Nama Satuan *</label>
+                    <input type="text" x-model="newUnit.name" placeholder="Contoh: Sak 50 Kg" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                </div>
+                <div x-show="unitModalError" x-text="unitModalError" class="text-rose-600 font-semibold"></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" @click="showUnitModal = false" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">Batal</button>
+                <button type="button" @click="saveNewMasterUnit()" class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl">Simpan Satuan</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
 function hppLiveEditor() {
     return {
+        documentId: {{ $document ? (int) $document->id : 'null' }},
+        storeUrl: '{{ route('hpp.store') }}',
+        updateUrl: '{{ $document ? route('hpp.update', $document->id) : '' }}',
+        autosaveUrl: '{{ route('hpp.autosave') }}',
+        heartbeatUrl: '{{ $document ? route('hpp.heartbeat', $document->id) : '' }}',
+        versionsUrl: '{{ $document ? route('hpp.versions.index', $document->id) : '' }}',
+        currentVersionNumber: {{ (int) ($document?->current_version_number ?? 1) }},
+        autosavedDocNumber: @json($revision?->document_number ?? ''),
+        lastModifiedText: @json($lastModifiedInitialText),
+        concurrentEditorName: @json($concurrentEditor?->name ?? ''),
+        versionConflictMessage: '',
+        autosaveState: 'saved',
+        autosaveTimer: null,
+        isDirtyForAutosave: false,
         projects: @json($projectsMeta),
+        masterItems: @json($masterItemsMeta),
+        masterUnits: @json($masterUnitsMeta),
         users: @json($users),
         form: @json($initialPayload),
         afterSaveAction: 'draft',
@@ -811,7 +1035,15 @@ function hppLiveEditor() {
         showProjectModal: false,
         projectModalError: '',
         newProject: { code: '', name: '', default_location: '', default_loading_origin: '' },
-        storageKey: 'hpp1_live_editor_{{ $isEdit ? "rev_" . $revision->id : "new" }}',
+        showHeaderItemDropdown: false,
+        showItemModal: false,
+        itemModalError: '',
+        newItem: { name: '', code: '', category: '', standard_unit: 'SAK' },
+        showUnitModal: false,
+        unitModalError: '',
+        newUnit: { code: '', name: '' },
+        storageKey: 'hpp1_live_editor_{{ $isEdit ? "doc_" . $document->id . "_rev_" . $revision->id : "new" }}',
+        offlineSyncKey: 'hpp1_offline_pending_{{ $isEdit ? "doc_" . $document->id : "new" }}',
 
         init() {
             if (!this.form.hpp_project_id && this.projects.length > 0) {
@@ -832,15 +1064,256 @@ function hppLiveEditor() {
                 }
             });
 
+            // Pulihkan antrean perubahan offline bila ada dan koneksi sudah kembali
+            try {
+                const pendingOffline = localStorage.getItem(this.offlineSyncKey);
+                if (pendingOffline) {
+                    const parsed = JSON.parse(pendingOffline);
+                    if (parsed && typeof parsed === 'object') {
+                        this.form = Object.assign({}, this.form, parsed);
+                        if (navigator.onLine) {
+                            setTimeout(() => this.triggerDbAutosave(), 600);
+                        }
+                    }
+                }
+            } catch (e) {}
+
             this.liveDocNumber = this.previewDocNumber();
 
             this.$watch('form', () => {
                 this.liveDocNumber = this.previewDocNumber();
+                this.isDirtyForAutosave = true;
                 try {
                     localStorage.setItem(this.storageKey, JSON.stringify(this.form));
-                    this.autosaveStatus = 'Tersimpan di browser';
                 } catch (e) {}
+
+                if (!navigator.onLine) {
+                    this.autosaveState = 'offline';
+                    this.autosaveStatus = 'Mode Offline — perubahan disimpan lokal & menunggu koneksi';
+                    try {
+                        localStorage.setItem(this.offlineSyncKey, JSON.stringify(this.form));
+                    } catch (e) {}
+                    return;
+                }
+
+                this.scheduleDbAutosave();
             }, { deep: true });
+
+            setInterval(() => {
+                if (this.isDirtyForAutosave && navigator.onLine) {
+                    this.triggerDbAutosave();
+                }
+            }, 30000);
+
+            window.addEventListener('online', () => {
+                if (localStorage.getItem(this.offlineSyncKey) || this.isDirtyForAutosave) {
+                    this.triggerDbAutosave();
+                }
+            });
+
+            if (this.heartbeatUrl) {
+                this.startHeartbeat();
+            }
+        },
+
+        scheduleDbAutosave() {
+            clearTimeout(this.autosaveTimer);
+            this.autosaveTimer = setTimeout(() => {
+                this.triggerDbAutosave();
+            }, 1800);
+        },
+
+        async triggerDbAutosave() {
+            if (!navigator.onLine) {
+                this.autosaveState = 'offline';
+                this.autosaveStatus = 'Mode Offline — menunggu koneksi untuk sinkronisasi';
+                try {
+                    localStorage.setItem(this.offlineSyncKey, JSON.stringify(this.form));
+                } catch (e) {}
+                return;
+            }
+
+            this.autosaveState = 'saving';
+            this.autosaveStatus = 'Menyimpan ke server...';
+
+            try {
+                const res = await fetch(this.autosaveUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    },
+                    body: JSON.stringify({
+                        document_id: this.documentId,
+                        payload_json: JSON.stringify(this.form),
+                    }),
+                });
+                const data = await res.json();
+
+                if (res.status === 409) {
+                    this.autosaveState = 'error';
+                    this.autosaveStatus = 'Konflik versi terdeteksi';
+                    this.versionConflictMessage = data.message || 'Dokumen telah diubah pengguna lain.';
+                    return;
+                }
+
+                if (!res.ok) {
+                    this.autosaveState = 'error';
+                    this.autosaveStatus = data.message || 'Gagal autosave';
+                    return;
+                }
+
+                this.documentId = data.document_id;
+                this.autosavedDocNumber = data.document_number;
+                this.updateUrl = data.update_url;
+                this.heartbeatUrl = data.heartbeat_url;
+                this.versionsUrl = '/hpp/' + data.document_id + '/versions';
+                this.form.expected_version_lock = data.version_lock;
+                this.currentVersionNumber = data.current_version_number;
+                this.lastModifiedText = data.last_modified_text;
+                this.liveDocNumber = this.previewDocNumber();
+                this.isDirtyForAutosave = false;
+                this.autosaveState = 'saved';
+                this.autosaveStatus = 'Tersimpan otomatis (V' + data.current_version_number + ')';
+
+                try {
+                    localStorage.removeItem(this.offlineSyncKey);
+                } catch (e) {}
+
+                if (this.heartbeatUrl && !this._heartbeatStarted) {
+                    this.startHeartbeat();
+                }
+            } catch (err) {
+                this.autosaveState = 'offline';
+                this.autosaveStatus = 'Koneksi terputus — perubahan dipertahankan lokal';
+                try {
+                    localStorage.setItem(this.offlineSyncKey, JSON.stringify(this.form));
+                } catch (e) {}
+            }
+        },
+
+        startHeartbeat() {
+            if (this._heartbeatStarted || !this.heartbeatUrl) return;
+            this._heartbeatStarted = true;
+            setInterval(async () => {
+                if (!this.heartbeatUrl || !navigator.onLine) return;
+                try {
+                    const res = await fetch(this.heartbeatUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        },
+                    });
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    this.concurrentEditorName = data.other_editor ? data.other_editor.name : '';
+                    if (data.version_lock && Number(data.version_lock) > Number(this.form.expected_version_lock || 1)) {
+                        this.versionConflictMessage = 'Pengguna lain (' + (data.last_modified_by || 'Rekan Tim') + ') telah menyimpan perubahan baru. Muat ulang agar perubahan tidak saling menimpa.';
+                    }
+                } catch (e) {}
+            }, 25000);
+        },
+
+        filteredMasterItems(query) {
+            const q = String(query || '').trim().toLowerCase();
+            if (!q) return this.masterItems.slice(0, 20);
+            return this.masterItems
+                .filter(i => String(i.name).toLowerCase().includes(q) || String(i.code).toLowerCase().includes(q))
+                .slice(0, 20);
+        },
+
+        selectHeaderMasterItem(mi) {
+            this.form.hpp_item_id = mi.id;
+            this.form.item_name = mi.name;
+            if (mi.default_unit_id) {
+                this.form.hpp_unit_id = mi.default_unit_id;
+            }
+            if (mi.standard_unit) {
+                this.form.unit = mi.standard_unit;
+            }
+            this.showHeaderItemDropdown = false;
+        },
+
+        syncHeaderUnitId() {
+            const code = String(this.form.unit || '').trim().toLowerCase();
+            const found = this.masterUnits.find(u => String(u.code).toLowerCase() === code);
+            this.form.hpp_unit_id = found ? found.id : '';
+        },
+
+        matchLogisticsMasterItem(row) {
+            const q = String(row.item_name || '').trim().toLowerCase();
+            const found = this.masterItems.find(i => String(i.name).toLowerCase() === q);
+            row.hpp_item_id = found ? found.id : '';
+        },
+
+        matchMaterialMasterItem(mat) {
+            const q = String(mat.item_name || '').trim().toLowerCase();
+            const found = this.masterItems.find(i => String(i.name).toLowerCase() === q);
+            mat.hpp_item_id = found ? found.id : '';
+            if (found && found.standard_unit && !mat.hpp1_unit) {
+                mat.hpp1_unit = found.standard_unit;
+            }
+        },
+
+        openQuickItemModal() {
+            this.itemModalError = '';
+            this.newItem = { name: this.form.item_name || '', code: '', category: '', standard_unit: this.form.unit || 'SAK' };
+            this.showItemModal = true;
+        },
+
+        async saveNewMasterItem() {
+            this.itemModalError = '';
+            try {
+                const res = await fetch('{{ route('hpp.master.items.store') }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    },
+                    body: JSON.stringify(this.newItem),
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.itemModalError = data.message || 'Gagal menambahkan Master Item.';
+                    return;
+                }
+                this.masterItems.push(data.item);
+                this.selectHeaderMasterItem(data.item);
+                this.showItemModal = false;
+            } catch (e) {
+                this.itemModalError = 'Terjadi kesalahan jaringan.';
+            }
+        },
+
+        async saveNewMasterUnit() {
+            this.unitModalError = '';
+            try {
+                const res = await fetch('{{ route('hpp.master.units.store') }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    },
+                    body: JSON.stringify(this.newUnit),
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.unitModalError = data.message || 'Gagal menambahkan Master Satuan.';
+                    return;
+                }
+                this.masterUnits.push(data.unit);
+                this.form.unit = data.unit.code;
+                this.form.hpp_unit_id = data.unit.id;
+                this.newUnit = { code: '', name: '' };
+                this.showUnitModal = false;
+            } catch (e) {
+                this.unitModalError = 'Terjadi kesalahan jaringan.';
+            }
         },
 
         romanMonth(monthNum) {
@@ -849,24 +1322,23 @@ function hppLiveEditor() {
         },
 
         previewDocNumber() {
-            @if($isEdit)
-                return @json($revision->document_number);
-            @else
-                const p = this.projects.find(item => String(item.id) === String(this.form.hpp_project_id));
-                const dateStr = this.form.document_date || '{{ now()->toDateString() }}';
-                const parts = String(dateStr).split('-');
-                const year = parts[0] || '{{ now()->format('Y') }}';
-                const monthRoman = this.romanMonth(parts[1] || {{ now()->month }});
-                if (!p) {
-                    return '001/SLI/' + monthRoman + '/' + year;
-                }
-                const seq = String(p.next_sequence || 1).padStart(3, '0');
-                const code = String(p.code || 'PRJ').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'PRJ';
-                if (code === 'SLI') {
-                    return seq + '/SLI/' + monthRoman + '/' + year;
-                }
-                return seq + '/SLI/' + code + '/' + monthRoman + '/' + year;
-            @endif
+            if (this.autosavedDocNumber) {
+                return this.autosavedDocNumber;
+            }
+            const p = this.projects.find(item => String(item.id) === String(this.form.hpp_project_id));
+            const dateStr = this.form.document_date || '{{ now()->toDateString() }}';
+            const parts = String(dateStr).split('-');
+            const year = parts[0] || '{{ now()->format('Y') }}';
+            const monthRoman = this.romanMonth(parts[1] || {{ now()->month }});
+            if (!p) {
+                return '001/SLI/' + monthRoman + '/' + year;
+            }
+            const seq = String(p.next_sequence || 1).padStart(3, '0');
+            const code = String(p.code || 'PRJ').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'PRJ';
+            if (code === 'SLI') {
+                return seq + '/SLI/' + monthRoman + '/' + year;
+            }
+            return seq + '/SLI/' + code + '/' + monthRoman + '/' + year;
         },
 
         onProjectChange() {
@@ -914,12 +1386,16 @@ function hppLiveEditor() {
 
         addLogisticsRow() {
             this.form.logistics_items.push({
+                hpp_item_id: '',
                 item_name: '',
                 supplier_name: '',
+                offer_month: '',
                 offer_date: '',
                 price: 0,
-                price_unit: '/ctn',
+                price_unit: 'CTN',
                 qty_factor: 1,
+                conversion_quantity: 1,
+                hpp1_unit: this.form.unit || 'sak',
                 price_condition: '',
                 tax_inclusion: '',
                 additional_note: '',
@@ -939,7 +1415,8 @@ function hppLiveEditor() {
         logisticsRowTotal(row) {
             const price = Math.max(0, Number(row.price) || 0);
             const factor = (Number(row.qty_factor) || 1) > 0 ? Number(row.qty_factor) : 1;
-            return price * factor;
+            const convQty = (Number(row.conversion_quantity) || 1) > 0 ? Number(row.conversion_quantity) : 1;
+            return (price * factor) / convQty;
         },
 
         logisticsTotal() {
@@ -949,14 +1426,25 @@ function hppLiveEditor() {
         addMaterialRow() {
             const nextOpt = this.form.material_items.reduce((max, m) => Math.max(max, Number(m.option_number) || 0), 0) + 1;
             this.form.material_items.push({
+                hpp_item_id: this.form.hpp_item_id || '',
                 option_number: nextOpt,
                 item_name: this.form.item_name || '',
                 supplier_name: '',
                 price: 0,
                 unit: this.form.unit || 'sak',
+                hpp1_unit: this.form.unit || 'sak',
+                conversion_factor: 1,
+                conversion_quantity: 1,
                 price_condition: '',
                 so_destination: '',
             });
+        },
+
+        materialHpp1Price(mat) {
+            const price = Math.max(0, Number(mat.price) || 0);
+            const factor = (Number(mat.conversion_factor) || 1) > 0 ? Number(mat.conversion_factor) : 1;
+            const convQty = (Number(mat.conversion_quantity) || 1) > 0 ? Number(mat.conversion_quantity) : 1;
+            return (price * factor) / convQty;
         },
 
         duplicateMaterialRow(idx) {
@@ -1097,7 +1585,12 @@ function hppLiveEditor() {
 
         altMaterialPrice(alt) {
             const mat = this.form.material_items.find(m => Number(m.option_number) === Number(alt.material_option_number));
-            return mat ? Math.max(0, Number(mat.price) || 0) : 0;
+            return mat ? this.materialHpp1Price(mat) : 0;
+        },
+
+        altUnit(alt) {
+            const mat = this.form.material_items.find(m => Number(m.option_number) === Number(alt.material_option_number));
+            return (mat && (mat.hpp1_unit || mat.unit)) || this.form.unit || 'sak';
         },
 
         altLogisticsPrice(alt) {
@@ -1190,8 +1683,14 @@ function hppLiveEditor() {
         submitAction(actionName) {
             this.showSubmitConfirm = false;
             this.afterSaveAction = actionName;
+            this.$refs.mainForm.noValidate = (actionName !== 'submit');
             this.prepareSubmit();
-            this.$refs.mainForm.submit();
+            try {
+                localStorage.removeItem(this.offlineSyncKey);
+            } catch (e) {}
+            this.$nextTick(() => {
+                this.$refs.mainForm.submit();
+            });
         },
 
         downloadLivePdf() {

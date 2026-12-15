@@ -55,19 +55,28 @@ class HppCalculationService
             if ($qtyFactor <= 0) {
                 $qtyFactor = 1.0;
             }
-            $hpp1Amount = round($price * $qtyFactor, 4);
+            $conversionQuantity = (float) ($item['conversion_quantity'] ?? 1);
+            if ($conversionQuantity <= 0) {
+                $conversionQuantity = 1.0;
+            }
+
+            $hpp1Amount = round(($price * $qtyFactor) / $conversionQuantity, 4);
             $logisticsTotal += $hpp1Amount;
 
             $row = [
+                'hpp_item_id' => !empty($item['hpp_item_id']) ? (int) $item['hpp_item_id'] : null,
                 'option_number' => $optionNumber,
                 'item_name' => $itemName,
                 'hpp_supplier_id' => !empty($item['hpp_supplier_id']) ? (int) $item['hpp_supplier_id'] : null,
                 'supplier_name' => trim((string) ($item['supplier_name'] ?? '')),
+                'offer_month' => trim((string) ($item['offer_month'] ?? '')),
                 'offer_date' => !empty($item['offer_date']) ? (string) $item['offer_date'] : null,
                 'price' => $price,
-                'price_unit' => trim((string) ($item['price_unit'] ?? '/ctn')) ?: '/ctn',
+                'price_unit' => trim((string) ($item['price_unit'] ?? 'CTN')) ?: 'CTN',
                 'qty_factor' => $qtyFactor,
+                'conversion_quantity' => $conversionQuantity,
                 'hpp1_amount' => $hpp1Amount,
+                'hpp1_unit' => trim((string) ($item['hpp1_unit'] ?? ($payload['unit'] ?? 'sak'))) ?: 'sak',
                 'price_condition' => trim((string) ($item['price_condition'] ?? '')),
                 'tax_inclusion' => trim((string) ($item['tax_inclusion'] ?? '')),
                 'additional_note' => trim((string) ($item['additional_note'] ?? '')),
@@ -96,14 +105,30 @@ class HppCalculationService
             $matCounter = max($matCounter, $optionNumber) + 1;
 
             $price = max(0.0, (float) ($mat['price'] ?? 0));
+            $vendorUnit = trim((string) ($mat['unit'] ?? ($payload['unit'] ?? 'sak'))) ?: 'sak';
+            $targetUnit = trim((string) ($mat['hpp1_unit'] ?? $vendorUnit)) ?: $vendorUnit;
+            $convFactor = (float) ($mat['conversion_factor'] ?? 1);
+            if ($convFactor <= 0) {
+                $convFactor = 1.0;
+            }
+            $convQty = (float) ($mat['conversion_quantity'] ?? 1);
+            if ($convQty <= 0) {
+                $convQty = 1.0;
+            }
+            $hpp1Price = round(($price * $convFactor) / $convQty, 4);
 
             $row = [
+                'hpp_item_id' => !empty($mat['hpp_item_id']) ? (int) $mat['hpp_item_id'] : null,
                 'option_number' => $optionNumber,
                 'item_name' => $matName,
                 'hpp_supplier_id' => !empty($mat['hpp_supplier_id']) ? (int) $mat['hpp_supplier_id'] : null,
                 'supplier_name' => trim((string) ($mat['supplier_name'] ?? '')),
                 'price' => $price,
-                'unit' => trim((string) ($mat['unit'] ?? ($payload['unit'] ?? 'sak'))) ?: 'sak',
+                'unit' => $vendorUnit,
+                'hpp1_unit' => $targetUnit,
+                'conversion_factor' => $convFactor,
+                'conversion_quantity' => $convQty,
+                'hpp1_price' => $hpp1Price,
                 'price_condition' => trim((string) ($mat['price_condition'] ?? '')),
                 'so_destination' => trim((string) ($mat['so_destination'] ?? '')),
                 'sort_order' => $index + 1,
@@ -204,7 +229,7 @@ class HppCalculationService
             }
 
             $matPrice = $matchedMat !== null
-                ? (float) $matchedMat['price']
+                ? (float) ($matchedMat['hpp1_price'] ?? $matchedMat['price'])
                 : max(0.0, (float) ($alt['material_unit_price'] ?? 0));
             $logPrice = $matchedCond !== null
                 ? (float) $matchedCond['logistics_hpp1_per_unit']
@@ -233,7 +258,7 @@ class HppCalculationService
                 'additional_cost_amount' => $additionalCostAmount,
                 'raw_total_hpp1' => $rawTotal,
                 'total_hpp1' => $roundedTotal,
-                'unit' => $matchedMat['unit'] ?? trim((string) ($alt['unit'] ?? ($payload['unit'] ?? 'sak'))) ?: 'sak',
+                'unit' => $matchedMat['hpp1_unit'] ?? $matchedMat['unit'] ?? trim((string) ($alt['unit'] ?? ($payload['unit'] ?? 'sak'))) ?: 'sak',
                 'tax_note' => trim((string) ($alt['tax_note'] ?? $taxNote)) ?: $taxNote,
                 'marketing_note' => trim((string) ($alt['marketing_note'] ?? '')),
                 'is_selected_for_final' => filter_var($alt['is_selected_for_final'] ?? true, FILTER_VALIDATE_BOOLEAN),

@@ -51,6 +51,38 @@ class User extends Authenticatable
         ];
     }
 
+    public function formDelegations(): HasMany
+    {
+        return $this->hasMany(FormDelegation::class, 'delegator_user_id');
+    }
+
+    public function activeFormDelegations(): HasMany
+    {
+        return $this->hasMany(FormDelegation::class, 'delegator_user_id')->where('is_active', true);
+    }
+
+    public function hasActiveHppDelegation(): bool
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('form_delegations')) {
+            return false;
+        }
+
+        return $this->activeFormDelegations()
+            ->whereHas('formMenu', fn ($q) => $q->where('code', FormMenu::CODE_HPP1))
+            ->whereHas('representedEmployee', fn ($q) => $q->where('is_active', true))
+            ->exists();
+    }
+
+    public function canCreateHpp(): bool
+    {
+        return $this->canAccessHpp() || $this->hasActiveHppDelegation();
+    }
+
+    public function canViewDocumentAudit(): bool
+    {
+        return $this->isAdmin() || $this->can('audit.view') || $this->can('documents.audit');
+    }
+
     public function division(): BelongsTo
     {
         return $this->belongsTo(Division::class);
@@ -389,7 +421,12 @@ class User extends Authenticatable
      */
     public function hasAnyHppVisibility(): bool
     {
-        if ($this->canAccessHpp()) {
+        if ($this->canCreateHpp()) {
+            return true;
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('hpp_document_contributors')
+            && $this->hppContributions()->exists()) {
             return true;
         }
 
@@ -405,6 +442,19 @@ class User extends Authenticatable
     /**
      * Determine whether this user can access the folder-style Employee Submission Recap.
      */
+    public function hppContributions(): HasMany
+    {
+        return $this->hasMany(HppDocumentContributor::class, 'user_id');
+    }
+
+    public function canManageHppMasters(): bool
+    {
+        return $this->isAdmin()
+            || $this->isSuperAdmin()
+            || $this->can('hpp1.master_manage')
+            || $this->canAccessHpp();
+    }
+
     public function canAccessEmployeeRecap(): bool
     {
         return $this->isAdmin()

@@ -25,7 +25,7 @@ class HppApprovalController extends Controller
     {
         $user = Auth::user();
 
-        $pendingDocuments = HppDocument::with(['project', 'creator', 'currentRevision.signers'])
+        $pendingDocuments = HppDocument::with(['project', 'creator', 'representedEmployee', 'currentRevision.signers'])
             ->whereIn('status', [
                 HppDocument::STATUS_WAITING_SIGNATURE,
                 HppDocument::STATUS_PARTIALLY_APPROVED,
@@ -144,6 +144,7 @@ class HppApprovalController extends Controller
         $docsQuery = HppDocument::with([
             'project',
             'creator',
+            'representedEmployee',
             'revisions.signers',
             'revisions.creator',
         ]);
@@ -151,6 +152,8 @@ class HppApprovalController extends Controller
         if (!$user->canAccessHpp()) {
             $docsQuery->where(function ($q) use ($user): void {
                 $q->where('created_by', $user->id)
+                    ->orWhere('created_by_user_id', $user->id)
+                    ->orWhere('represented_employee_id', $user->id)
                     ->orWhereHas('revisions.signers', function ($sq) use ($user): void {
                         $sq->where('user_id', $user->id)->orWhere('email', $user->email);
                     });
@@ -174,12 +177,14 @@ class HppApprovalController extends Controller
 
         $documents = $docsQuery->orderByDesc('updated_at')->paginate(12)->withQueryString();
 
-        $recentLogsQuery = HppApprovalHistory::with(['document.project', 'revision'])
+        $recentLogsQuery = HppApprovalHistory::with(['document.project', 'document.representedEmployee', 'revision'])
             ->orderByDesc('created_at')
             ->orderByDesc('id');
 
         if (!$user->canAccessHpp()) {
             $visibleIds = HppDocument::where('created_by', $user->id)
+                ->orWhere('created_by_user_id', $user->id)
+                ->orWhere('represented_employee_id', $user->id)
                 ->orWhereHas('revisions.signers', function ($sq) use ($user): void {
                     $sq->where('user_id', $user->id)->orWhere('email', $user->email);
                 })

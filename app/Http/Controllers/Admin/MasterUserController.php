@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Division;
+use App\Models\FormMenu;
 use App\Models\Position;
 use App\Models\User;
+use App\Services\FormDelegationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +34,7 @@ class MasterUserController extends Controller
             'roles',
             'approverLevel2.position',
             'approverLevel3.position',
-        ])->withCount('submissions');
+        ])->withCount(['submissions', 'activeFormDelegations']);
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -68,6 +70,8 @@ class MasterUserController extends Controller
         $roles = Role::all();
         $approverCandidates = $this->getApproverCandidates();
         $defaultLevel3Id = $this->resolveDefaultLevel3Id();
+        $delegatableEmployees = $this->getDelegatableEmployees();
+        $formMenus = FormMenu::getOrderedCatalog();
 
         return view('admin.users.create', compact(
             'divisions',
@@ -75,7 +79,9 @@ class MasterUserController extends Controller
             'positions',
             'roles',
             'approverCandidates',
-            'defaultLevel3Id'
+            'defaultLevel3Id',
+            'delegatableEmployees',
+            'formMenus'
         ));
     }
 
@@ -126,6 +132,14 @@ class MasterUserController extends Controller
             $user->assignRole('Employee');
         }
 
+        if ($request->boolean('delegations_present')) {
+            app(FormDelegationService::class)->syncUserDelegations(
+                $user,
+                (array) $request->input('delegations', []),
+                auth()->user()
+            );
+        }
+
         AuditLog::log(
             action: 'CREATE_USER',
             notes: "Membuat akun pegawai baru: {$user->name} ({$user->employee_id}).",
@@ -143,8 +157,25 @@ class MasterUserController extends Controller
         $positions = Position::where('is_active', true)->orderBy('level', 'desc')->get();
         $roles = Role::all();
         $approverCandidates = $this->getApproverCandidates($user->id);
+        $delegatableEmployees = $this->getDelegatableEmployees($user->id);
+        $formMenus = FormMenu::getOrderedCatalog();
+        $existingDelegations = $user->formDelegations()
+            ->with(['representedEmployee.position', 'formMenu'])
+            ->orderByDesc('is_active')
+            ->orderBy('id')
+            ->get();
 
-        return view('admin.users.edit', compact('user', 'divisions', 'departments', 'positions', 'roles', 'approverCandidates'));
+        return view('admin.users.edit', compact(
+            'user',
+            'divisions',
+            'departments',
+            'positions',
+            'roles',
+            'approverCandidates',
+            'delegatableEmployees',
+            'formMenus',
+            'existingDelegations'
+        ));
     }
 
     public function update(Request $request, User $user): RedirectResponse
@@ -206,6 +237,14 @@ class MasterUserController extends Controller
             $user->syncRoles($validated['roles']);
         }
 
+        if ($request->boolean('delegations_present')) {
+            app(FormDelegationService::class)->syncUserDelegations(
+                $user,
+                (array) $request->input('delegations', []),
+                auth()->user()
+            );
+        }
+
         AuditLog::log(
             action: 'UPDATE_USER',
             notes: "Memperbarui data akun pegawai: {$user->name} ({$user->employee_id}).",
@@ -236,6 +275,24 @@ class MasterUserController extends Controller
                 fn (User $u): string => strtolower($u->name),
             ])
             ->values();
+    }
+
+    /**
+     * Fetch active employees eligible as Atas Nama targets for delegation.
+     *
+     * @return \Illuminate\Support\Collection<int, User>
+     */
+    protected function getDelegatableEmployees(?int $excludeUserId = null): \Illuminate\Support\Collection
+    {
+        $query = User::with(['position', 'division'])
+            ->where('is_active', true)
+            ->orderBy('name');
+
+        if ($excludeUserId !== null) {
+            $query->where('id', '!=', $excludeUserId);
+        }
+
+        return $query->get();
     }
 
     /**

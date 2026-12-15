@@ -29,6 +29,10 @@ class FormSubmission extends Model
         'title',
         'status',
         'user_id',
+        'created_by_user_id',
+        'represented_employee_id',
+        'delegation_id',
+        'updated_by_user_id',
         'submitted_by',
         'submitted_at',
         'completed_at',
@@ -53,6 +57,11 @@ class FormSubmission extends Model
     {
         return [
             'form_version' => 'integer',
+            'user_id' => 'integer',
+            'created_by_user_id' => 'integer',
+            'represented_employee_id' => 'integer',
+            'delegation_id' => 'integer',
+            'updated_by_user_id' => 'integer',
             'current_step_order' => 'integer',
             'total_steps' => 'integer',
             'approved_steps_count' => 'integer',
@@ -70,6 +79,26 @@ class FormSubmission extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function createdByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    public function representedEmployee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'represented_employee_id');
+    }
+
+    public function updatedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'updated_by_user_id');
+    }
+
+    public function delegation(): BelongsTo
+    {
+        return $this->belongsTo(FormDelegation::class, 'delegation_id');
     }
 
     public function submitterUser(): BelongsTo
@@ -126,8 +155,12 @@ class FormSubmission extends Model
             return false;
         }
 
-        // Only owner or super admin can delete when approved_steps_count == 0
-        if ($user->id === $this->user_id || $user->hasRole('Super Administrator')) {
+        // Only owner, delegated creator, or super admin can delete when approved_steps_count == 0
+        if (
+            $user->id === $this->user_id
+            || ($this->created_by_user_id !== null && $user->id === $this->created_by_user_id)
+            || $user->hasRole('Super Administrator')
+        ) {
             return in_array($this->status, [self::STATUS_DRAFT, self::STATUS_SUBMITTED, self::STATUS_WAITING_APPROVAL]);
         }
 
@@ -136,7 +169,8 @@ class FormSubmission extends Model
 
     public function canBeEditedBy(User $user): bool
     {
-        return $this->status === self::STATUS_DRAFT && $this->user_id === $user->id;
+        return $this->status === self::STATUS_DRAFT
+            && ($this->user_id === $user->id || ($this->created_by_user_id !== null && $this->created_by_user_id === $user->id));
     }
 
     public function canBeVoidedBy(User $user): bool

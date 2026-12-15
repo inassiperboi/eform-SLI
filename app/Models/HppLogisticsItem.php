@@ -12,15 +12,19 @@ class HppLogisticsItem extends Model
 
     protected $fillable = [
         'hpp_revision_id',
+        'hpp_item_id',
         'option_number',
         'item_name',
         'hpp_supplier_id',
         'supplier_name',
         'offer_date',
+        'offer_month',
         'price',
         'price_unit',
         'qty_factor',
+        'conversion_quantity',
         'hpp1_amount',
+        'hpp1_unit',
         'price_condition',
         'tax_inclusion',
         'additional_note',
@@ -33,10 +37,12 @@ class HppLogisticsItem extends Model
     protected function casts(): array
     {
         return [
+            'hpp_item_id' => 'integer',
             'option_number' => 'integer',
             'offer_date' => 'date',
             'price' => 'float',
             'qty_factor' => 'float',
+            'conversion_quantity' => 'float',
             'hpp1_amount' => 'float',
             'sort_order' => 'integer',
         ];

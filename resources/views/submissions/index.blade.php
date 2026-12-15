@@ -98,6 +98,11 @@
                                     {{ $sub->document_number ?? 'DRAFT (Belum Bernomor)' }}
                                 </a>
                                 <div class="text-[11px] text-slate-500 truncate max-w-sm">{{ $sub->title }}</div>
+                                @if((int) $sub->user_id !== (int) auth()->id())
+                                    <div class="text-[10px] font-semibold text-indigo-700 mt-0.5">
+                                        Atas Nama: {{ $sub->submitter_name }}
+                                    </div>
+                                @endif
                             </td>
                             <td class="py-3 px-4">
                                 <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-[#f7f5ef] text-slate-700 border border-slate-200">

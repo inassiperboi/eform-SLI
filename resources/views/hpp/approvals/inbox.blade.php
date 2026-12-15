@@ -35,7 +35,7 @@
                             @endif
                         </div>
                         <div class="font-semibold text-slate-800 mt-1">{{ $rev?->project_name }} &mdash; {{ $rev?->customer_name }}</div>
-                        <div class="text-slate-500 mt-0.5">Diajukan oleh {{ $doc->creator?->name ?? '-' }} &bull; {{ $rev?->submitted_at?->diffForHumans() }}</div>
+                        <div class="text-slate-500 mt-0.5">Atas Nama: {{ $doc->displayOwnerName() }} &bull; {{ $rev?->submitted_at?->diffForHumans() }}</div>
                     </div>
                     <div class="flex items-center gap-2">
                         <a href="{{ route('hpp.approval.show', $doc->id) }}" class="px-4 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl shadow-xs">

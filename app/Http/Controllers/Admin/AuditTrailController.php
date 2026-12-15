@@ -5,13 +5,18 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\FormSubmission;
+use App\Models\HppDocument;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
 class AuditTrailController extends Controller
 {
     public function index(Request $request): View
     {
+        $authUser = Auth::user();
+        abort_unless($authUser && $authUser->canViewDocumentAudit(), 403, 'Anda tidak memiliki hak akses audit dokumen.');
+
         $search = $request->query('search');
         $action = $request->query('action');
         $rawDateFrom = $request->query('date_from');

@@ -370,7 +370,11 @@
                                                                     $isTimeCol = (($repColTypes[$k] ?? '') === 'time' || \App\Models\FormSubmission::isTimeFieldOrName(null, (string) $k));
                                                                 @endphp
                                                                 @if($isCurrencyCol)
-                                                                    <td class="py-1.5 px-3 text-right font-mono font-semibold whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($row[$k] ?? 0) }}</td>
+                                                                    @if($k === 'estimasi_harga' && (!isset($row[$k]) || $row[$k] === ''))
+                                                                        <td class="py-1.5 px-3 text-right font-mono text-slate-400">-</td>
+                                                                    @else
+                                                                        <td class="py-1.5 px-3 text-right font-mono font-semibold whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($row[$k] ?? 0) }}</td>
+                                                                    @endif
                                                                 @elseif($isDateCol)
                                                                     <td class="py-1.5 px-3 font-mono whitespace-nowrap">{{ \App\Models\FormSubmission::formatDateDisplay(isset($row[$k]) && is_scalar($row[$k]) ? (string) $row[$k] : null) }}</td>
                                                                 @elseif($isTimeCol)
@@ -382,10 +386,10 @@
                                                         </tr>
                                                         @endforeach
                                                     </tbody>
-                                                    @if($primarySumCol !== null)
+                                                    @if($primarySumCol !== null && ($primarySumCol !== 'estimasi_harga' || $sumNominal > 0))
                                                         <tfoot class="bg-emerald-50 border-t border-emerald-200">
                                                             <tr>
-                                                                <td colspan="{{ max(1, count($keys) - 1) }}" class="py-1.5 px-3 text-right font-bold text-slate-800">TOTAL BIAYA</td>
+                                                                <td colspan="{{ max(1, count($keys) - 1) }}" class="py-1.5 px-3 text-right font-bold text-slate-800">{{ $val->field_name === 'daftar_barang' ? 'TOTAL ESTIMASI HARGA' : 'TOTAL BIAYA' }}</td>
                                                                 <td class="py-1.5 px-3 text-right font-black font-mono text-[#007c36] whitespace-nowrap">{{ \App\Models\FormSubmission::formatCurrencyDisplay($sumNominal) }}</td>
                                                             </tr>
                                                             <tr class="bg-[#fbf9f5] border-t border-emerald-200/70">
@@ -667,6 +671,84 @@
             </div>
         @endif
     </div>
+
+    @if(auth()->user()->canViewDocumentAudit())
+        <!-- INTERNAL DOCUMENT AUDIT PANEL (Strictly Admin / Audit Permission Only) -->
+        <div class="bg-slate-900 text-slate-100 rounded-2xl p-6 border border-slate-700 shadow-sm space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-700 pb-3">
+                <div class="flex items-center space-x-2">
+                    <span class="px-2 py-0.5 rounded bg-amber-400 text-slate-900 font-bold text-[10px] uppercase tracking-wider">Audit Internal</span>
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-white">Detail Audit Dokumen</h3>
+                </div>
+                <span class="text-[10px] text-slate-400">Hanya terlihat oleh Administrator &amp; Pemilik Izin Audit</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Nomor Dokumen</span>
+                    <span class="font-mono font-bold text-white">{{ $submission->document_number ?? 'DRAFT-' . $submission->id }}</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Dibuat Oleh (Created By)</span>
+                    <span class="font-bold text-amber-300">{{ $submission->createdByUser?->name ?? $submission->submitterUser?->name ?? $submission->submitter_name }}</span>
+                    @if($submission->createdByUser?->employee_id)
+                        <span class="text-[10px] text-slate-400 font-mono block">{{ $submission->createdByUser->employee_id }}</span>
+                    @endif
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Atas Nama (Represented Employee)</span>
+                    <span class="font-bold text-emerald-300">{{ $submission->representedEmployee?->name ?? $submission->submitter_name }}</span>
+                    <span class="text-[10px] text-slate-400 font-mono block">{{ $submission->submitter_employee_id }}</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Menu Form</span>
+                    <span class="font-semibold text-white">{{ $submission->formType?->name }} ({{ $submission->formType?->code }})</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Tanggal Pembuatan</span>
+                    <span class="font-mono font-semibold text-white">{{ $submission->created_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') }} WIB</span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700">
+                    <span class="text-[10px] text-slate-400 uppercase block">Terakhir Diubah Oleh</span>
+                    <span class="font-bold text-sky-300">{{ $submission->updatedByUser?->name ?? $submission->createdByUser?->name ?? '-' }}</span>
+                    <span class="text-[10px] text-slate-400 font-mono block">{{ $submission->updated_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') }} WIB</span>
+                </div>
+            </div>
+
+            <div class="space-y-2 pt-2">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Riwayat Aktivitas &amp; Perubahan Audit</div>
+                <div class="space-y-2 max-h-60 overflow-y-auto pr-1 text-[11px]">
+                    @forelse($auditLogs ?? collect() as $log)
+                        <div class="p-3 rounded-xl bg-slate-800/60 border border-slate-700 space-y-1">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="font-mono font-bold text-amber-300">{{ $log->action }}</span>
+                                <span class="text-[10px] text-slate-400 font-mono">{{ $log->created_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') }} WIB &bull; Aktor: {{ $log->user_name }}</span>
+                            </div>
+                            <div class="text-slate-200">{{ $log->notes }}</div>
+                            @if(!empty($log->old_values) || !empty($log->new_values))
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 text-[10px] font-mono">
+                                    @if(!empty($log->old_values))
+                                        <div class="p-2 rounded bg-rose-950/50 border border-rose-800/60 text-rose-200 break-all">
+                                            <span class="font-bold block text-rose-300">Nilai Lama:</span>
+                                            {{ json_encode($log->old_values, JSON_UNESCAPED_UNICODE) }}
+                                        </div>
+                                    @endif
+                                    @if(!empty($log->new_values))
+                                        <div class="p-2 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-200 break-all">
+                                            <span class="font-bold block text-emerald-300">Nilai Baru:</span>
+                                            {{ json_encode($log->new_values, JSON_UNESCAPED_UNICODE) }}
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
+                        </div>
+                    @empty
+                        <div class="text-slate-400">Belum ada log audit tambahan untuk dokumen ini.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+    @endif
 
     <!-- MODAL: Hapus Dokumen -->
     <div x-show="deleteModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" x-cloak>

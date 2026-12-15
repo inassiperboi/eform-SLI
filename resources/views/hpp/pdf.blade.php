@@ -299,13 +299,13 @@
             <tr>
                 <th style="width: 17%;">Nama Item</th>
                 <th style="width: 4%;">op.</th>
-                <th style="width: 11%;">Nama Supplier</th>
-                <th style="width: 9%;">TGL Penawaran</th>
-                <th style="width: 13%;">Harga</th>
-                <th style="width: 12%;">HPP 1</th>
-                <th style="width: 11%;">Kondisi Harga</th>
-                <th style="width: 11%;">Inc. PPN/PPH</th>
-                <th style="width: 12%;">Ket. Tambahan</th>
+                <th style="width: 10%;">Nama Supplier</th>
+                <th style="width: 10%;">Bulan Penawaran</th>
+                <th style="width: 15%;">Harga Vendor</th>
+                <th style="width: 13%;">HPP 1</th>
+                <th style="width: 10%;">Kondisi Harga</th>
+                <th style="width: 10%;">Inc. PPN/PPH</th>
+                <th style="width: 11%;">Ket. Tambahan</th>
             </tr>
         </thead>
         <tbody>
@@ -314,14 +314,23 @@
                     <td>{{ $item->item_name }}</td>
                     <td class="text-center">{{ $item->option_number }}</td>
                     <td class="text-center">{{ $item->supplier_name ?: '-' }}</td>
-                    <td class="text-center">{{ $item->offer_date?->format('d/m/Y') ?: '-' }}</td>
+                    <td class="text-center">{{ $item->offer_month ?: ($item->offer_date?->translatedFormat('F Y') ?: '-') }}</td>
                     <td class="text-right">
-                        {{ number_format((float) $item->price, 0, ',', '.') }} {{ $item->price_unit }}
-                        @if((float) $item->qty_factor !== 1.0)
-                            <div style="font-size: 6.8px; color: #4b5563;">(&times; {{ rtrim(rtrim(number_format((float) $item->qty_factor, 2, ',', '.'), '0'), ',') }})</div>
+                        {{ number_format((float) $item->price, 0, ',', '.') }} /{{ $item->price_unit }}
+                        @if((float) $item->qty_factor !== 1.0 || (float) ($item->conversion_quantity ?: 1) !== 1.0)
+                            <div style="font-size: 6.8px; color: #4b5563;">
+                                (&times; {{ rtrim(rtrim(number_format((float) $item->qty_factor, 2, ',', '.'), '0'), ',') }}
+                                @if((float) ($item->conversion_quantity ?: 1) !== 1.0)
+                                    &divide; {{ rtrim(rtrim(number_format((float) $item->conversion_quantity, 2, ',', '.'), '0'), ',') }}
+                                @endif
+                                )
+                            </div>
                         @endif
                     </td>
-                    <td class="text-right font-bold">{{ number_format((float) $item->hpp1_amount, 0, ',', '.') }}</td>
+                    <td class="text-right font-bold">
+                        {{ number_format((float) $item->hpp1_amount, 0, ',', '.') }}
+                        <span style="font-size: 6.8px; font-weight: normal; color: #374151;">/{{ $item->hpp1_unit ?: ($revision->unit ?: 'sak') }}</span>
+                    </td>
                     <td class="text-center">{{ $item->price_condition ?: '-' }}</td>
                     <td class="text-center">{{ $item->tax_inclusion ?: '-' }}</td>
                     <td>{{ $item->additional_note ?: '' }}</td>
@@ -354,13 +363,14 @@
     <table class="data-table">
         <thead>
             <tr>
-                <th style="width: 24%;">Nama Item</th>
-                <th style="width: 6%;">op.</th>
-                <th style="width: 14%;">Supplier</th>
-                <th style="width: 15%;">Harga</th>
-                <th style="width: 9%;">Satuan</th>
-                <th style="width: 15%;">Kondisi Harga</th>
-                <th style="width: 17%;">SO Tujuan</th>
+                <th style="width: 22%;">Nama Item</th>
+                <th style="width: 5%;">op.</th>
+                <th style="width: 13%;">Supplier</th>
+                <th style="width: 14%;">Harga Vendor</th>
+                <th style="width: 9%;">Satuan Vendor</th>
+                <th style="width: 13%;">Kondisi Harga</th>
+                <th style="width: 13%;">SO Tujuan</th>
+                <th style="width: 11%;">Satuan HPP 1</th>
             </tr>
         </thead>
         <tbody>
@@ -369,14 +379,20 @@
                     <td>{{ $mat->item_name }}</td>
                     <td class="text-center font-bold">{{ $mat->option_number }}</td>
                     <td class="text-center">{{ $mat->supplier_name ?: '-' }}</td>
-                    <td class="text-right font-bold">{{ number_format((float) $mat->price, 2, ',', '.') }}</td>
+                    <td class="text-right font-bold">
+                        {{ number_format((float) $mat->price, 2, ',', '.') }}
+                        @if((float) ($mat->hpp1_price ?? $mat->price) !== (float) $mat->price)
+                            <div style="font-size: 6.8px; color: #065f46;">HPP1: {{ number_format((float) $mat->hpp1_price, 2, ',', '.') }}</div>
+                        @endif
+                    </td>
                     <td class="text-center">/{{ $mat->unit }}</td>
                     <td class="text-center">{{ $mat->price_condition ?: '-' }}</td>
                     <td class="text-center">{{ $mat->so_destination ?: '-' }}</td>
+                    <td class="text-center font-bold">/{{ $mat->hpp1_unit ?: $mat->unit }}</td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="7" class="text-center" style="color: #6b7280;">Belum ada item material.</td>
+                    <td colspan="8" class="text-center" style="color: #6b7280;">Belum ada item material.</td>
                 </tr>
             @endforelse
         </tbody>

@@ -23,8 +23,10 @@ class HppRevision extends Model
         'project_name',
         'project_location',
         'loading_origin',
+        'hpp_item_id',
         'item_name',
         'quantity',
+        'hpp_unit_id',
         'unit',
         'header_note',
         'logistics_section_label',
@@ -44,6 +46,10 @@ class HppRevision extends Model
         'archived_pdf_path',
         'archived_pdf_hash',
         'created_by',
+        'created_by_user_id',
+        'updated_by_user_id',
+        'represented_employee_id',
+        'delegation_id',
     ];
 
     /**
@@ -54,6 +60,13 @@ class HppRevision extends Model
         return [
             'revision_number' => 'integer',
             'parent_revision_id' => 'integer',
+            'hpp_item_id' => 'integer',
+            'hpp_unit_id' => 'integer',
+            'created_by' => 'integer',
+            'created_by_user_id' => 'integer',
+            'updated_by_user_id' => 'integer',
+            'represented_employee_id' => 'integer',
+            'delegation_id' => 'integer',
             'document_date' => 'date',
             'valid_from' => 'date',
             'valid_until' => 'date',
@@ -83,6 +96,26 @@ class HppRevision extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function createdByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    public function updatedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'updated_by_user_id');
+    }
+
+    public function representedEmployee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'represented_employee_id');
+    }
+
+    public function delegation(): BelongsTo
+    {
+        return $this->belongsTo(FormDelegation::class, 'delegation_id');
     }
 
     public function submitter(): BelongsTo

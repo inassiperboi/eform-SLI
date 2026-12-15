@@ -457,4 +457,96 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertStringContainsString($this->bodEndang->name, $html);
         $this->assertNotEmpty(Pdf::loadHTML($html)->output());
     }
+
+    public function test_fprd_can_be_saved_as_draft_and_submitted_with_empty_bank_transfer_fields(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $bankFieldNames = [
+            'dibayarkan_kepada',
+            'transfer_bank',
+            'transfer_atas_nama',
+            'transfer_no_rekening',
+        ];
+
+        $bankFields = $fprd->fields()->whereIn('name', $bankFieldNames)->get();
+        $this->assertCount(4, $bankFields);
+        foreach ($bankFields as $bf) {
+            $this->assertFalse((bool) $bf->is_required, "Field {$bf->name} harus tidak mandatory.");
+        }
+
+        // Field mandatory lain di FPRD tetap wajib diisi (tidak ikut berubah)
+        $deptField = $fprd->fields()->where('name', 'departemen')->firstOrFail();
+        $this->assertTrue((bool) $deptField->is_required);
+
+        // Pastikan HTML form tetap menampilkan keempat field namun TANPA atribut required dan TANPA tanda *
+        $response = $this->actingAs($this->employee)->get(route('forms.apply', $fprd->id));
+        $response->assertOk()
+            ->assertSee('Rekening Tujuan Transfer')
+            ->assertSee('Dibayarkan Kepada')
+            ->assertSee('Bank')
+            ->assertSee('Atas Nama')
+            ->assertSee('No. Rekening');
+
+        $pageHtml = $response->getContent();
+        foreach ($bankFieldNames as $fname) {
+            $this->assertSame(
+                1,
+                preg_match('/data-field-name="' . preg_quote($fname, '/') . '".*?<\/div>/s', $pageHtml, $match),
+                "Wrapper untuk {$fname} harus ditemukan pada form."
+            );
+            $block = $match[0];
+            $this->assertStringNotContainsString('text-rose-500 font-bold">*</span>', $block, "Label {$fname} tidak boleh memiliki tanda *.");
+            $this->assertDoesNotMatchRegularExpression('/\srequired(?:\s|>)/', $block, "Input {$fname} tidak boleh memiliki atribut required.");
+        }
+
+        // 1. Simpan Draft dengan seluruh informasi rekening dikosongkan
+        $draftPayload = [
+            'action' => 'draft',
+            'submission_title' => 'FPRD Tanpa Rekening - Draft',
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'OPERASIONAL',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'pengajuan_tanggal' => '15/12/2026',
+            'pengajuan_nominal' => '500000',
+            'pengajuan_rincian' => 'Pembelian operasional lapangan',
+            'dibayarkan_kepada' => '',
+            'transfer_bank' => '',
+            'transfer_atas_nama' => '',
+            'transfer_no_rekening' => '',
+            'fprd_use_bod' => 'tidak',
+        ];
+
+        $draftRes = $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), $draftPayload);
+        $draftRes->assertSessionHasNoErrors();
+
+        $draftSubmission = FormSubmission::where('title', 'FPRD Tanpa Rekening - Draft')->firstOrFail();
+        $this->assertEquals(FormSubmission::STATUS_DRAFT, $draftSubmission->status);
+        $draftRes->assertRedirect(route('submissions.show', $draftSubmission->id));
+
+        // 2. Submit pengajuan resmi dari form dengan seluruh informasi rekening tetap dikosongkan
+        $submitPayload = array_merge($draftPayload, [
+            'action' => 'submit',
+            'submission_id' => $draftSubmission->id,
+            'submission_title' => 'FPRD Tanpa Rekening - Submit Resmi',
+        ]);
+
+        $submitRes = $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), $submitPayload);
+        $submitRes->assertSessionHasNoErrors();
+        $submitRes->assertRedirect(route('submissions.show', $draftSubmission->id));
+
+        $draftSubmission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_WAITING_APPROVAL, $draftSubmission->status);
+        $this->assertNotEmpty($draftSubmission->document_number);
+
+        foreach ($bankFieldNames as $fname) {
+            $valRow = $draftSubmission->values()->where('field_name', $fname)->first();
+            $this->assertNotNull($valRow);
+            $this->assertSame('', (string) ($valRow->value ?? ''));
+        }
+
+        $pdfHtml = app(PdfService::class)->renderHtml($draftSubmission);
+        $this->assertStringContainsString('REKENING TUJUAN TRANSFER', $pdfHtml);
+        $this->assertNotEmpty(Pdf::loadHTML($pdfHtml)->output());
+    }
 }

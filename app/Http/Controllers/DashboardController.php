@@ -31,8 +31,11 @@ class DashboardController extends Controller
             'rejected' => (clone $userSubmissionsQuery)->where('status', FormSubmission::STATUS_REJECTED)->count(),
         ];
 
-        $recentSubmissions = FormSubmission::with(['formType', 'currentApproval'])
-            ->where('user_id', $user->id)
+        $recentSubmissions = FormSubmission::with(['formType', 'currentApproval', 'representedEmployee'])
+            ->where(function ($q) use ($user): void {
+                $q->where('user_id', $user->id)
+                    ->orWhere('created_by_user_id', $user->id);
+            })
             ->latest()
             ->take(6)
             ->get();

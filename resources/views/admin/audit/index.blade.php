@@ -1,7 +1,7 @@
 @extends('layouts.app', ['breadcrumb' => 'Audit Trail & Kepatuhan'])
 
 @section('content')
-<div class="space-y-6">
+<div class="space-y-6" x-data="{ selectedAudit: null }">
 
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -99,11 +99,12 @@
                 <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
                         <th class="py-3.5 px-4">Waktu (WIB)</th>
-                        <th class="py-3.5 px-4">Pegawai / User</th>
+                        <th class="py-3.5 px-4">Dibuat Oleh (Created By)</th>
+                        <th class="py-3.5 px-4">Atas Nama &amp; Menu Form</th>
                         <th class="py-3.5 px-4">Aktivitas</th>
                         <th class="py-3.5 px-4">No. Dokumen</th>
                         <th class="py-3.5 px-4">Keterangan Aktivitas</th>
-                        <th class="py-3.5 px-4">IP & Browser</th>
+                        <th class="py-3.5 px-4">IP &amp; Detail Audit</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -116,6 +117,21 @@
                         <td class="py-3 px-4 whitespace-nowrap">
                             <div class="font-bold text-slate-900">{{ $log->user_name }}</div>
                             <div class="text-[10px] text-slate-400 font-mono">{{ $log->user_nip }}</div>
+                        </td>
+                        <td class="py-3 px-4 whitespace-nowrap">
+                            @php
+                                $newVals = is_array($log->new_values) ? $log->new_values : [];
+                                $repName = $newVals['represented_employee_name'] ?? null;
+                                $menuCode = $newVals['form_menu'] ?? null;
+                            @endphp
+                            @if($repName)
+                                <div class="font-semibold text-emerald-800">{{ $repName }}</div>
+                            @else
+                                <span class="text-slate-400">-</span>
+                            @endif
+                            @if($menuCode)
+                                <span class="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[9px] font-bold mt-0.5">{{ $menuCode }}</span>
+                            @endif
                         </td>
                         <td class="py-3 px-4 whitespace-nowrap">
                             @php
@@ -140,14 +156,32 @@
                         <td class="py-3 px-4 text-slate-700 max-w-md">
                             {{ $log->notes ?: '-' }}
                         </td>
-                        <td class="py-3 px-4 font-mono text-[10px] text-slate-400 whitespace-nowrap">
+                        <td class="py-3 px-4 font-mono text-[10px] text-slate-400 whitespace-nowrap space-y-1">
                             <div>{{ $log->ip_address }}</div>
-                            <div class="truncate max-w-xs">{{ substr($log->user_agent, 0, 45) }}...</div>
+                            @php
+                                $auditDetailPayload = [
+                                    'document_number' => $log->document_number ?: '-',
+                                    'created_by' => $newVals['created_by_name'] ?? $log->user_name,
+                                    'represented_employee' => $newVals['represented_employee_name'] ?? '-',
+                                    'form_menu' => $newVals['form_menu'] ?? '-',
+                                    'created_at' => $log->created_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB',
+                                    'updated_by' => $newVals['updated_by_name'] ?? $log->user_name,
+                                    'action' => $log->action,
+                                    'notes' => $log->notes ?: '-',
+                                    'old_values' => $log->old_values,
+                                    'new_values' => $log->new_values,
+                                ];
+                            @endphp
+                            <button type="button"
+                                    @click="selectedAudit = {{ json_encode($auditDetailPayload) }}"
+                                    class="inline-flex px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-sans font-bold text-[10px]">
+                                Detail Audit
+                            </button>
                         </td>
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="6" class="p-8 text-center text-slate-400">
+                        <td colspan="7" class="p-8 text-center text-slate-400">
                             Tidak ada jejak audit trail yang cocok dengan filter.
                         </td>
                     </tr>
@@ -161,5 +195,60 @@
         </div>
     </div>
 
+    <!-- Modal Detail Audit Dokumen -->
+    <div x-show="selectedAudit" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 text-xs" @click.away="selectedAudit = null">
+            <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+                <div>
+                    <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px] uppercase">Detail Audit Internal</span>
+                    <h3 class="text-sm font-bold text-slate-900 mt-1" x-text="selectedAudit?.action + ' — ' + (selectedAudit?.document_number || '-')"></h3>
+                </div>
+                <button type="button" @click="selectedAudit = null" class="text-slate-400 hover:text-slate-700 text-lg font-bold">&times;</button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span class="text-[10px] text-slate-400 uppercase block">Nomor Dokumen</span>
+                    <span class="font-mono font-bold text-slate-900" x-text="selectedAudit?.document_number"></span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span class="text-[10px] text-slate-400 uppercase block">Menu Form</span>
+                    <span class="font-bold text-slate-900" x-text="selectedAudit?.form_menu"></span>
+                </div>
+                <div class="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                    <span class="text-[10px] text-amber-700 uppercase block">Dibuat Oleh (Created By)</span>
+                    <span class="font-bold text-slate-900" x-text="selectedAudit?.created_by"></span>
+                </div>
+                <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <span class="text-[10px] text-emerald-700 uppercase block">Atas Nama (Represented Employee)</span>
+                    <span class="font-bold text-slate-900" x-text="selectedAudit?.represented_employee"></span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span class="text-[10px] text-slate-400 uppercase block">Tanggal &amp; Waktu Aktivitas</span>
+                    <span class="font-mono font-semibold text-slate-900" x-text="selectedAudit?.created_at"></span>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <span class="text-[10px] text-slate-400 uppercase block">Terakhir Diubah Oleh</span>
+                    <span class="font-bold text-slate-900" x-text="selectedAudit?.updated_by"></span>
+                </div>
+            </div>
+
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <span class="text-[10px] text-slate-400 uppercase block">Riwayat Aktivitas</span>
+                <p class="text-slate-800 mt-0.5" x-text="selectedAudit?.notes"></p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3" x-show="selectedAudit?.old_values || selectedAudit?.new_values">
+                <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 font-mono text-[10px] break-all" x-show="selectedAudit?.old_values">
+                    <span class="font-bold text-rose-800 block mb-1 font-sans">Riwayat Perubahan (Nilai Lama):</span>
+                    <pre class="whitespace-pre-wrap" x-text="JSON.stringify(selectedAudit?.old_values, null, 2)"></pre>
+                </div>
+                <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-[10px] break-all" x-show="selectedAudit?.new_values">
+                    <span class="font-bold text-emerald-800 block mb-1 font-sans">Riwayat Perubahan (Nilai Baru):</span>
+                    <pre class="whitespace-pre-wrap" x-text="JSON.stringify(selectedAudit?.new_values, null, 2)"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 @endsection
