@@ -96,48 +96,21 @@
             @if(isset($leaveStats) && $leaveStats)
                 <!-- Leave Quota Status Card for FPC -->
                 <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#fbf9f5] via-[#f7f5ef] to-[#efe9db] border border-[#ded8cb] shadow-xs">
-                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-[#ded8cb]/80 pb-2.5">
-                        <div class="flex items-center space-x-2">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center space-x-2.5">
                             <span class="w-2.5 h-2.5 rounded-full bg-[#007c36]"></span>
-                            <span class="text-xs font-bold uppercase tracking-wider text-[#007c36]">Informasi Hak & Kuota Cuti Karyawan</span>
+                            <div>
+                                <span class="text-xs font-bold uppercase tracking-wider text-[#007c36] block">Jatah Cuti Tersedia</span>
+                                <span class="text-[11px] text-slate-500">Tahun Berjalan <span class="font-mono font-semibold" id="displayJatahYear">{{ $leaveStats['year'] }}</span></span>
+                            </div>
                         </div>
-                        <div class="flex items-center space-x-2">
-                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#007c36]/10 text-[#007c36] border border-[#007c36]/20 font-mono">
-                                Tahun Berjalan {{ $leaveStats['year'] }}
-                            </span>
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                        <div class="p-3 bg-white rounded-xl border border-[#ded8cb] shadow-2xs">
-                            <span class="text-[10px] uppercase font-bold text-slate-400 block">Jatah Tahunan</span>
-                            <span class="text-base sm:text-lg font-black text-slate-800 font-mono">{{ $leaveStats['quota'] }} <span class="text-xs font-semibold text-slate-500">Hari</span></span>
-                            <span class="text-[9px] text-slate-500 block mt-0.5">
-                                @if(($leaveStats['joint_leave_deduct'] ?? 0) > 0)
-                                    Awal {{ $leaveStats['default_quota'] }} - {{ $leaveStats['joint_leave_deduct'] }} cuti bersama
-                                @else
-                                    Awal {{ $leaveStats['default_quota'] ?? 12 }} hr &bull; Reset tiap tahun
-                                @endif
-                            </span>
-                        </div>
-                        <div class="p-3 bg-white rounded-xl border border-[#ded8cb] shadow-2xs">
-                            <span class="text-[10px] uppercase font-bold text-slate-400 block">Cuti Terpakai</span>
-                            <span class="text-base sm:text-lg font-black text-amber-700 font-mono">{{ $leaveStats['used'] }} <span class="text-xs font-semibold text-slate-500">Hari</span></span>
-                            <span class="text-[9px] text-slate-400 block mt-0.5">Tahun {{ $leaveStats['year'] }}</span>
-                        </div>
-                        <div class="p-3 bg-white rounded-xl border border-[#ded8cb] shadow-2xs">
-                            <span class="text-[10px] uppercase font-bold text-slate-400 block">Sisa Cuti Tersedia</span>
-                            <span class="text-base sm:text-lg font-black text-[#007c36] font-mono" id="displaySisaAwal">{{ $leaveStats['remaining'] }} <span class="text-xs font-semibold text-slate-500">Hari</span></span>
-                            <span class="text-[9px] text-emerald-700 block mt-0.5">Hak aktif saat ini</span>
-                        </div>
-                        <div class="p-3 bg-white rounded-xl border border-[#ded8cb] shadow-2xs">
-                            <span class="text-[10px] uppercase font-bold text-slate-400 block">Sisa Cuti Baru</span>
-                            <span class="text-base sm:text-lg font-black text-blue-700 font-mono" id="displaySisaAkhir">{{ $leaveStats['remaining'] }} <span class="text-xs font-semibold text-slate-500">Hari</span></span>
-                            <span class="text-[9px] text-blue-600 block mt-0.5">Setelah pengajuan ini</span>
+                        <div class="px-4 py-2.5 bg-white rounded-xl border border-[#ded8cb] shadow-2xs text-right">
+                            <span class="text-xl sm:text-2xl font-black text-[#007c36] font-mono" id="displayJatahTersedia">{{ $leaveStats['remaining'] }} <span class="text-xs font-semibold text-slate-500">Hari</span></span>
                         </div>
                     </div>
                     <div id="leaveQuotaWarning" class="hidden mt-3 p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs flex items-center space-x-2">
                         <svg class="w-4 h-4 text-rose-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-                        <span>Jumlah hari cuti yang Anda ajukan melebihi sisa kuota cuti tahunan berjalan.</span>
+                        <span>Jumlah hari cuti yang Anda ajukan melebihi jatah cuti tersedia.</span>
                     </div>
                 </div>
             @endif
@@ -1189,7 +1162,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const tglSelesai = document.querySelector('input[name="tanggal_selesai"]');
     const jmlHari = document.querySelector('input[name="jumlah_hari"]');
     const sisaCutiInput = document.querySelector('input[name="sisa_cuti"]');
-    const displaySisaAkhir = document.getElementById('displaySisaAkhir');
+    const displayJatahTersedia = document.getElementById('displayJatahTersedia');
+    const displayJatahYear = document.getElementById('displayJatahYear');
     const leaveQuotaWarning = document.getElementById('leaveQuotaWarning');
     const fpcDateRangeWarning = document.getElementById('fpcDateRangeWarning');
     const fpcCalendarBreakdown = document.getElementById('fpcCalendarBreakdown');
@@ -1338,8 +1312,11 @@ document.addEventListener('DOMContentLoaded', function () {
             sisaCutiInput.value = remainingAfter;
         }
 
-        if (displaySisaAkhir) {
-            displaySisaAkhir.textContent = remainingAfter + ' Hari';
+        if (displayJatahTersedia) {
+            displayJatahTersedia.innerHTML = remainingForYear + ' <span class="text-xs font-semibold text-slate-500">Hari</span>';
+        }
+        if (displayJatahYear) {
+            displayJatahYear.textContent = activeYear;
         }
 
         if (leaveQuotaWarning) {

@@ -298,10 +298,11 @@ class WorkCalendarAndLeaveTest extends TestCase
             ->get(route('dashboard'));
 
         $res->assertOk()
-            ->assertSee('Jatah Cuti Awal')
-            ->assertSee('Cuti Bersama (Kolektif)')
-            ->assertSee('Cuti Pribadi Terpakai')
-            ->assertSee('Sisa Saldo Aktual');
+            ->assertSee('Jatah Cuti (')
+            ->assertSee('Hari Libur yang Memotong Jatah Cuti')
+            ->assertSee('Jatah Cuti Tersedia')
+            ->assertSee('Cuti Pribadi yang Sudah Terpakai')
+            ->assertDontSee('-2 Hari');
 
         $apiRes = $this->actingAs($this->employee)
             ->getJson(route('work-calendar.calculate-leave', [
@@ -402,5 +403,74 @@ class WorkCalendarAndLeaveTest extends TestCase
             ->get(route('submissions.pdf-stream', $submission->id));
         $pdfRes->assertOk();
         $this->assertStringStartsWith('%PDF-', $pdfRes->getContent());
+    }
+
+    public function test_leave_balance_is_fully_restored_when_rejected_or_cancelled_before_full_approval(): void
+    {
+        /** @var WorkCalendarService $service */
+        $service = app(WorkCalendarService::class);
+        $service->setMonthActive(2027, 7, true, $this->admin);
+
+        $formFpc = FormType::where('code', 'FPC')->firstOrFail();
+        $approvalService = app(\App\Services\ApprovalService::class);
+
+        $initialRemaining = $this->employee->getRemainingAnnualLeaveDays(2027);
+
+        // 1. Submit 3-day leave (2027-07-05 .. 2027-07-07)
+        $this->actingAs($this->employee)->post(route('forms.submit', $formFpc->id), [
+            'action' => 'submit',
+            'submission_title' => 'Uji Pengembalian Saldo Saat Batal/Ditolak',
+            'jenis_cuti' => 'tahunan',
+            'tanggal_mulai' => '2027-07-05',
+            'tanggal_selesai' => '2027-07-07',
+            'pegawai_pengganti' => $this->pengganti->id,
+            'alasan_cuti' => 'Keperluan keluarga',
+            'no_telepon' => '081234567890',
+        ])->assertRedirect();
+
+        $sub1 = FormSubmission::where('user_id', $this->employee->id)->latest('id')->firstOrFail();
+        $this->assertEquals(3, (int) $sub1->getValue('jumlah_hari'));
+        $this->assertEquals($initialRemaining - 3, $this->employee->fresh()->getRemainingAnnualLeaveDays(2027));
+
+        // Step 1 (Pengganti) approves -> still in review, NOT yet approved by all
+        $approvalService->approve($sub1->fresh(), $this->pengganti, 'Siap backup');
+        $sub1->refresh();
+        $this->assertEquals(FormSubmission::STATUS_IN_REVIEW, $sub1->status);
+        $this->assertEquals($initialRemaining - 3, $this->employee->fresh()->getRemainingAnnualLeaveDays(2027));
+
+        // Submitter cancels (voids) while not yet approved by all -> balance MUST restore by 3
+        $this->actingAs($this->employee)->post(route('submissions.void', $sub1->id), [
+            'void_reason' => 'Rencana cuti dibatalkan oleh pemohon sebelum seluruh pihak menyetujui.',
+        ])->assertRedirect(route('submissions.show', $sub1->id));
+
+        $sub1->refresh();
+        $this->assertEquals(FormSubmission::STATUS_VOID, $sub1->status);
+        $this->assertEquals($initialRemaining, $this->employee->fresh()->getRemainingAnnualLeaveDays(2027));
+        $this->assertEquals(0, $this->employee->fresh()->getUsedAnnualLeaveDays(2027));
+
+        // 2. Submit another 2-day leave (2027-07-12 .. 2027-07-13), approved by Step 1 & Step 2, then REJECTED at Step 3 (HR)
+        $this->actingAs($this->employee)->post(route('forms.submit', $formFpc->id), [
+            'action' => 'submit',
+            'submission_title' => 'Uji Pengembalian Saldo Saat Ditolak HR',
+            'jenis_cuti' => 'tahunan',
+            'tanggal_mulai' => '2027-07-12',
+            'tanggal_selesai' => '2027-07-13',
+            'pegawai_pengganti' => $this->pengganti->id,
+            'alasan_cuti' => 'Keperluan pribadi',
+            'no_telepon' => '081234567890',
+        ])->assertRedirect();
+
+        $sub2 = FormSubmission::where('user_id', $this->employee->id)->latest('id')->firstOrFail();
+        $this->assertEquals($initialRemaining - 2, $this->employee->fresh()->getRemainingAnnualLeaveDays(2027));
+
+        $approvals2 = $sub2->approvals()->orderBy('step_order')->get();
+        $approvalService->approve($sub2->fresh(), User::findOrFail($approvals2[0]->user_id), 'OK');
+        $approvalService->approve($sub2->fresh(), User::findOrFail($approvals2[1]->user_id), 'OK');
+        $approvalService->reject($sub2->fresh(), User::findOrFail($approvals2[2]->user_id), 'Bentrok jadwal audit.');
+
+        $sub2->refresh();
+        $this->assertEquals(FormSubmission::STATUS_REJECTED, $sub2->status);
+        $this->assertEquals($initialRemaining, $this->employee->fresh()->getRemainingAnnualLeaveDays(2027));
+        $this->assertEquals(0, $this->employee->fresh()->getUsedAnnualLeaveDays(2027));
     }
 }

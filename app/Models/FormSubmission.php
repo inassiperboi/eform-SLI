@@ -175,11 +175,21 @@ class FormSubmission extends Model
 
     public function canBeVoidedBy(User $user): bool
     {
-        if (in_array($this->status, [self::STATUS_DRAFT, self::STATUS_VOID])) {
+        if (in_array($this->status, [self::STATUS_DRAFT, self::STATUS_VOID, self::STATUS_REJECTED], true)) {
             return false;
         }
 
-        return $user->hasRole('Super Administrator') || $user->can('documents.void');
+        if ($user->hasRole('Super Administrator') || $user->can('documents.void')) {
+            return true;
+        }
+
+        if (in_array($this->status, [self::STATUS_SUBMITTED, self::STATUS_WAITING_APPROVAL, self::STATUS_IN_REVIEW], true)) {
+            return $user->id === $this->user_id
+                || ($this->created_by_user_id !== null && $user->id === $this->created_by_user_id)
+                || $user->isHr();
+        }
+
+        return false;
     }
 
     public function isCompleted(): bool

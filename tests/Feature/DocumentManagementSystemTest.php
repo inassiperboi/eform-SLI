@@ -852,14 +852,13 @@ class DocumentManagementSystemTest extends TestCase
         $this->assertEquals(0, $employee->getUsedAnnualLeaveDays(2027));
         $this->assertEquals(12, $employee->getRemainingAnnualLeaveDays(2027));
 
-        // 3. Check leave stats card on form page
+        // 3. Check leave stats card on form page (shows only Jatah Cuti Tersedia)
         $formPageResponse = $this->get(route('forms.apply', $formFpc->id));
         $formPageResponse->assertStatus(200);
-        $formPageResponse->assertSee('Informasi Hak & Kuota Cuti Karyawan', false);
-        $formPageResponse->assertSee('Jatah Tahunan');
+        $formPageResponse->assertSee('Jatah Cuti Tersedia');
         $formPageResponse->assertSee('12');
-        $formPageResponse->assertSee('Cuti Terpakai');
-        $formPageResponse->assertSee('7');
+        $formPageResponse->assertDontSee('Informasi Hak & Kuota Cuti Karyawan', false);
+        $formPageResponse->assertDontSee('Sisa Cuti Baru');
     }
 
     public function test_form_cuti_custom_boxed_template_pdf_rendering(): void
