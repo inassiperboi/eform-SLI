@@ -66,7 +66,7 @@
                 </button>
 
                 <button @click="approveModalOpen = true" 
-                        class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md transition flex items-center space-x-1.5">
+                        class="px-5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-900 border border-amber-300 text-xs font-bold rounded-xl shadow-md transition flex items-center space-x-1.5">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
                     <span>Setujui Dokumen</span>
                 </button>
