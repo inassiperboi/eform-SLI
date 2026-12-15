@@ -1150,26 +1150,26 @@ class HcFormsCatalogSeeder extends Seeder
             ],
         ], [
             [
+                'step_name' => 'Persetujuan Human Capital Manager',
+                'approver_type' => 'hcm_final',
+                'is_mandatory' => true,
+            ],
+            [
                 'step_name' => 'Persetujuan General Manager Divisi',
                 'approver_type' => 'gm_division',
                 'is_mandatory' => true,
             ],
             [
-                'step_name' => 'Persetujuan Finance Manager',
-                'approver_type' => 'finance_manager',
-                'is_mandatory' => true,
-            ],
-            [
-                'step_name' => 'Final Approval Human Capital Manager',
-                'approver_type' => 'hcm_final',
-                'is_mandatory' => true,
-            ],
-            [
-                'step_name' => 'Persetujuan BOD (Non Project / Realisasi > Pengajuan)',
+                'step_name' => 'Persetujuan BOD (Direksi)',
                 'approver_type' => 'bod_fprd_conditional',
                 'is_mandatory' => false,
             ],
-        ], 'Tahapan: GM/Atasan -> Finance Manager -> HC Manager -> Kondisional BOD (Non-Project / Realisasi melebihi Pengajuan)');
+            [
+                'step_name' => 'Final Approval Finance Manager',
+                'approver_type' => 'finance_manager',
+                'is_mandatory' => true,
+            ],
+        ], 'Tahapan: HR (HC Manager) -> (GM Divisi untuk non-GM) -> Opsional BOD -> FAT (Finance Manager)');
 
         // 8. FBAP: Form Berita Acara Penyimpangan (FORM-HC-026-REV02)
         $syncHcForm([

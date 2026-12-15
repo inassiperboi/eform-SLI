@@ -219,7 +219,7 @@ class SubmissionService
                 $rawBodIds = is_array($formData['fprd_bod_user_ids'] ?? null) ? $formData['fprd_bod_user_ids'] : [];
                 $validBodIds = collect($rawBodIds)
                     ->map(fn ($id): int => (int) $id)
-                    ->filter(fn (int $id): bool => $id > 0 && $id !== $user->id)
+                    ->filter(fn (int $id): bool => $id > 0 && $id !== $representedUser->id)
                     ->unique()
                     ->values();
 

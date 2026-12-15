@@ -97,9 +97,9 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
         $this->assertEquals([
+            $this->hcm->id,
             $this->gmBisnis->id,
             $this->financeManager->id,
-            $this->hcm->id,
         ], $approverIds);
 
         $approvalService = app(ApprovalService::class);
@@ -121,12 +121,12 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertNotEmpty($pdfBytes);
     }
 
-    public function test_fprd_non_project_and_excess_realisasi_include_bod_approval(): void
+    public function test_fprd_non_gm_never_routes_to_bod_even_on_non_project_or_excess_realisasi(): void
     {
         $fprd = FormType::where('code', 'FPRD')->firstOrFail();
         $submissionService = app(SubmissionService::class);
 
-        // Non-project overhead example matching user reference
+        // Pengaju bukan GM (staf biasa) meski Non-Project & realisasi > pengajuan tanpa memilih 'ya' -> HR -> GM -> FAT (tanpa BOD)
         $submission = $submissionService->submit($this->employee, $fprd, [
             'departemen' => 'BIS',
             'jenis_pengeluaran' => 'ENTERTAIN',
@@ -151,13 +151,12 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
         $this->assertEquals([
+            $this->hcm->id,
             $this->gmBisnis->id,
             $this->financeManager->id,
-            $this->hcm->id,
-            $this->bodEndang->id,
         ], $approverIds);
 
-        // Also verify PROJECT with realisasi > pengajuan triggers BOD
+        // Also verify PROJECT with realisasi > pengajuan for non-GM does NOT route to BOD
         $excessProj = $submissionService->submit($this->employee, $fprd, [
             'departemen' => 'MKT',
             'jenis_pengeluaran' => 'LAIN_LAIN',
@@ -173,7 +172,11 @@ class NewFormsFprdFbapFprTest extends TestCase
         ], null, 'Realisasi Melebihi Pengajuan');
 
         $excessIds = $excessProj->approvals()->orderBy('step_order')->pluck('user_id')->all();
-        $this->assertContains($this->bodEndang->id, $excessIds);
+        $this->assertEquals([
+            $this->hcm->id,
+            $this->gmBisnis->id,
+            $this->financeManager->id,
+        ], $excessIds);
     }
 
     public function test_fbap_routes_atasan_then_bod_and_renders_indonesian_narrative_and_bod_slots(): void
@@ -349,11 +352,11 @@ class NewFormsFprdFbapFprTest extends TestCase
         $bodWiwien = User::where('username', 'wiwienindarto')->firstOrFail();
         $sekretarisDirektur = User::where('username', 'charina.ga')->firstOrFail();
 
-        // 1. UI displays BOD selection controls and all Direksi choices (excluding Sekretaris Direktur)
+        // 1. UI shows BOD option with updated "HR, GM & FAT" wording and Direksi choices (excluding Sekretaris Direktur)
         $this->actingAs($this->employee)->get(route('forms.apply', $fprd->id))
             ->assertOk()
             ->assertSee('Pengaturan Persetujuan BOD (Direksi)')
-            ->assertSee('Tidak Menggunakan Persetujuan BOD')
+            ->assertSee('Persetujuan cukup diproses oleh HR, GM &amp; FAT.', false)
             ->assertSee($bodAntoni->name)
             ->assertSee($this->bodEndang->name)
             ->assertSee($bodWiwien->name)
@@ -362,7 +365,7 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertFalse($sekretarisDirektur->isBod());
 
         // 2. HTTP validation requires at least 1 BOD when 'ya' is selected on submit
-        $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), [
+        $this->actingAs($this->gmBisnis)->post(route('forms.submit', $fprd->id), [
             'action' => 'submit',
             'submission_title' => 'FPRD Butuh BOD Tanpa Pilihan',
             'departemen' => 'BIS',
@@ -373,8 +376,8 @@ class NewFormsFprdFbapFprTest extends TestCase
             'fprd_bod_user_ids' => [],
         ])->assertSessionHasErrors('fprd_bod_user_ids');
 
-        // 3. Explicit 'tidak' skips BOD even on NON_PROJECT
-        $noBodRes = $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), [
+        // 3. Explicit 'tidak' by GM skips BOD -> goes HR -> Finance
+        $noBodRes = $this->actingAs($this->gmBisnis)->post(route('forms.submit', $fprd->id), [
             'action' => 'submit',
             'submission_title' => 'FPRD Tanpa BOD',
             'departemen' => 'BIS',
@@ -399,13 +402,12 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $noBodSubmission = FormSubmission::where('title', 'FPRD Tanpa BOD')->firstOrFail();
         $this->assertEquals([
-            $this->gmBisnis->id,
-            $this->financeManager->id,
             $this->hcm->id,
+            $this->financeManager->id,
         ], $noBodSubmission->approvals()->orderBy('step_order')->pluck('user_id')->all());
 
-        // 4. Selecting 'ya' with 2 Direksi routes sequentially through both BODs and renders both stamps in PDF
-        $multiBodRes = $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), [
+        // 4. GM selecting 'ya' with 2 Direksi routes HR -> BOD(s) -> Finance Manager
+        $multiBodRes = $this->actingAs($this->gmBisnis)->post(route('forms.submit', $fprd->id), [
             'action' => 'submit',
             'submission_title' => 'FPRD Multi BOD Direksi',
             'departemen' => 'BIS',
@@ -437,11 +439,10 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $multiBodSubmission = FormSubmission::where('title', 'FPRD Multi BOD Direksi')->firstOrFail();
         $this->assertEquals([
-            $this->gmBisnis->id,
-            $this->financeManager->id,
             $this->hcm->id,
             $bodAntoni->id,
             $this->bodEndang->id,
+            $this->financeManager->id,
         ], $multiBodSubmission->approvals()->orderBy('step_order')->pluck('user_id')->all());
 
         $approvalService = app(ApprovalService::class);
@@ -557,7 +558,7 @@ class NewFormsFprdFbapFprTest extends TestCase
         // Pastikan GM (Odysseus) tetap punya atasan BOD secara struktur organisasi
         $this->assertTrue($this->gmBisnis->isGeneralManager());
 
-        // Ketika GM mengajukan FPRD tanpa memilih BOD, alur tidak naik ke BOD lagi -> langsung Finance Manager -> HC Manager
+        // Ketika GM mengajukan FPRD tanpa memilih BOD, alur tidak naik ke BOD lagi -> langsung HC Manager (HR) -> Finance Manager
         $res = $this->actingAs($this->gmBisnis)->post(route('forms.submit', $fprd->id), [
             'action' => 'submit',
             'submission_title' => 'FPRD Langsung Oleh GM',
@@ -577,8 +578,8 @@ class NewFormsFprdFbapFprTest extends TestCase
         $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
 
         $this->assertEquals([
-            $this->financeManager->id,
             $this->hcm->id,
+            $this->financeManager->id,
         ], $approverIds);
 
         $approvalService = app(ApprovalService::class);
@@ -608,7 +609,7 @@ class NewFormsFprdFbapFprTest extends TestCase
             'fprd_use_bod' => 'tidak',
         ], null, 'FPRD Review Layout PDF');
 
-        $this->actingAs($this->financeManager)
+        $this->actingAs($this->hcm)
             ->get(route('verifier.review', $fprdSub->id))
             ->assertOk()
             ->assertSee('Layout Dokumen (PDF)')

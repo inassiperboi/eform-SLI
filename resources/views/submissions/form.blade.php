@@ -937,7 +937,7 @@
                             <input type="radio" name="fprd_use_bod" value="tidak" x-model="useBod" class="mt-0.5 text-[#007c36] focus:ring-[#007c36]">
                             <div class="text-xs">
                                 <span class="font-bold text-slate-900 block">Tidak Menggunakan Persetujuan BOD</span>
-                                <span class="text-[11px] text-slate-500">Persetujuan cukup diproses oleh GM/Atasan, Finance &amp; Human Capital.</span>
+                                <span class="text-[11px] text-slate-500">Persetujuan cukup diproses oleh HR, GM &amp; FAT.</span>
                             </div>
                         </label>
 

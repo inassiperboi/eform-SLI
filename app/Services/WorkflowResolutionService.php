@@ -22,6 +22,10 @@ class WorkflowResolutionService
     public function resolveWorkflowForSubmission(FormSubmission $submission): array
     {
         $formType = $submission->formType;
+        if ($formType->code === 'FPRD') {
+            return $this->resolveFprdWorkflow($submission);
+        }
+
         $workflow = ApprovalWorkflow::where('form_type_id', $formType->id)
             ->where('is_active', true)
             ->with(['steps.position', 'steps.division', 'steps.user'])
@@ -142,6 +146,102 @@ class WorkflowResolutionService
         }
 
         return $steps;
+    }
+
+    /**
+     * Resolve deterministic approval flow for Form Pengajuan dan Realisasi Dana (FPRD):
+     * - Non-GM / Staff / Manager: HR (HCM) -> GM Divisi -> (BOD if explicitly selected) -> Finance Manager (FAT)
+     * - GM: HR (HCM) -> BOD (if selected) -> Finance Manager (FAT)
+     *
+     * @return array<int, array<string, mixed>>
+     * @throws Exception
+     */
+    protected function resolveFprdWorkflow(FormSubmission $submission): array
+    {
+        $submitter = $submission->user;
+        $steps = [];
+        $order = 1;
+
+        // 1. HR (Human Capital Manager) pertama
+        if (!$submitter->skip_level3_approval) {
+            $hcm = $this->findHumanCapitalManager();
+            if (!$hcm) {
+                throw new Exception("Pejabat berwenang untuk tahapan 'Persetujuan Human Capital Manager' belum ditentukan atau tidak aktif dalam sistem.");
+            }
+            $steps[] = $this->formatFprdStep(
+                $order++,
+                $this->resolveStepDisplayName('hcm_final', 'Persetujuan Human Capital Manager', $hcm),
+                $hcm,
+                'Human Capital Manager',
+                'Human Capital'
+            );
+        }
+
+        // 2. Atasan: Non-GM ke GM Divisi; GM langsung ke BOD yang dipilih (jika ada)
+        if (!$submitter->isGeneralManager() && !$submitter->isBod()) {
+            if (!$submitter->skip_level2_approval) {
+                $gm = $this->findGeneralManagerForUser($submitter);
+                if (!$gm) {
+                    throw new Exception("Pejabat berwenang untuk tahapan 'Persetujuan General Manager Divisi' belum ditentukan atau tidak aktif dalam sistem.");
+                }
+                $steps[] = $this->formatFprdStep(
+                    $order++,
+                    $this->resolveStepDisplayName('gm_division', 'Persetujuan General Manager Divisi', $gm),
+                    $gm,
+                    'General Manager',
+                    $gm->division?->name ?? 'Divisi Terkait'
+                );
+            }
+        }
+
+        $bodApprovers = $this->resolveFprdConditionalBods($submitter, $submission);
+        foreach ($bodApprovers as $bodApprover) {
+            $alreadyIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $bodApprover->id);
+            if ($alreadyIncluded) {
+                continue;
+            }
+            $steps[] = $this->formatFprdStep(
+                $order++,
+                $this->resolveStepDisplayName('bod_fprd_conditional', 'Persetujuan BOD (Direksi)', $bodApprover),
+                $bodApprover,
+                'Direksi',
+                'Direksi & Dewan Komisaris'
+            );
+        }
+
+        // 3. Tahap Akhir: Finance / FAT Manager
+        $financeManager = $this->findFinanceManager();
+        if (!$financeManager) {
+            throw new Exception("Pejabat berwenang untuk tahapan 'Final Approval Finance Manager' belum ditentukan atau tidak aktif dalam sistem.");
+        }
+        $steps[] = $this->formatFprdStep(
+            $order++,
+            $this->resolveStepDisplayName('finance_manager', 'Final Approval Finance Manager', $financeManager),
+            $financeManager,
+            'FAT Manager',
+            'Divisi Keuangan & Akuntansi (FAT)'
+        );
+
+        return $steps;
+    }
+
+    /**
+     * Format a standardized approval step array for FPRD workflow resolution.
+     *
+     * @return array<string, mixed>
+     */
+    protected function formatFprdStep(int $order, string $stepName, User $approver, string $defaultPosition, string $defaultDivision): array
+    {
+        return [
+            'step_order' => $order,
+            'step_name' => $stepName,
+            'user_id' => $approver->id,
+            'verifier_name' => $approver->name,
+            'verifier_employee_id' => $approver->employee_id ?? 'N/A',
+            'verifier_position' => $approver->position?->name ?? $defaultPosition,
+            'verifier_division' => $approver->division?->name ?? $defaultDivision,
+            'status' => FormApproval::STATUS_PENDING,
+        ];
     }
 
     /**
@@ -281,6 +381,11 @@ class WorkflowResolutionService
             }
 
             return $resolved;
+        }
+
+        // Default ketika fprd_use_bod belum dipilih: hanya aktifkan BOD otomatis jika pengaju adalah GM pada Non-Project/kelebihan realisasi
+        if (!$submitter->isGeneralManager()) {
+            return [];
         }
 
         $kategori = strtoupper(trim((string) ($submission->getValue('kategori_biaya') ?? '')));
