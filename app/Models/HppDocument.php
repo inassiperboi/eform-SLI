@@ -287,4 +287,20 @@ class HppDocument extends Model
             || (int) $this->created_by === (int) $user->id
             || ($this->created_by_user_id !== null && (int) $this->created_by_user_id === (int) $user->id);
     }
+
+    /**
+     * Determine whether this document may be permanently deleted by the user (only Draft or Dibatalkan).
+     */
+    public function canBeDeletedBy(User $user): bool
+    {
+        if ($this->isFinalCompleted()) {
+            return false;
+        }
+
+        if (in_array($this->status, [self::STATUS_WAITING_SIGNATURE, self::STATUS_PARTIALLY_APPROVED], true)) {
+            return false;
+        }
+
+        return $this->canManageContributors($user);
+    }
 }

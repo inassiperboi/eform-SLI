@@ -124,8 +124,16 @@
                                     @endif
                                 </div>
                             </td>
+                            @php
+                                $canOpenDirectEdit = $rev
+                                    && $rev->isEditable()
+                                    && !$doc->isCancelled()
+                                    && !$doc->isFinalCompleted()
+                                    && $doc->canBeEditedBy(auth()->user());
+                                $openDocUrl = $canOpenDirectEdit ? route('hpp.edit', $doc->id) : route('hpp.show', $doc->id);
+                            @endphp
                             <td class="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                                <a href="{{ route('hpp.show', $doc->id) }}"
+                                <a href="{{ $openDocUrl }}"
                                    class="inline-flex px-3 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-lg text-[11px]">
                                     Buka Dokumen
                                 </a>
@@ -134,6 +142,17 @@
                                        class="inline-flex px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-[11px]">
                                         Download PDF
                                     </a>
+                                @endif
+                                @if($doc->canBeDeletedBy(auth()->user()))
+                                    <form method="POST" action="{{ route('hpp.destroy', $doc->id) }}" class="inline-block"
+                                          onsubmit="return confirm('Hapus permanen dokumen HPP 1 {{ $rev?->document_number ?? $doc->base_document_number }}? Tindakan ini tidak dapat dibatalkan.');">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit"
+                                                class="inline-flex px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-lg text-[11px] transition">
+                                            Hapus
+                                        </button>
+                                    </form>
                                 @endif
                             </td>
                         </tr>

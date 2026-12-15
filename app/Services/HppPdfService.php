@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\Storage;
 class HppPdfService
 {
     /**
-     * Generate raw PDF binary bytes for the given HPP revision.
+     * Render official HPP 1 HTML view (used for both PDF rendering and read-only in-app viewer).
      */
-    public function renderPdfBytes(HppRevision $revision, bool $isPreview = false): string
+    public function renderHtml(HppRevision $revision, bool $isPreview = false): string
     {
         $revision->loadMissing([
             'document.project',
@@ -28,16 +28,6 @@ class HppPdfService
             'creator',
         ]);
 
-        // If already approved and archived on disk, return immutable archived PDF bytes unless preview explicitly requested.
-        if (
-            !$isPreview
-            && $revision->status === HppDocument::STATUS_APPROVED
-            && $revision->archived_pdf_path
-            && Storage::disk('local')->exists($revision->archived_pdf_path)
-        ) {
-            return (string) Storage::disk('local')->get($revision->archived_pdf_path);
-        }
-
         $logoPath = public_path('images/logo-sli.png');
         $logoBase64 = file_exists($logoPath)
             ? 'data:image/png;base64,' . base64_encode((string) file_get_contents($logoPath))
@@ -51,7 +41,7 @@ class HppPdfService
 
         $isDraftOrPreview = $isPreview || $revision->status !== HppDocument::STATUS_APPROVED;
 
-        $html = view('hpp.pdf', [
+        return view('hpp.pdf', [
             'revision' => $revision,
             'document' => $revision->document,
             'logoBase64' => $logoBase64,
@@ -60,6 +50,26 @@ class HppPdfService
             'selectedAlternatives' => $revision->shippingAlternatives->where('is_selected_for_final', true)->values(),
             'logisticsTotal' => (float) $revision->logisticsItems->sum('hpp1_amount'),
         ])->render();
+    }
+
+    /**
+     * Generate raw PDF binary bytes for the given HPP revision.
+     */
+    public function renderPdfBytes(HppRevision $revision, bool $isPreview = false): string
+    {
+        $revision->loadMissing(['document']);
+
+        // If already approved and archived on disk, return immutable archived PDF bytes unless preview explicitly requested.
+        if (
+            !$isPreview
+            && $revision->status === HppDocument::STATUS_APPROVED
+            && $revision->archived_pdf_path
+            && Storage::disk('local')->exists($revision->archived_pdf_path)
+        ) {
+            return (string) Storage::disk('local')->get($revision->archived_pdf_path);
+        }
+
+        $html = $this->renderHtml($revision, $isPreview);
 
         $pdf = Pdf::loadHTML($html)->setPaper('a4', 'landscape');
         $pdf->getDomPDF()->set_option('isRemoteEnabled', false);

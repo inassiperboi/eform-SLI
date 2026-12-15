@@ -431,6 +431,8 @@ class HppDocumentController extends Controller
             ];
         }
 
+        $pdfPreviewHtml = $this->pdfService->renderHtml($revision, $revision->status !== HppDocument::STATUS_APPROVED);
+
         return view('hpp.show', compact(
             'document',
             'revision',
@@ -440,7 +442,8 @@ class HppDocumentController extends Controller
             'auditLogs',
             'collaboratorCandidates',
             'activeLock',
-            'groupProgress'
+            'groupProgress',
+            'pdfPreviewHtml'
         ));
     }
 
@@ -894,21 +897,34 @@ class HppDocumentController extends Controller
     }
 
     /**
-     * Delete a draft document that has never been submitted or approved.
+     * Delete a Draft or Dibatalkan HPP 1 document.
      */
     public function destroy(HppDocument $document): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user->canAccessHpp() || (int) $document->created_by === (int) $user->id || (int) $document->created_by_user_id === (int) $user->id, 403, 'Akses ditolak.');
+        abort_unless($document->canManageContributors($user), 403, 'Akses ditolak.');
 
-        if ($document->revisions()->whereNotIn('status', [HppDocument::STATUS_DRAFT, HppDocument::STATUS_PREVIEW])->exists()) {
-            return back()->with('error', 'Dokumen yang sudah pernah diajukan atau memiliki riwayat persetujuan tidak boleh dihapus.');
+        if ($document->isFinalCompleted() || in_array($document->status, [HppDocument::STATUS_WAITING_SIGNATURE, HppDocument::STATUS_PARTIALLY_APPROVED], true)) {
+            return back()->with('error', 'Dokumen yang sedang menunggu persetujuan atau sudah selesai tidak dapat dihapus.');
         }
 
-        $number = $document->base_document_number;
+        $number = $document->currentRevision?->document_number ?? $document->base_document_number;
+        $statusLabel = $document->displayStatusLabel();
+
+        AuditLog::log(
+            action: 'DELETE_HPP_DOCUMENT',
+            notes: "Menghapus dokumen HPP 1 {$number} (status: {$statusLabel}).",
+            auditable: $document,
+            oldValues: [
+                'document_number' => $number,
+                'status' => $document->status,
+            ],
+            documentNumber: $number
+        );
+
         $document->delete();
 
-        return redirect()->route('hpp.index')->with('success', "Draft dokumen {$number} berhasil dihapus.");
+        return redirect()->route('hpp.index')->with('success', "Dokumen HPP 1 {$number} berhasil dihapus.");
     }
 
     /**
@@ -968,6 +984,14 @@ class HppDocumentController extends Controller
             ? HppDocumentVersion::with('details')->where('hpp_document_id', $document->id)->orderByDesc('version_number')->get()
             : collect();
 
+        if ($document) {
+            $document->loadMissing(['contributors.user.position']);
+        }
+
+        $collaboratorCandidates = $document && $document->canManageContributors($authUser)
+            ? User::with('position')->where('is_active', true)->where('id', '!=', $document->created_by)->orderBy('name')->get()
+            : collect();
+
         return [
             'document' => $document,
             'revision' => $revision,
@@ -986,6 +1010,7 @@ class HppDocumentController extends Controller
             'selectableEmployees' => $selectableEmployees,
             'hasDelegationAccess' => $hasDelegationAccess,
             'selectedRepresentedId' => $selectedRepresentedId,
+            'collaboratorCandidates' => $collaboratorCandidates,
         ];
     }
 

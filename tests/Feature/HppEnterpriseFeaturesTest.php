@@ -445,17 +445,20 @@ class HppEnterpriseFeaturesTest extends TestCase
             'role' => 'editor',
         ])->assertRedirect();
 
-        // 1. Read-only Buka Dokumen TIDAK mengambil lock
+        // 1. Read-only Buka Dokumen TIDAK mengambil lock & tampilkan Layout Dokumen (PDF)
         $this->actingAs($this->editorCollab)->get(route('hpp.show', $doc->id))
             ->assertOk()
             ->assertSee('Riwayat Edit')
+            ->assertSee('Layout Dokumen (PDF)')
+            ->assertSee('srcdoc=', false)
             ->assertSee('Catatan material')
             ->assertDontSee('Download PDF');
         $this->assertNull($doc->fresh()->getValidActiveLock());
 
-        // 2. Daftar HPP 1 hanya menampilkan Buka Dokumen pada Draft (tanpa Download PDF, tanpa Detail, tanpa badge V1)
+        // 2. Daftar HPP 1 pada Draft mengarahkan Buka Dokumen langsung ke halaman Edit PDF (tanpa Download PDF/Detail/badge V1)
         $indexRes = $this->actingAs($this->bisnisOwner)->get(route('hpp.index'))->assertOk();
         $indexRes->assertSee('Buka Dokumen')
+            ->assertSee(route('hpp.edit', $doc->id), false)
             ->assertDontSee('>Detail<', false)
             ->assertDontSee('>Download PDF<', false)
             ->assertDontSee('>V1<', false);
@@ -463,8 +466,10 @@ class HppEnterpriseFeaturesTest extends TestCase
         // Download PDF langsung harus ditolak 403 saat belum Dokumen Selesai
         $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id))->assertForbidden();
 
-        // 3. Inas masuk edit -> lock aktif milik Inas -> Budi ditolak masuk edit & diarahkan read-only
-        $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))->assertOk();
+        // 3. Inas masuk edit -> Kolaborasi & Kontributor tampil di Edit Dokumen -> lock aktif -> Budi diarahkan read-only
+        $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))
+            ->assertOk()
+            ->assertSee('Kolaborasi &amp; Kontributor Dokumen (Shared Access)', false);
         $this->actingAs($this->editorCollab)->get(route('hpp.edit', $doc->id))
             ->assertRedirect(route('hpp.show', $doc->id))
             ->assertSessionHas('error');
@@ -494,5 +499,20 @@ class HppEnterpriseFeaturesTest extends TestCase
         $this->assertSame('Proyek ditunda oleh customer.', $doc->cancel_reason);
         $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))->assertRedirect(route('hpp.show', $doc->id));
         $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id))->assertForbidden();
+
+        // 7. Dokumen Dibatalkan mengarahkan Buka Dokumen ke read-only (hpp.show) & menampilkan tombol Hapus
+        $this->actingAs($this->bisnisOwner)
+            ->get(route('hpp.index'))
+            ->assertOk()
+            ->assertSee('Dibatalkan')
+            ->assertSee(route('hpp.show', $doc->id), false)
+            ->assertDontSee(route('hpp.edit', $doc->id), false)
+            ->assertSee('Hapus');
+
+        $this->actingAs($this->bisnisOwner)
+            ->delete(route('hpp.destroy', $doc->id))
+            ->assertRedirect(route('hpp.index'));
+
+        $this->assertDatabaseMissing('hpp_documents', ['id' => $doc->id]);
     }
 }

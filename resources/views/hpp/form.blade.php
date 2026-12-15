@@ -873,6 +873,14 @@
         </div>
     </form>
 
+    @if($document)
+        @include('hpp._contributors')
+    @else
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs text-[11px] text-slate-500 flex items-center justify-between">
+            <span><strong class="text-slate-700">Kolaborasi &amp; Kontributor Dokumen (Shared Access):</strong> Simpan Draft terlebih dahulu untuk menambahkan rekan sebagai Editor/Viewer.</span>
+        </div>
+    @endif
+
     @include('hpp._history_drawer', ['versions' => $documentVersions ?? collect()])
 
     <datalist id="customerSuggestions">
