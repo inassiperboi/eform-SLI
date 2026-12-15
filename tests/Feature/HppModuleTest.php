@@ -97,6 +97,60 @@ class HppModuleTest extends TestCase
             ->assertOk();
     }
 
+    public function test_hpp1_menu_visibility_is_restricted_to_bisnis_bod_hr_and_administrator(): void
+    {
+        $allowedUsernames = [
+            'febriantika',    // Divisi Bisnis Staff
+            'odysseus',       // GM Bisnis (Divisi Bisnis)
+            'antonidavid',    // BOD (Direktur Utama)
+            'lieyin',         // BOD (Direktur)
+            'imelda.i',       // HR Manager
+            'rani.ap',        // HR Staff
+            'admin',          // Administrator
+            'inas.nz',        // Administrator (IT Support)
+        ];
+
+        foreach ($allowedUsernames as $username) {
+            $user = User::where('username', $username)->firstOrFail();
+
+            $this->actingAs($user)
+                ->get(route('dashboard'))
+                ->assertOk()
+                ->assertSee('Divisi Bisnis & HPP 1', false);
+
+            $this->actingAs($user)->get(route('hpp.index'))->assertOk();
+            $this->actingAs($user)->get(route('hpp.create'))->assertOk();
+            $this->actingAs($user)->get(route('hpp.approvals.inbox'))->assertOk();
+        }
+
+        $deniedUsernames = [
+            'ahmadyafis',       // Pegawai biasa Marketing
+            'dila.fj',          // Pegawai biasa FAT
+            'khoirul.a',        // GA Staff (bukan HR)
+            'wahyuertanto',     // Office Boy & Kurir (bukan HR)
+            'wahyufirmansyah',  // GM Marketing (bukan Divisi Bisnis / BOD / HR / Admin)
+            'indra.mh',         // Marketing Retail Manager (bukan Divisi Bisnis / BOD / HR / Admin)
+            'yosia.dd',         // Marketing Project Manager (bukan Divisi Bisnis / BOD / HR / Admin)
+            'sianlie',          // GM FAT (bukan Divisi Bisnis / BOD / HR / Admin)
+        ];
+
+        foreach ($deniedUsernames as $username) {
+            $user = User::where('username', $username)->firstOrFail();
+
+            $this->actingAs($user)
+                ->get(route('dashboard'))
+                ->assertOk()
+                ->assertDontSee('Divisi Bisnis & HPP 1', false)
+                ->assertDontSee('Daftar FORM HPP 1');
+
+            $this->actingAs($user)->get(route('hpp.index'))->assertForbidden();
+            $this->actingAs($user)->get(route('hpp.create'))->assertForbidden();
+            $this->actingAs($user)->get(route('hpp.approvals.inbox'))->assertForbidden();
+            $this->actingAs($user)->get(route('hpp.approvals.history'))->assertForbidden();
+            $this->actingAs($user)->get(route('hpp.master.items.index'))->assertForbidden();
+        }
+    }
+
     public function test_project_scoped_sli_auto_numbering_and_round_up(): void
     {
         $projectA = HppProject::create([

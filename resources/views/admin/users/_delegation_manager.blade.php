@@ -14,6 +14,8 @@
         'category' => (string) ($menu->category ?? 'Umum'),
     ])->values()->all();
 
+    $allowHppInAllMenus = isset($user) && $user->canAccessHpp();
+
     $rawOldDelegations = old('delegations');
     if (is_array($rawOldDelegations)) {
         $initialDelegations = collect($rawOldDelegations)->map(static fn ($row): array => [
@@ -36,6 +38,7 @@
      x-data="{
          employees: {{ json_encode($employeePayload) }},
          menus: {{ json_encode($menuPayload) }},
+         allowHppInAll: {{ $allowHppInAllMenus ? 'true' : 'false' }},
          rows: {{ json_encode($initialDelegations) }},
          empSearch: '',
          empDropdownOpen: false,
@@ -80,9 +83,12 @@
              this.menuDropdownOpen = false;
              this.errorMsg = '';
          },
+         get bulkEligibleMenus() {
+             return this.menus.filter(m => this.allowHppInAll || String(m.code).toUpperCase() !== 'HPP1');
+         },
          pickAllMenus() {
              this.selectedMenuId = '__ALL__';
-             this.selectedMenuLabel = 'Seluruh Form (' + this.menus.length + ' Menu)';
+             this.selectedMenuLabel = 'Seluruh Form (' + this.bulkEligibleMenus.length + ' Menu)';
              this.menuSearch = this.selectedMenuLabel;
              this.menuDropdownOpen = false;
              this.errorMsg = '';
@@ -107,7 +113,7 @@
              }
              if (this.selectedMenuId === '__ALL__') {
                  let addedCount = 0;
-                 this.menus.forEach(m => {
+                 this.bulkEligibleMenus.forEach(m => {
                      const mId = Number(m.id);
                      const exists = this.rows.some(r => Number(r.represented_employee_id) === empId && Number(r.form_menu_id) === mId);
                      if (!exists) {
@@ -224,7 +230,7 @@
                             <span class="font-extrabold text-emerald-950">Seluruh Form</span>
                             <span class="px-1.5 py-0.5 rounded bg-[#007c36] text-white font-mono text-[9px] font-bold">SEMUA</span>
                         </div>
-                        <div class="text-[10px] text-emerald-800" x-text="'Tambahkan semua jenis form aktif sekaligus (' + menus.length + ' menu)'"></div>
+                        <div class="text-[10px] text-emerald-800" x-text="'Tambahkan semua jenis form aktif sekaligus (' + bulkEligibleMenus.length + ' menu' + (allowHppInAll ? '' : ', kecuali HPP 1') + ')'"></div>
                     </button>
                     <template x-for="m in filteredMenus" :key="m.id">
                         <button type="button"

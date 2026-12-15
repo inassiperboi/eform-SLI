@@ -360,4 +360,70 @@ class FormDelegationTest extends TestCase
             'after_save' => 'draft',
         ])->assertStatus(403);
     }
+
+    public function test_bulk_seluruh_form_excludes_hpp1_for_non_bisnis_users_and_cleanup_migration_removes_inadvertent_hpp1_grants(): void
+    {
+        FormMenu::syncFromCatalog();
+        $hppMenu = FormMenu::resolveForHpp1();
+        $fpcMenu = FormMenu::where('code', 'FPC')->firstOrFail();
+
+        $marketingStaff = User::where('username', 'ahmadyafis')->firstOrFail();
+
+        // Admin edit view for Marketing staff must disallow HPP1 in "Seluruh Form"
+        $this->actingAs($this->admin)
+            ->get(route('admin.users.edit', $marketingStaff->id))
+            ->assertOk()
+            ->assertSee('allowHppInAll: false', false)
+            ->assertSee("kecuali HPP 1", false);
+
+        // Admin edit view for Administrator allows HPP1 in "Seluruh Form"
+        $this->actingAs($this->admin)
+            ->get(route('admin.users.edit', $this->inas->id))
+            ->assertOk()
+            ->assertSee('allowHppInAll: true', false);
+
+        // Simulate legacy inadvertent HPP1 + FPC delegation on Marketing staff from old "Seluruh Form"
+        FormDelegation::create([
+            'delegator_user_id' => $marketingStaff->id,
+            'represented_employee_id' => $this->budi->id,
+            'form_menu_id' => $hppMenu->id,
+            'is_active' => true,
+            'granted_by' => $this->admin->id,
+        ]);
+        FormDelegation::create([
+            'delegator_user_id' => $marketingStaff->id,
+            'represented_employee_id' => $this->budi->id,
+            'form_menu_id' => $fpcMenu->id,
+            'is_active' => true,
+            'granted_by' => $this->admin->id,
+        ]);
+
+        // Before cleanup migration, inadvertent HPP1 delegation made the HPP menu appear
+        $this->actingAs($marketingStaff->fresh())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Divisi Bisnis & HPP 1', false);
+
+        // Run cleanup migration
+        $migration = require database_path('migrations/2026_12_15_200000_revoke_non_eligible_hpp1_delegations.php');
+        $migration->up();
+
+        // Marketing staff retains FPC delegation, loses inadvertent HPP1 delegation, and HPP menu disappears
+        $this->assertDatabaseMissing('form_delegations', [
+            'delegator_user_id' => $marketingStaff->id,
+            'form_menu_id' => $hppMenu->id,
+        ]);
+        $this->assertDatabaseHas('form_delegations', [
+            'delegator_user_id' => $marketingStaff->id,
+            'form_menu_id' => $fpcMenu->id,
+            'is_active' => 1,
+        ]);
+
+        $this->actingAs($marketingStaff->fresh())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('Divisi Bisnis & HPP 1', false);
+        $this->actingAs($marketingStaff->fresh())->get(route('hpp.index'))->assertForbidden();
+        $this->actingAs($marketingStaff->fresh())->get(route('hpp.create'))->assertForbidden();
+    }
 }

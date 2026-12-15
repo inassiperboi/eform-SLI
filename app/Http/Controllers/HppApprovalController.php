@@ -24,6 +24,7 @@ class HppApprovalController extends Controller
     public function inbox(): View
     {
         $user = Auth::user();
+        abort_unless($user->hasAnyHppVisibility(), 403, 'Anda tidak memiliki hak akses ke modul rahasia FORM HPP 1.');
 
         $pendingDocuments = HppDocument::with(['project', 'creator', 'representedEmployee', 'currentRevision.signers'])
             ->whereIn('status', [

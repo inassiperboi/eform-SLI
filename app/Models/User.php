@@ -193,15 +193,12 @@ class User extends Authenticatable
     public function isHr(): bool
     {
         $posName = strtolower((string) ($this->position?->name ?? ''));
-        $deptName = strtolower((string) ($this->department?->name ?? ''));
-        $divName = strtolower((string) ($this->division?->name ?? ''));
 
         return str_contains($posName, 'human capital')
             || str_contains($posName, 'hr ')
             || str_contains($posName, 'hrd')
             || str_ends_with($posName, 'hr')
-            || str_contains($deptName, 'human capital')
-            || str_contains($divName, 'human capital')
+            || (bool) $this->has_hc_access
             || $this->hasRole(['HR', 'Human Capital', 'HRD']);
     }
 
@@ -395,21 +392,29 @@ class User extends Authenticatable
 
     /**
      * Determine whether this user has general access to the confidential FORM HPP 1 module.
+     * Restricted to Divisi Bisnis, BOD, HR, Administrator, or explicit `hpp1.access` permission.
      */
     public function canAccessHpp(): bool
     {
-        if ($this->isAdmin() || $this->isSuperAdmin() || $this->isGeneralManager() || $this->isBod()) {
+        if ($this->isAdmin() || $this->isSuperAdmin() || $this->isBod() || $this->isHr()) {
             return true;
         }
 
-        if ($this->can('hpp1.access') || $this->can('documents.view_all')) {
+        if ($this->can('hpp1.access')) {
             return true;
         }
 
         $divisionCode = strtoupper((string) ($this->division?->code ?? ''));
         $divisionName = strtolower((string) ($this->division?->name ?? ''));
+        $departmentName = strtolower((string) ($this->department?->name ?? ''));
 
-        if ($divisionCode === 'DIV-BUS' || str_contains($divisionName, 'bisnis')) {
+        if (
+            in_array($divisionCode, ['DIV-BUS', 'BIS'], true)
+            || str_contains($divisionName, 'bisnis')
+            || str_contains($divisionName, 'business')
+            || str_contains($departmentName, 'bisnis')
+            || str_contains($departmentName, 'business')
+        ) {
             return true;
         }
 
@@ -450,9 +455,15 @@ class User extends Authenticatable
             return false;
         }
 
-        return HppSigner::where('user_id', $this->id)
-            ->orWhere('email', $this->email)
-            ->exists();
+        return HppSigner::where(function ($q): void {
+            $q->where('user_id', $this->id)
+                ->orWhere('email', $this->email);
+        })->whereHas('revision.document', function ($dq): void {
+            $dq->whereNotIn('status', [
+                HppDocument::STATUS_DRAFT,
+                HppDocument::STATUS_CANCELLED,
+            ]);
+        })->exists();
     }
 
     /**
