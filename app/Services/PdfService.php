@@ -56,7 +56,12 @@ class PdfService
         $defaultCustomHtml = $this->getCustomHtmlForFormCode($formCode);
         $isCustomHcForm = $defaultCustomHtml !== null;
 
-        $html = $template->custom_html ?: ($defaultCustomHtml ?: $this->getDefaultHtmlTemplate());
+        $templateHtml = (string) ($template->custom_html ?? '');
+        if ($formCode === 'FPRD' && $defaultCustomHtml !== null && str_contains($templateHtml, '{{fprd_project_manager_sig}}')) {
+            $templateHtml = $defaultCustomHtml;
+        }
+
+        $html = $templateHtml !== '' ? $templateHtml : ($defaultCustomHtml ?: $this->getDefaultHtmlTemplate());
         $css = $template->custom_css ?: ($isCustomHcForm ? $this->getUnifiedHcCss() : $this->getDefaultCss());
         $stageContext = $this->resolveApprovalStages($submission, $isBlankTemplate);
 
@@ -351,6 +356,7 @@ class PdfService
                 '{{fprd_pengajuan_fin_sig}}' => '&nbsp;',
                 '{{fprd_realisasi_hc_sig}}' => '&nbsp;',
                 '{{fprd_realisasi_fin_sig}}' => '&nbsp;',
+                '{{fprd_bottom_signatures}}' => $this->buildFprdBottomSignaturesHtml(null, true),
                 '{{field.transportasi_lainnya_inline}}' => '(....................)',
             ];
 
@@ -573,6 +579,7 @@ class PdfService
             '{{fprd_pengajuan_fin_sig}}' => $fprdSigs['pengajuan_fin'],
             '{{fprd_realisasi_hc_sig}}' => $fprdSigs['realisasi_hc'],
             '{{fprd_realisasi_fin_sig}}' => $fprdSigs['realisasi_fin'],
+            '{{fprd_bottom_signatures}}' => $this->buildFprdBottomSignaturesHtml($submission, false),
             '{{field.transportasi_lainnya_inline}}' => $transLainInline,
         ];
 
@@ -2016,6 +2023,111 @@ class PdfService
         return $html;
     }
 
+    /**
+     * Build a single unified sequential bottom signature table for FPRD:
+     * Pemohon (User) -> sequential approvers (HR -> GM / BOD -> Finance Manager).
+     */
+    protected function buildFprdBottomSignaturesHtml(?FormSubmission $submission, bool $isBlankTemplate = false): string
+    {
+        $columns = [];
+
+        if ($isBlankTemplate || !$submission) {
+            $columns = [
+                [
+                    'title' => 'Pemohon',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'Pemohon',
+                ],
+                [
+                    'title' => 'HC Manager (HR)',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'HR Manager - SLI',
+                ],
+                [
+                    'title' => 'Atasan (GM / BOD)',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'GM / Direksi',
+                ],
+                [
+                    'title' => 'Finance Manager',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'FAT Manager - SLI',
+                ],
+            ];
+        } else {
+            $submittedStamp = $submission->submitted_at
+                ? '<div style="color:#166534; font-weight:bold; font-family:\'Courier New\', monospace; font-size:8.5px; line-height:1.2;">[DIAJUKAN DIGITAL]<br><span style="color:#64748b; font-size:7.5px; font-family:Arial;">'
+                    . $submission->submitted_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') . ' WIB</span></div>'
+                : '<div style="color:#94a3b8; font-style:italic; font-size:8.5px;">[Draft]</div>';
+
+            $columns[] = [
+                'title' => 'Pemohon',
+                'stamp' => $submittedStamp,
+                'name' => $submission->submitter_name ?: '-',
+                'position' => $submission->submitter_position_name ?: 'Pemohon',
+            ];
+
+            $orderedApprovals = $submission->approvals
+                ->sortBy('step_order')
+                ->values();
+
+            foreach ($orderedApprovals as $approval) {
+                $stepLower = strtolower((string) $approval->step_name);
+                $posLower = strtolower((string) $approval->verifier_position);
+
+                if (str_contains($stepLower, 'human capital') || str_contains($posLower, 'human capital') || str_contains($posLower, 'hr manager')) {
+                    $title = 'HC Manager (HR)';
+                } elseif (str_contains($stepLower, 'finance') || str_contains($posLower, 'finance') || str_contains($posLower, 'fat manager')) {
+                    $title = 'Finance Manager';
+                } elseif ($this->isBodApproval($approval)) {
+                    $title = 'BOD (Direksi)';
+                } elseif (str_contains($stepLower, 'general manager') || str_contains($posLower, 'general manager')) {
+                    $title = 'General Manager';
+                } else {
+                    $title = (string) ($approval->step_name ?: 'Verifier');
+                }
+
+                $columns[] = [
+                    'title' => $title,
+                    'stamp' => $this->formatCompactApprovalStamp($approval, false),
+                    'name' => $approval->verifier_name ?: '-',
+                    'position' => $approval->verifier_position ?: '-',
+                ];
+            }
+        }
+
+        $colWidth = number_format(100 / max(1, count($columns)), 2, '.', '');
+
+        $headerCells = '';
+        $stampCells = '';
+        $footerCells = '';
+
+        foreach ($columns as $col) {
+            $headerCells .= '<td style="width:' . $colWidth . '%; border:1px solid #000; background-color:#f8fafc; font-weight:bold; padding:4px 3px; text-align:center;">'
+                . htmlspecialchars((string) $col['title'])
+                . '</td>';
+
+            $stampCells .= '<td style="width:' . $colWidth . '%; border:1px solid #000; height:52px; vertical-align:middle; padding:4px 3px; text-align:center;">'
+                . $col['stamp']
+                . '</td>';
+
+            $footerCells .= '<td style="width:' . $colWidth . '%; border:1px solid #000; padding:3px; text-align:center; vertical-align:top;">'
+                . '<div style="font-weight:bold; font-size:8.5px; color:#0f172a;">' . htmlspecialchars((string) $col['name']) . '</div>'
+                . '<div style="font-size:7.5px; color:#475569; margin-top:1px;">' . htmlspecialchars((string) $col['position']) . '</div>'
+                . '</td>';
+        }
+
+        return '<table style="width:100%; border-collapse:collapse; border:1.5px solid #000; font-size:9px; margin-top:8px; page-break-inside:avoid;">'
+            . '<tr>' . $headerCells . '</tr>'
+            . '<tr>' . $stampCells . '</tr>'
+            . '<tr>' . $footerCells . '</tr>'
+            . '</table>';
+    }
+
     public function getDefaultCustomHtmlForFpb(): string
     {
         return '
@@ -3222,17 +3334,7 @@ class PdfService
                         <tr><td style="padding: 2px 6px;">Jabatan</td><td style="padding: 2px 0;">:</td><td style="padding: 2px 6px 2px 2px;">{{field.project_jabatan}}</td></tr>
                         <tr><td style="padding: 2px 6px; vertical-align: top;">Keperluan</td><td style="padding: 2px 0; vertical-align: top;">:</td><td style="padding: 2px 6px 2px 2px;">{{field.project_keperluan}}</td></tr>
                         <tr><td style="padding: 2px 6px;">Lokasi</td><td style="padding: 2px 0;">:</td><td style="padding: 2px 6px 2px 2px;">{{field.project_lokasi}}</td></tr>
-                        <tr><td style="padding: 2px 6px 5px 6px;">Nominal</td><td style="padding: 2px 0 5px 0;">:</td><td style="padding: 2px 6px 5px 2px; font-weight: bold;">{{field.project_nominal}}</td></tr>
-                    </table>
-                    <table style="width: 100%; border-collapse: collapse; border-top: 1px solid #000; font-size: 9px; text-align: center;">
-                        <tr>
-                            <td style="width: 50%; border-right: 1px solid #000; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_project_manager_sig}}</td>
-                            <td style="width: 50%; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_project_gm_sig}}</td>
-                        </tr>
-                        <tr>
-                            <td style="border-top: 1px solid #000; border-right: 1px solid #000; padding: 2px; font-weight: bold;">Manager</td>
-                            <td style="border-top: 1px solid #000; padding: 2px; font-weight: bold;">General Manager</td>
-                        </tr>
+                        <tr><td style="padding: 2px 6px 6px 6px;">Nominal</td><td style="padding: 2px 0 6px 0;">:</td><td style="padding: 2px 6px 6px 2px; font-weight: bold;">{{field.project_nominal}}</td></tr>
                     </table>
                 </td>
 
@@ -3246,17 +3348,7 @@ class PdfService
                         <tr><td style="padding: 2px 6px;">Jabatan</td><td style="padding: 2px 0;">:</td><td style="padding: 2px 6px 2px 2px;">{{field.non_project_jabatan}}</td></tr>
                         <tr><td style="padding: 2px 6px; vertical-align: top;">Keperluan</td><td style="padding: 2px 0; vertical-align: top;">:</td><td style="padding: 2px 6px 2px 2px;">{{field.non_project_keperluan}}</td></tr>
                         <tr><td style="padding: 2px 6px;">Lokasi</td><td style="padding: 2px 0;">:</td><td style="padding: 2px 6px 2px 2px;">{{field.non_project_lokasi}}</td></tr>
-                        <tr><td style="padding: 2px 6px 5px 6px;">Nominal</td><td style="padding: 2px 0 5px 0;">:</td><td style="padding: 2px 6px 5px 2px; font-weight: bold;">{{field.non_project_nominal}}</td></tr>
-                    </table>
-                    <table style="width: 100%; border-collapse: collapse; border-top: 1px solid #000; font-size: 9px; text-align: center;">
-                        <tr>
-                            <td style="width: 50%; border-right: 1px solid #000; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_nonproject_gm_sig}}</td>
-                            <td style="width: 50%; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_nonproject_bod_sig}}</td>
-                        </tr>
-                        <tr>
-                            <td style="border-top: 1px solid #000; border-right: 1px solid #000; padding: 2px; font-weight: bold;">General Manager</td>
-                            <td style="border-top: 1px solid #000; padding: 2px; font-weight: bold;">BOD</td>
-                        </tr>
+                        <tr><td style="padding: 2px 6px 6px 6px;">Nominal</td><td style="padding: 2px 0 6px 0;">:</td><td style="padding: 2px 6px 6px 2px; font-weight: bold;">{{field.non_project_nominal}}</td></tr>
                     </table>
                 </td>
             </tr>
@@ -3280,16 +3372,6 @@ class PdfService
                         <tr><td style="padding: 3px 6px;">Nominal</td><td style="padding: 3px 0;">:</td><td style="padding: 3px 6px 3px 2px; font-weight: bold;">{{field.pengajuan_nominal}}</td></tr>
                         <tr><td style="padding: 3px 6px 6px 6px; vertical-align: top;">Rincian</td><td style="padding: 3px 0 6px 0; vertical-align: top;">:</td><td style="padding: 3px 6px 6px 2px; min-height: 28px;">{{field.pengajuan_rincian}}</td></tr>
                     </table>
-                    <table style="width: 100%; border-collapse: collapse; border-top: 1px solid #000; font-size: 9px; text-align: center;">
-                        <tr>
-                            <td style="width: 50%; border-right: 1px solid #000; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_pengajuan_hc_sig}}</td>
-                            <td style="width: 50%; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_pengajuan_fin_sig}}</td>
-                        </tr>
-                        <tr>
-                            <td style="border-top: 1px solid #000; border-right: 1px solid #000; padding: 2px; font-weight: bold;">HC Manager</td>
-                            <td style="border-top: 1px solid #000; padding: 2px; font-weight: bold;">Finance Manager</td>
-                        </tr>
-                    </table>
                 </td>
 
                 <!-- Kolom REALISASI -->
@@ -3298,16 +3380,6 @@ class PdfService
                         <tr><td style="width: 24%; padding: 3px 6px;">Tanggal</td><td style="width: 4%; padding: 3px 0;">:</td><td style="padding: 3px 6px 3px 2px;">{{field.realisasi_tanggal}}</td></tr>
                         <tr><td style="padding: 3px 6px;">Nominal</td><td style="padding: 3px 0;">:</td><td style="padding: 3px 6px 3px 2px; font-weight: bold;">{{field.realisasi_nominal}}</td></tr>
                         <tr><td style="padding: 3px 6px 6px 6px; vertical-align: top;">Rincian</td><td style="padding: 3px 0 6px 0; vertical-align: top;">:</td><td style="padding: 3px 6px 6px 2px; min-height: 28px;">{{field.realisasi_rincian}}</td></tr>
-                    </table>
-                    <table style="width: 100%; border-collapse: collapse; border-top: 1px solid #000; font-size: 9px; text-align: center;">
-                        <tr>
-                            <td style="width: 50%; border-right: 1px solid #000; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_realisasi_hc_sig}}</td>
-                            <td style="width: 50%; height: 46px; vertical-align: middle; padding: 3px;">{{fprd_realisasi_fin_sig}}</td>
-                        </tr>
-                        <tr>
-                            <td style="border-top: 1px solid #000; border-right: 1px solid #000; padding: 2px; font-weight: bold;">HC Manager</td>
-                            <td style="border-top: 1px solid #000; padding: 2px; font-weight: bold;">Finance Manager</td>
-                        </tr>
                     </table>
                 </td>
             </tr>
@@ -3331,6 +3403,9 @@ class PdfService
                 </td>
             </tr>
         </table>
+
+        <!-- KOLOM TANDA TANGAN BERURUTAN (USER -> HR -> ATASAN/BOD -> FINANCE MANAGER) -->
+        {{fprd_bottom_signatures}}
 
         <div style="text-align: right; font-size: 9px; font-weight: bold; margin-top: 4px; color: #334155;">
             {{form_id}}

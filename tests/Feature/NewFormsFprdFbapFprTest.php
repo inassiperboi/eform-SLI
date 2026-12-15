@@ -454,8 +454,14 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertEquals(FormSubmission::STATUS_COMPLETED, $multiBodSubmission->status);
 
         $html = app(PdfService::class)->renderHtml($multiBodSubmission);
+        $this->assertStringContainsString('Pemohon', $html);
+        $this->assertStringContainsString($this->gmBisnis->name, $html);
+        $this->assertStringContainsString($this->hcm->name, $html);
         $this->assertStringContainsString($bodAntoni->name, $html);
         $this->assertStringContainsString($this->bodEndang->name, $html);
+        $this->assertStringContainsString($this->financeManager->name, $html);
+        $this->assertTrue(strpos($html, $this->hcm->name) < strpos($html, $bodAntoni->name));
+        $this->assertTrue(strpos($html, $this->bodEndang->name) < strpos($html, $this->financeManager->name));
         $this->assertNotEmpty(Pdf::loadHTML($html)->output());
     }
 
@@ -692,5 +698,36 @@ class NewFormsFprdFbapFprTest extends TestCase
         $pdfHtml = app(PdfService::class)->renderHtml($submission);
         $this->assertStringContainsString('PT Vendor Logistik', $pdfHtml);
         $this->assertStringContainsString('1400099887766', $pdfHtml);
+    }
+
+    public function test_fprd_legacy_custom_html_template_automatically_upgrades_to_bottom_signatures(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+
+        \App\Models\PdfTemplate::updateOrCreate(
+            ['form_type_id' => $fprd->id],
+            [
+                'name' => 'Legacy FPRD Template',
+                'custom_html' => '<div>Legacy FPRD {{fprd_project_manager_sig}} {{fprd_hc_manager_sig}}</div>',
+            ]
+        );
+
+        $submission = app(SubmissionService::class)->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-LEGACY-UPGRADE-01',
+            'pengajuan_tanggal' => '15/12/2026',
+            'pengajuan_nominal' => '500000',
+            'pengajuan_rincian' => 'Uji upgrade template legacy',
+        ], null, 'FPRD Legacy Template Upgrade');
+
+        $pdfHtml = app(PdfService::class)->renderHtml($submission);
+
+        $this->assertStringNotContainsString('Legacy FPRD', $pdfHtml);
+        $this->assertStringContainsString('Pemohon', $pdfHtml);
+        $this->assertStringContainsString('HC Manager (HR)', $pdfHtml);
+        $this->assertStringContainsString('Finance Manager', $pdfHtml);
     }
 }
