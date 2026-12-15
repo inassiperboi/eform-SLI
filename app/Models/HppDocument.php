@@ -19,6 +19,7 @@ class HppDocument extends Model
     public const STATUS_REJECTED = 'Rejected';
     public const STATUS_APPROVED = 'Approved';
     public const STATUS_AMENDED = 'Amended';
+    public const STATUS_CANCELLED = 'Dibatalkan';
 
     protected $fillable = [
         'hpp_project_id',
@@ -34,6 +35,10 @@ class HppDocument extends Model
         'represented_employee_id',
         'delegation_id',
         'updated_by',
+        'cancelled_by_user_id',
+        'cancelled_at',
+        'cancel_reason',
+        'completed_at',
         'last_modified_at',
         'last_modified_by_name',
         'editing_by_user_id',
@@ -56,6 +61,9 @@ class HppDocument extends Model
             'represented_employee_id' => 'integer',
             'delegation_id' => 'integer',
             'updated_by' => 'integer',
+            'cancelled_by_user_id' => 'integer',
+            'cancelled_at' => 'datetime',
+            'completed_at' => 'datetime',
             'last_modified_at' => 'datetime',
             'editing_by_user_id' => 'integer',
             'editing_heartbeat_at' => 'datetime',
@@ -144,6 +152,49 @@ class HppDocument extends Model
         return $this->hasMany(HppDocumentVersion::class)->orderByDesc('version_number');
     }
 
+    public function cancelledByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by_user_id');
+    }
+
+    public function activeLock(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(HppDocumentLock::class, 'hpp_document_id');
+    }
+
+    public function getValidActiveLock(): ?HppDocumentLock
+    {
+        $lock = $this->relationLoaded('activeLock')
+            ? $this->activeLock
+            : $this->activeLock()->with('lockedByUser')->first();
+
+        if (!$lock || $lock->isExpired()) {
+            return null;
+        }
+
+        return $lock;
+    }
+
+    public function isFinalCompleted(): bool
+    {
+        return $this->status === self::STATUS_APPROVED;
+    }
+
+    public function isCancelled(): bool
+    {
+        return in_array($this->status, [self::STATUS_CANCELLED, self::STATUS_REJECTED], true);
+    }
+
+    public function displayStatusLabel(): string
+    {
+        return match ($this->status) {
+            self::STATUS_WAITING_SIGNATURE, self::STATUS_PARTIALLY_APPROVED => 'Menunggu Approval',
+            self::STATUS_CANCELLED, self::STATUS_REJECTED => 'Dibatalkan',
+            self::STATUS_APPROVED => 'Dokumen Selesai',
+            default => 'Draft',
+        };
+    }
+
     public function editingByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'editing_by_user_id');
@@ -167,7 +218,7 @@ class HppDocument extends Model
     }
 
     /**
-     * Format revision document number cleanly (e.g. 001/SLI/XII/2026 or Rev.1 001/SLI/XII/2026).
+     * Format revision document number cleanly (e.g. 001/SLI/XII/2026 or 001/SLI/XII/2026-1).
      */
     public function formatRevisionNumber(int $revisionNumber): string
     {
@@ -175,7 +226,7 @@ class HppDocument extends Model
             return $this->base_document_number;
         }
 
-        return "Rev.{$revisionNumber} {$this->base_document_number}";
+        return "{$this->base_document_number}-{$revisionNumber}";
     }
 
     /**

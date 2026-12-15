@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Division;
 use App\Models\HppDocument;
+use App\Models\HppDocumentLock;
 use App\Models\HppDocumentVersion;
 use App\Models\HppItem;
 use App\Models\HppProject;
@@ -347,6 +349,18 @@ class HppEnterpriseFeaturesTest extends TestCase
             'payload_json' => json_encode(['project_name' => 'Coba Ubah Viewer']),
         ])->assertForbidden();
 
+        // Saat Inas masih memegang Single Editor Lock, Editor lain harus menunggu (423) dan tidak bisa masuk edit
+        $this->actingAs($this->editorCollab)->get(route('hpp.edit', $docId))
+            ->assertRedirect(route('hpp.show', $docId))
+            ->assertSessionHas('error');
+        $this->actingAs($this->editorCollab)->postJson(route('hpp.autosave'), [
+            'document_id' => $docId,
+            'payload_json' => json_encode(['project_name' => 'Coba Menyelak Lock']),
+        ])->assertStatus(423)->assertJson(['locked' => true]);
+
+        // Inas melepaskan kunci edit (Selesai Edit) agar Budi dapat melanjutkan bergantian
+        $this->actingAs($this->bisnisOwner)->post(route('hpp.lock.release', $docId))->assertRedirect();
+
         // Editor mengubah dokumen => menghasilkan V2 dan menaikkan version_lock
         $autoEditor = $this->actingAs($this->editorCollab)->postJson(route('hpp.autosave'), [
             'document_id' => $docId,
@@ -362,7 +376,8 @@ class HppEnterpriseFeaturesTest extends TestCase
         $autoEditor->assertOk();
         $this->assertEquals(2, $autoEditor->json('current_version_number'));
 
-        // Pembuat lama mencoba autosave dengan version_lock lama ($lockV1) => ditolak 409 Conflict!
+        // Budi melepaskan kunci, namun Inas mencoba autosave pakai version_lock usang ($lockV1) => 409 Conflict!
+        $this->actingAs($this->editorCollab)->post(route('hpp.lock.release', $docId))->assertRedirect();
         $conflictRes = $this->actingAs($this->bisnisOwner)->postJson(route('hpp.autosave'), [
             'document_id' => $docId,
             'payload_json' => json_encode([
@@ -403,5 +418,81 @@ class HppEnterpriseFeaturesTest extends TestCase
         $this->assertEquals(3, $docFresh->current_version_number);
         $this->assertSame('PT Autosave', $docFresh->currentRevision->customer_name);
         $this->assertCount(3, HppDocumentVersion::where('hpp_document_id', $docId)->get());
+    }
+
+    public function test_single_editor_lock_expiry_admin_force_unlock_daftar_actions_and_cancellation(): void
+    {
+        $admin = User::where('username', 'admin')->firstOrFail();
+
+        // Buat dokumen draft & beri akses editor kepada Budi
+        $this->actingAs($this->bisnisOwner)->post(route('hpp.store'), [
+            'after_save' => 'draft',
+            'payload_json' => json_encode([
+                'hpp_project_id' => $this->project->id,
+                'document_date' => '2026-12-15',
+                'customer_name' => 'PT Uji Kunci',
+                'project_name' => 'Proyek Kunci',
+                'item_name' => 'Semen Retail',
+                'material_items' => [
+                    ['option_number' => 1, 'item_name' => 'Semen Retail', 'price' => 60000, 'unit' => 'sak', 'note' => 'Catatan material'],
+                ],
+            ]),
+        ])->assertRedirect();
+
+        $doc = HppDocument::firstOrFail();
+        $this->actingAs($this->bisnisOwner)->post(route('hpp.contributors.store', $doc->id), [
+            'user_id' => $this->editorCollab->id,
+            'role' => 'editor',
+        ])->assertRedirect();
+
+        // 1. Read-only Buka Dokumen TIDAK mengambil lock
+        $this->actingAs($this->editorCollab)->get(route('hpp.show', $doc->id))
+            ->assertOk()
+            ->assertSee('Riwayat Edit')
+            ->assertSee('Catatan material')
+            ->assertDontSee('Download PDF');
+        $this->assertNull($doc->fresh()->getValidActiveLock());
+
+        // 2. Daftar HPP 1 hanya menampilkan Buka Dokumen pada Draft (tanpa Download PDF, tanpa Detail, tanpa badge V1)
+        $indexRes = $this->actingAs($this->bisnisOwner)->get(route('hpp.index'))->assertOk();
+        $indexRes->assertSee('Buka Dokumen')
+            ->assertDontSee('>Detail<', false)
+            ->assertDontSee('>Download PDF<', false)
+            ->assertDontSee('>V1<', false);
+
+        // Download PDF langsung harus ditolak 403 saat belum Dokumen Selesai
+        $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id))->assertForbidden();
+
+        // 3. Inas masuk edit -> lock aktif milik Inas -> Budi ditolak masuk edit & diarahkan read-only
+        $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))->assertOk();
+        $this->actingAs($this->editorCollab)->get(route('hpp.edit', $doc->id))
+            ->assertRedirect(route('hpp.show', $doc->id))
+            ->assertSessionHas('error');
+
+        // 4. Simulasikan timeout koneksi (expires_at lampau) -> Budi dapat mengambil alih edit!
+        HppDocumentLock::where('hpp_document_id', $doc->id)->update(['expires_at' => now()->subMinutes(1)]);
+        $this->actingAs($this->editorCollab)->get(route('hpp.edit', $doc->id))->assertOk();
+        $this->assertEquals($this->editorCollab->id, $doc->fresh()->getValidActiveLock()->locked_by_user_id);
+
+        // 5. Admin melakukan Emergency Force Unlock -> lock lepas dan tercatat di AuditLog
+        $this->actingAs($admin)->post(route('hpp.lock.force-unlock', $doc->id), [
+            'reason' => 'Editor darurat offline',
+        ])->assertRedirect(route('hpp.show', $doc->id));
+
+        $this->assertNull($doc->fresh()->getValidActiveLock());
+        $this->assertTrue(AuditLog::where('action', 'HPP1_FORCE_UNLOCK')->where('auditable_id', $doc->id)->exists());
+
+        // 6. Pembatalan dokumen (Dibatalkan) mengunci edit & melarang Download PDF selamanya
+        $this->actingAs($this->bisnisOwner)->post(route('hpp.cancel', $doc->id), [
+            'cancel_reason' => 'Proyek ditunda oleh customer.',
+        ])->assertRedirect(route('hpp.show', $doc->id));
+
+        $doc->refresh();
+        $this->assertEquals(HppDocument::STATUS_CANCELLED, $doc->status);
+        $this->assertEquals('Dibatalkan', $doc->displayStatusLabel());
+        $this->assertEquals($this->bisnisOwner->id, $doc->cancelled_by_user_id);
+        $this->assertSame('Proyek ditunda oleh customer.', $doc->cancel_reason);
+        $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))->assertRedirect(route('hpp.show', $doc->id));
+        $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id))->assertForbidden();
     }
 }

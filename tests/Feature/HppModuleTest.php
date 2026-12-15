@@ -290,7 +290,7 @@ class HppModuleTest extends TestCase
         $this->assertNotNull($rev0->archived_pdf_hash);
         Storage::disk('local')->assertExists($rev0->archived_pdf_path);
 
-        // Create Amendment -> becomes Rev.1 001/SLI/SIGN/XII/2026
+        // Create Amendment -> becomes 001/SLI/SIGN/XII/2026-1
         $this->actingAs($this->bisnisUser)
             ->post(route('hpp.amend', $document->id), ['revision_reason' => 'Penyesuaian harga vendor'])
             ->assertRedirect(route('hpp.edit', $document->id));
@@ -300,7 +300,7 @@ class HppModuleTest extends TestCase
         $rev1 = $document->currentRevision;
 
         $this->assertEquals(1, $document->current_revision_number);
-        $this->assertEquals('Rev.1 001/SLI/SIGN/XII/2026', $rev1->document_number);
+        $this->assertEquals('001/SLI/SIGN/XII/2026-1', $rev1->document_number);
         $this->assertEquals(HppDocument::STATUS_AMENDED, $rev0->status);
         $this->assertEquals(HppDocument::STATUS_DRAFT, $rev1->status);
         $this->assertTrue($rev1->signers->every(fn ($s): bool => $s->status === 'pending' && $s->signature_data === null));

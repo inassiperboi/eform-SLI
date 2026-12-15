@@ -26,10 +26,12 @@ class HppWorkflowService
         public HppCalculationService $calculationService,
         public HppPdfService $pdfService,
         public ?FormDelegationService $delegationService = null,
-        public ?HppVersionHistoryService $versionService = null
+        public ?HppVersionHistoryService $versionService = null,
+        public ?HppEditorLockService $lockService = null
     ) {
         $this->delegationService = $this->delegationService ?? app(FormDelegationService::class);
         $this->versionService = $this->versionService ?? app(HppVersionHistoryService::class);
+        $this->lockService = $this->lockService ?? app(HppEditorLockService::class);
     }
 
     /**
@@ -201,6 +203,8 @@ class HppWorkflowService
 
         return DB::transaction(function () use ($revision, $user, $payload, $versionAction, $versionSummary, $restoredFromVersionId): HppRevision {
             $document = $revision->document()->lockForUpdate()->firstOrFail();
+
+            $this->lockService->assertUserCanSave($document, $user);
 
             if (
                 isset($payload['expected_version_lock'])
@@ -418,6 +422,7 @@ class HppWorkflowService
 
         return DB::transaction(function () use ($revision, $user, $signers): HppRevision {
             $document = $revision->document()->lockForUpdate()->firstOrFail();
+            $this->lockService->assertUserCanSave($document, $user);
             $oldStatus = $revision->status;
 
             // Reset signers to pending for a clean approval cycle
@@ -471,7 +476,76 @@ class HppWorkflowService
                 documentNumber: $revision->document_number
             );
 
+            $this->lockService->releaseLock($document, $user);
+
             return $revision->fresh(['document', 'signers']);
+        });
+    }
+
+    /**
+     * Cancel an HPP 1 document (Draft or in-progress) with mandatory reason and immutable read-only archival.
+     *
+     * @throws DomainException
+     */
+    public function cancelDocument(HppDocument $document, User $actor, string $reason): HppDocument
+    {
+        $cleanReason = trim($reason);
+        if ($cleanReason === '') {
+            throw new DomainException('Alasan pembatalan dokumen wajib diisi.');
+        }
+
+        if ($document->isFinalCompleted()) {
+            throw new DomainException('Dokumen yang sudah selesai (Approved) tidak dapat dibatalkan.');
+        }
+
+        if ($document->isCancelled()) {
+            throw new DomainException('Dokumen ini sudah berstatus Dibatalkan.');
+        }
+
+        return DB::transaction(function () use ($document, $actor, $cleanReason): HppDocument {
+            $lockedDoc = HppDocument::where('id', $document->id)->lockForUpdate()->firstOrFail();
+            $revision = $lockedDoc->currentRevision()->firstOrFail();
+            $oldStatus = $lockedDoc->status;
+
+            $revision->update([
+                'status' => HppDocument::STATUS_CANCELLED,
+                'updated_by_user_id' => $actor->id,
+            ]);
+
+            $lockedDoc->update([
+                'status' => HppDocument::STATUS_CANCELLED,
+                'updated_by' => $actor->id,
+                'cancelled_by_user_id' => $actor->id,
+                'cancelled_at' => now(),
+                'cancel_reason' => $cleanReason,
+                'last_modified_at' => now(),
+                'last_modified_by_name' => $actor->name,
+                'editing_by_user_id' => null,
+                'editing_heartbeat_at' => null,
+            ]);
+
+            $lockedDoc->activeLock()->delete();
+
+            $this->recordHistory(
+                document: $lockedDoc,
+                revision: $revision,
+                user: $actor,
+                action: 'cancelled',
+                fromStatus: $oldStatus,
+                toStatus: HppDocument::STATUS_CANCELLED,
+                notes: "Dokumen dibatalkan oleh {$actor->name}. Alasan: {$cleanReason}"
+            );
+
+            AuditLog::log(
+                action: 'HPP1_CANCELLED',
+                notes: "Membatalkan dokumen HPP 1 {$revision->document_number}. Alasan: {$cleanReason}",
+                auditable: $lockedDoc,
+                oldValues: ['status' => $oldStatus],
+                newValues: ['status' => HppDocument::STATUS_CANCELLED, 'reason' => $cleanReason],
+                documentNumber: $revision->document_number
+            );
+
+            return $lockedDoc->fresh(['currentRevision']);
         });
     }
 
@@ -548,6 +622,7 @@ class HppWorkflowService
                     ]);
                     $document->update([
                         'status' => HppDocument::STATUS_APPROVED,
+                        'completed_at' => now(),
                         'updated_by' => $user->id,
                     ]);
 

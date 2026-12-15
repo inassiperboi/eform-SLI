@@ -13,9 +13,11 @@
             <h1 class="text-lg font-bold text-slate-900 mt-1">Pemeriksaan &amp; Tanda Tangan Digital: {{ $revision->project_name }}</h1>
             <p class="text-xs text-slate-500">Tinjau isi dokumen PDF terlebih dahulu sebelum menyetujui, menolak, atau meminta revisi.</p>
         </div>
-        <a href="{{ route('hpp.pdf.download', [$document->id, 'revision_id' => $revision->id]) }}" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl">
-            Download PDF
-        </a>
+        @if($document->isFinalCompleted() || $revision->status === \App\Models\HppDocument::STATUS_APPROVED)
+            <a href="{{ route('hpp.pdf.download', [$document->id, 'revision_id' => $revision->id]) }}" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl">
+                Download PDF
+            </a>
+        @endif
     </div>
 
     <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">

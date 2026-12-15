@@ -3,6 +3,7 @@
 @section('content')
 <div class="max-w-5xl mx-auto space-y-6" 
      x-data="{ 
+         viewMode: '{{ !empty($pdfPreviewHtml) ? 'pdf' : 'data' }}',
          approveModalOpen: false, 
          rejectModalOpen: false, 
          previewModalOpen: false, 
@@ -117,6 +118,47 @@
         </div>
     @endif
 
+    <!-- View Mode Switcher: Layout PDF (Default) vs Rincian Data -->
+    <div class="bg-white rounded-2xl p-2 border border-slate-200 shadow-xs inline-flex items-center gap-1.5 text-xs">
+        <button type="button"
+                @click="viewMode = 'pdf'"
+                :class="viewMode === 'pdf' ? 'bg-[#007c36] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-4 py-2 rounded-xl font-bold transition flex items-center gap-1.5">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
+            <span>Layout Dokumen (PDF)</span>
+        </button>
+        <button type="button"
+                @click="viewMode = 'data'"
+                :class="viewMode === 'data' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                class="px-4 py-2 rounded-xl font-bold transition flex items-center gap-1.5">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>
+            <span>Rincian Data Isian</span>
+        </button>
+    </div>
+
+    <!-- Primary PDF Document Layout View -->
+    @if(!empty($pdfPreviewHtml))
+        <div x-show="viewMode === 'pdf'" class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div class="px-5 py-3 bg-slate-900 text-white text-xs flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 font-bold">
+                    <span class="px-2 py-0.5 rounded bg-emerald-500 text-white text-[10px] uppercase">Layout PDF Asli</span>
+                    <span>{{ $submission->formType->name }} &mdash; {{ $submission->document_number }}</span>
+                </div>
+                <span class="text-[11px] text-slate-300">Tampilan sesuai format cetak dokumen resmi PT SLI</span>
+            </div>
+            <div class="bg-slate-200/80 p-3 sm:p-6 overflow-x-auto">
+                <div class="max-w-[840px] mx-auto bg-white shadow-xl rounded-lg overflow-hidden border border-slate-300">
+                    <iframe srcdoc="{{ $pdfPreviewHtml }}"
+                            title="Pratinjau Layout PDF {{ $submission->document_number }}"
+                            sandbox="allow-same-origin"
+                            onload="try { const h = this.contentWindow.document.documentElement.scrollHeight; if (h > 300) { this.style.height = (h + 24) + 'px'; } } catch (e) {}"
+                            class="w-full min-h-[920px] border-0 bg-white block"></iframe>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    <div x-show="viewMode === 'data'" x-cloak class="space-y-6">
     <!-- Submitter Snapshot & Form Data -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
         <div class="flex items-center space-x-2 border-b border-slate-200 pb-3">
@@ -316,6 +358,7 @@
             </table>
         </div>
     </div>
+    </div> <!-- End viewMode data -->
 
     <!-- Berkas Lampiran Pendukung Section -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">

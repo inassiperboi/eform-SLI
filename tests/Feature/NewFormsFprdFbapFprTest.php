@@ -589,4 +589,44 @@ class NewFormsFprdFbapFprTest extends TestCase
         $submission->refresh();
         $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
     }
+
+    public function test_verifier_review_page_displays_pdf_document_layout_by_default_for_any_form(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $fpr = FormType::where('code', 'FPR')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+
+        $fprdSub = $submissionService->submit($this->gmBisnis, $fprd, [
+            'departemen' => 'MKT',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-REVIEW-01',
+            'pengajuan_tanggal' => '15/12/2026',
+            'pengajuan_nominal' => '500000',
+            'pengajuan_rincian' => 'Jamuan klien proyek',
+            'fprd_use_bod' => 'tidak',
+        ], null, 'FPRD Review Layout PDF');
+
+        $this->actingAs($this->financeManager)
+            ->get(route('verifier.review', $fprdSub->id))
+            ->assertOk()
+            ->assertSee('Layout Dokumen (PDF)')
+            ->assertSee('Rincian Data Isian')
+            ->assertSee('srcdoc=', false)
+            ->assertSee('FORM PENGAJUAN DAN REALISASI DANA')
+            ->assertSee('SO-REVIEW-01');
+
+        $fprSub = $submissionService->submit($this->employee, $fpr, [
+            'tanggal_efektif_resign' => '31/12/2026',
+            'alasan_pengunduran_diri' => 'Keperluan keluarga.',
+        ], null, 'FPR Review Layout PDF');
+
+        $this->actingAs($this->gmBisnis)
+            ->get(route('verifier.review', $fprSub->id))
+            ->assertOk()
+            ->assertSee('Layout Dokumen (PDF)')
+            ->assertSee('srcdoc=', false)
+            ->assertSee('FORMULIR PENGUNDURAN DIRI KARYAWAN');
+    }
 }

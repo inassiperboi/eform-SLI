@@ -1,9 +1,8 @@
-@extends('layouts.app', ['breadcrumb' => $document ? 'Live PDF Editor - ' . $revision->document_number : 'Live PDF Editor - FORM HPP 1'])
+@extends('layouts.app', ['breadcrumb' => $document ? 'Edit FORM HPP 1 - ' . $revision->document_number : 'Buat FORM HPP 1 Retail'])
 
 @section('content')
 @php
     $isEdit = $document !== null && $revision !== null;
-
     $initialPayload = [
         'expected_version_lock' => (int) ($document?->version_lock ?? 1),
         'represented_employee_id' => $selectedRepresentedId,
@@ -60,6 +59,7 @@
                 'conversion_quantity' => (float) ($m->conversion_quantity ?: 1),
                 'price_condition' => $m->price_condition ?? '',
                 'so_destination' => $m->so_destination ?? '',
+                'note' => $m->note ?? '',
             ])->values()->all()
             : [],
         'shipping_conditions' => $revision
@@ -148,66 +148,57 @@
         'FOT Gudang SLI',
         'FOB',
     ];
-    $logoAsset = file_exists(public_path('images/logo-sli.png')) ? asset('images/logo-sli.png') : null;
+
     $lastModifiedInitialText = $document && $document->last_modified_at
-        ? 'Terakhir diubah ' . $document->last_modified_at->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') . ' oleh ' . $document->displayLastModifiedByFor(auth()->user())
+        ? 'Terakhir diubah ' . $document->last_modified_at->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') . ' oleh ' . $document->displayLastModifiedByFor(auth()->user()) . '.'
         : '';
+    $lockedAtText = isset($activeLock) && $activeLock?->locked_at
+        ? $activeLock->locked_at->timezone('Asia/Jakarta')->format('H:i') . ' WIB'
+        : now()->timezone('Asia/Jakarta')->format('H:i') . ' WIB';
 @endphp
 
-<div x-data="hppLiveEditor()" x-init="init()" class="space-y-4 pb-16">
-    <!-- Top Master Project & Action Toolbar -->
-    <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-2.5">
-        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-            <div class="flex flex-col md:flex-row md:items-center gap-3 flex-1">
-                <a href="{{ route('hpp.index') }}" class="text-xs font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap">&larr; Daftar HPP 1</a>
-                <div class="h-4 w-px bg-slate-200 hidden md:block"></div>
-                <div class="flex flex-wrap items-center gap-2 flex-1 text-xs">
-                    <label class="font-bold text-slate-700 whitespace-nowrap">Proyek Master (Sequence Nomor) <span class="text-rose-600">*</span></label>
-                    <select x-model="form.hpp_project_id" @change="onProjectChange()" :disabled="Boolean(documentId)"
-                            class="min-w-[230px] max-w-sm px-3 py-1.5 border border-slate-300 rounded-xl bg-white disabled:bg-slate-100 font-semibold text-slate-800 focus:ring-2 focus:ring-[#007c36]">
-                        <option value="">-- Pilih Proyek Master --</option>
-                        <template x-for="p in projects" :key="p.id">
-                            <option :value="p.id" x-text="p.code + ' - ' + p.name + ' (Seq #' + String(p.next_sequence || 1).padStart(3, '0') + ')'"></option>
-                        </template>
-                    </select>
-                    <template x-if="!documentId">
-                        <button type="button" @click="showProjectModal = true" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl">
-                            + Proyek Baru
-                        </button>
+<div x-data="hppStructuredForm()" x-init="init()" class="max-w-7xl mx-auto space-y-5 pb-16">
+    <!-- Top Header & Action Bar -->
+    <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-3">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div class="space-y-1">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <a href="{{ route('hpp.index') }}" class="font-bold text-slate-500 hover:text-slate-900">&larr; Daftar HPP 1</a>
+                    <span class="text-slate-300">|</span>
+                    <span class="px-2.5 py-0.5 rounded-full bg-slate-900 text-white font-mono text-[10px] font-bold" x-text="previewDocNumber()"></span>
+                    <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">
+                        {{ $document ? $document->displayStatusLabel() : 'Draft' }} &bull; Rev. {{ $isEdit ? $revision->revision_number : 0 }}
+                    </span>
+                    <template x-if="documentId">
+                        <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                            Single Editor Lock Aktif ({{ auth()->user()->name }} &bull; {{ $lockedAtText }})
+                        </span>
                     </template>
-                    @if($hasDelegationAccess)
-                        <div class="flex items-center gap-1.5 pl-1">
-                            <label class="font-bold text-indigo-800 whitespace-nowrap">Atas Nama <span class="text-rose-600">*</span></label>
-                            <select x-model="form.represented_employee_id" :required="afterSaveAction === 'submit'"
-                                    class="min-w-[200px] max-w-xs px-3 py-1.5 border border-indigo-300 rounded-xl bg-indigo-50/40 font-semibold text-slate-900 focus:ring-2 focus:ring-[#007c36]">
-                                @foreach($selectableEmployees as $empOpt)
-                                    <option value="{{ $empOpt->id }}">
-                                        {{ $empOpt->name }} ({{ $empOpt->employee_id ?? 'SLI-EMP-' . $empOpt->id }}) &mdash; {{ $empOpt->position?->name ?? 'Pegawai' }}
-                                    </option>
-                                @endforeach
-                            </select>
-                        </div>
-                    @endif
                 </div>
+                <h1 class="text-xl font-black text-slate-900">Form HPP 1 Retail PT Sarana Logistik Indonesia</h1>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-                <a x-show="versionsUrl" x-cloak :href="versionsUrl" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition">
-                    Riwayat Versi (V<span x-text="currentVersionNumber"></span>)
-                </a>
-                <button type="button" @click="submitAction('draft')" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition">
+                <button type="button" x-show="documentId" x-cloak @click="historyDrawerOpen = true"
+                        class="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold rounded-xl transition">
+                    Riwayat Edit
+                </button>
+                <button type="button" @click="submitAction('draft')"
+                        class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition">
                     Simpan Draft
                 </button>
-                <button type="button" @click="downloadLivePdf()" class="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-xl transition">
-                    Download PDF
+                <button type="button" @click="submitAction('draft_and_exit')"
+                        class="px-4 py-2 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold rounded-xl transition">
+                    Simpan &amp; Selesai Edit
                 </button>
-                <button type="button" @click="openSubmitConfirm()" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md transition">
+                <button type="button" @click="openSubmitConfirm()"
+                        class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-md transition">
                     Ajukan Tanda Tangan &rarr;
                 </button>
             </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 text-[11px]">
             <div class="flex flex-wrap items-center gap-2">
                 <span x-show="autosaveStatus"
                       :class="{
@@ -219,25 +210,27 @@
                       x-text="autosaveStatus"></span>
                 <span x-show="lastModifiedText" x-text="lastModifiedText" class="text-slate-500 font-medium"></span>
             </div>
-            <div x-show="concurrentEditorName" x-cloak class="px-2.5 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold">
-                <span x-text="concurrentEditorName"></span> sedang aktif membuka dokumen ini
+            <div x-show="documentId && unlockUrl" x-cloak>
+                <button type="button" @click="releaseLockAndExit()" class="text-[11px] font-semibold text-slate-500 hover:text-rose-700 underline">
+                    Keluar tanpa menyimpan &amp; lepas kunci edit
+                </button>
             </div>
         </div>
     </div>
 
-    <div x-show="versionConflictMessage" x-cloak class="max-w-[1140px] mx-auto p-4 bg-rose-50 border border-rose-300 rounded-2xl text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3">
+    <div x-show="lockOrConflictMessage" x-cloak class="p-4 bg-rose-50 border border-rose-300 rounded-2xl text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3">
         <div>
-            <div class="font-bold">Konflik Perubahan Terdeteksi</div>
-            <p x-text="versionConflictMessage"></p>
+            <div class="font-bold">Akses Edit / Sinkronisasi Terhenti</div>
+            <p x-text="lockOrConflictMessage"></p>
         </div>
-        <button type="button" @click="window.location.reload()" class="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-xl">
-            Muat Ulang Versi Terbaru
+        <button type="button" @click="window.location.href = showUrl || '{{ route('hpp.index') }}'" class="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-xl">
+            Buka Mode Read-Only
         </button>
     </div>
 
     @if ($errors->any())
-        <div class="max-w-[1140px] mx-auto p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 space-y-1">
-            <div class="font-bold">Periksa pengisian dokumen:</div>
+        <div id="validationErrorAlert" class="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 space-y-1">
+            <div class="font-bold">Periksa pengisian dokumen sebelum mengajukan tanda tangan:</div>
             <ul class="list-disc pl-4">
                 @foreach ($errors->all() as $err)
                     <li>{{ $err }}</li>
@@ -246,627 +239,610 @@
         </div>
     @endif
 
-    <!-- Hidden Form for Live PDF Download -->
-    <form x-ref="livePdfForm" method="POST" action="{{ route('hpp.live-pdf') }}" class="hidden">
+    <!-- Hidden Release Lock Form -->
+    <form x-ref="unlockForm" method="POST" :action="unlockUrl || '#'" class="hidden">
         @csrf
-        <input type="hidden" name="payload_json" x-model="serializedPayload">
-        <input type="hidden" name="preview_document_number" x-model="liveDocNumber">
-        <input type="hidden" name="preview_revision_number" value="{{ $isEdit ? (int) $revision->revision_number : 0 }}">
     </form>
 
-    <!-- Main Form Wrapping the Live A4 Document Sheet -->
-    <form x-ref="mainForm" method="POST" :action="updateUrl || storeUrl" @submit="prepareSubmit">
+    <!-- Main Structured Form -->
+    <form x-ref="mainForm" method="POST" :action="updateUrl || storeUrl" @submit="prepareSubmit" class="space-y-5">
         @csrf
         <input type="hidden" name="_method" :value="documentId ? 'PUT' : 'POST'">
         <input type="hidden" name="payload_json" x-model="serializedPayload">
         <input type="hidden" name="after_save" x-model="afterSaveAction">
 
-        <!-- A4 Landscape Live PDF Sheet Wrapper -->
-        <div class="overflow-x-auto pb-4">
-            <div class="w-[1120px] min-h-[790px] mx-auto bg-white border border-slate-400 shadow-2xl p-8 text-[11px] text-slate-900 leading-snug">
-
-                <!-- 1. PDF HEADER BOX -->
-                <table class="w-full border-collapse border border-slate-800 mb-3">
-                    <tr>
-                        <td class="w-[24%] border border-slate-800 px-3 py-2 align-middle">
-                            @if($logoAsset)
-                                <img src="{{ $logoAsset }}" alt="Logo SLI" class="h-10 w-auto">
-                            @else
-                                <div class="font-extrabold text-xs tracking-wide">PT SARANA LOGISTIK INDONESIA</div>
-                            @endif
-                        </td>
-                        <td class="w-[46%] border border-slate-800 px-3 py-2 text-center align-middle">
-                            <div class="text-xl font-extrabold tracking-wide text-emerald-950">FORM HPP 1</div>
-                            <div class="text-[10px] text-slate-600 uppercase tracking-wider">Harga Pokok Penjualan 1 &mdash; Divisi Bisnis</div>
-                        </td>
-                        <td class="w-[30%] border border-slate-800 px-3 py-2 align-middle space-y-1">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="font-bold">NO. HPP 1 :</span>
-                                <span class="font-mono font-extrabold text-emerald-900" x-text="previewDocNumber()"></span>
-                            </div>
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="font-bold">TANGGAL :</span>
-                                <input type="date" x-model="form.document_date" :required="afterSaveAction === 'submit'"
-                                       class="border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none bg-transparent text-right font-semibold py-0 px-1 text-[11px]">
-                            </div>
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="font-bold">STATUS :</span>
-                                <span class="font-semibold">{{ $isEdit ? $revision->status : 'Draft' }} (Rev. {{ $isEdit ? $revision->revision_number : 0 }})</span>
-                            </div>
-                        </td>
-                    </tr>
-                </table>
-
-                <!-- 2. CUSTOMER / PROJECT INFO + REVISION BANNER -->
-                <div class="grid grid-cols-12 gap-4 items-center mb-3">
-                    <div class="col-span-8">
-                        <table class="w-full border-collapse text-[11px]">
-                            <tr>
-                                <td class="w-36 font-bold py-0.5 pr-2">Nama Customer <span class="text-rose-600">*</span></td>
-                                <td class="bg-amber-100/90 px-1.5 py-0.5 border border-amber-200/80">
-                                    <div class="flex items-center gap-1">
-                                        <span class="font-bold">:</span>
-                                        <input type="text" list="customerSuggestions" x-model="form.customer_name" :required="afterSaveAction === 'submit'" placeholder="Ketik nama customer..."
-                                               class="w-full bg-transparent border-0 focus:outline-none font-bold px-1 py-0.5">
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr>
-                                <td class="font-bold py-0.5 pr-2">Nama Proyek <span class="text-rose-600">*</span></td>
-                                <td class="bg-amber-100/90 px-1.5 py-0.5 border border-amber-200/80">
-                                    <div class="flex items-center gap-1">
-                                        <span class="font-bold">:</span>
-                                        <input type="text" x-model="form.project_name" :required="afterSaveAction === 'submit'" placeholder="Nama proyek..."
-                                               class="w-full bg-transparent border-0 focus:outline-none font-bold px-1 py-0.5">
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr>
-                                <td class="font-bold py-0.5 pr-2">Lokasi Proyek</td>
-                                <td class="px-1.5 py-0.5">
-                                    <div class="flex items-center gap-1">
-                                        <span>:</span>
-                                        <input type="text" x-model="form.project_location" placeholder="Lokasi kota / kabupaten..."
-                                               class="w-full bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none px-1 py-0.5">
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr>
-                                <td class="font-bold py-0.5 pr-2 align-top">Nama Barang &amp; QTY <span class="text-rose-600">*</span></td>
-                                <td class="px-1.5 py-0.5">
-                                    <div class="flex flex-wrap items-center gap-1.5 relative">
-                                        <span>:</span>
-                                        <div class="flex-1 min-w-[190px] relative" @click.away="showHeaderItemDropdown = false">
-                                            <input type="text"
-                                                   x-model="form.item_name"
-                                                   @focus="showHeaderItemDropdown = true"
-                                                   @input="form.hpp_item_id = ''; showHeaderItemDropdown = true"
-                                                   :required="afterSaveAction === 'submit'"
-                                                   placeholder="Cari atau pilih Master Item..."
-                                                   class="w-full bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none font-semibold px-1 py-0.5">
-                                            <div x-show="showHeaderItemDropdown && filteredMasterItems(form.item_name).length > 0" x-cloak
-                                                 class="absolute left-0 right-0 top-full mt-0.5 bg-white border border-slate-300 rounded-lg shadow-xl max-h-44 overflow-y-auto z-40 text-[10.5px]">
-                                                <template x-for="mi in filteredMasterItems(form.item_name)" :key="mi.id">
-                                                    <button type="button" @click="selectHeaderMasterItem(mi)"
-                                                            class="w-full text-left px-2.5 py-1.5 hover:bg-emerald-50 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2">
-                                                        <span>
-                                                            <span class="font-mono text-[9.5px] text-slate-500" x-text="mi.code"></span>
-                                                            <strong class="text-slate-900" x-text="mi.name"></strong>
-                                                        </span>
-                                                        <span class="text-[9.5px] text-emerald-700 font-semibold" x-text="mi.standard_unit"></span>
-                                                    </button>
-                                                </template>
-                                            </div>
-                                        </div>
-                                        @if(auth()->user()->canManageHppMasters())
-                                            <button type="button" @click="openQuickItemModal('header', null)" title="Tambah ke Master Item"
-                                                    class="px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[9px] font-bold">
-                                                +Item
-                                            </button>
-                                        @endif
-                                        <span class="text-slate-400">QTY:</span>
-                                        <input type="number" step="any" min="0" x-model.number="form.quantity" placeholder="0"
-                                               class="w-16 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none text-right font-mono px-1 py-0.5">
-                                        <input type="text" list="unitSuggestions" x-model="form.unit" @input="syncHeaderUnitId()" placeholder="sak"
-                                               class="w-16 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none px-1 py-0.5 uppercase font-semibold">
-                                        @if(auth()->user()->canManageHppMasters())
-                                            <button type="button" @click="showUnitModal = true" title="Tambah Master Satuan"
-                                                    class="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded text-[9px] font-bold">
-                                                +Sat
-                                            </button>
-                                        @endif
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr>
-                                <td class="font-bold py-0.5 pr-2">note</td>
-                                <td class="px-1.5 py-0.5">
-                                    <div class="flex items-center gap-1">
-                                        <span>:</span>
-                                        <input type="text" x-model="form.header_note" placeholder="Catatan singkat header (opsional)..."
-                                               class="w-full bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none px-1 py-0.5">
-                                    </div>
-                                </td>
-                            </tr>
-                        </table>
-                    </div>
-
-                    <div class="col-span-4">
-                        <div class="border border-slate-800 bg-rose-50 px-3 py-3 text-center">
-                            <div class="text-[10px] font-extrabold text-rose-800 uppercase mb-1">
-                                REV.{{ $isEdit ? $revision->revision_number : 0 }} Keterangan
-                            </div>
-                            <input type="text" x-model="form.revision_summary" placeholder="Ringkasan revisi / pengajuan"
-                                   class="w-full bg-transparent border-0 border-b border-dashed border-rose-300 focus:border-rose-700 focus:outline-none text-center font-bold text-rose-900 text-[11px] py-0.5">
-                        </div>
-                    </div>
+        <!-- SECTION 1: PROYEK MASTER & INFORMASI UTAMA DOKUMEN -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                    <h2 class="text-sm font-black text-slate-900">1. Informasi Utama Dokumen &amp; Proyek Master</h2>
+                    <p class="text-[11px] text-slate-500">Nomor dokumen dibentuk otomatis per Proyek Master ketika pertama kali disimpan.</p>
                 </div>
+                <span class="px-2.5 py-1 rounded-lg bg-[#fbf9f5] border border-[#ded8cb] font-mono font-bold text-[#007c36]" x-text="previewDocNumber()"></span>
+            </div>
 
-                <!-- 3. OPSI BAR & A. LOGISTIK -->
-                <div class="bg-emerald-200 border border-slate-800 px-2.5 py-1 flex items-center justify-between">
-                    <input type="text" x-model="form.logistics_section_label" class="bg-transparent border-0 font-bold text-slate-900 focus:outline-none w-48">
-                    <span class="text-[10px] text-emerald-950 font-semibold">Live Document Table &mdash; Perubahan langsung dihitung</span>
-                </div>
-
-                <div class="flex flex-wrap items-center justify-between gap-2 my-1.5 font-bold">
-                    <div class="flex items-center gap-4">
-                        <span>A. LOGISTIK</span>
-                        <div class="flex items-center gap-1 font-normal">
-                            <span class="font-bold">Asal Pemuatan :</span>
-                            <input type="text" x-model="form.loading_origin" placeholder="Lokasi / pelabuhan muat..."
-                                   class="border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none px-1 py-0.5 w-48 bg-transparent font-semibold">
-                        </div>
-                    </div>
-                    <button type="button" @click="addLogisticsRow()" class="px-2.5 py-1 bg-[#007c36] hover:bg-[#00632b] text-white text-[10px] font-bold rounded">
-                        + Tambah Baris Logistik
-                    </button>
-                </div>
-
-                <!-- LOGISTICS TABLE -->
-                <table class="w-full border-collapse border border-slate-800 text-[10.5px] mb-2">
-                    <thead>
-                        <tr class="bg-slate-100 font-bold text-center">
-                            <th class="border border-slate-700 px-1.5 py-1 w-[15%]">Nama Item</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[4%]">op.</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[10%]">Nama Supplier</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[10%]">Bulan Penawaran</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[19%]">Harga Vendor &amp; Konversi</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[12%]">HPP 1 &amp; Satuan Akhir</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[9%]">Kondisi harga</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[8%]">Inc. PPN/PPH</th>
-                            <th class="border border-slate-700 px-1.5 py-1 w-[8%]">Ket. Tambahan</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[5%] bg-slate-200 text-[9px]">Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-for="(row, idx) in form.logistics_items" :key="idx">
-                            <tr class="hover:bg-amber-50/30">
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" list="masterItemSuggestions" x-model="row.item_name" @change="matchLogisticsMasterItem(row)" placeholder="Pilih / ketik item..."
-                                           class="w-full bg-transparent border-0 focus:outline-none px-0.5 py-0.5">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5 text-center font-bold" x-text="idx + 1"></td>
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" list="supplierSuggestions" x-model="row.supplier_name" placeholder="Supplier"
-                                           class="w-full bg-transparent border-0 focus:outline-none text-center px-0.5 py-0.5">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" x-model="row.offer_month" placeholder="Desember 2026"
-                                           class="w-full bg-transparent border-0 focus:outline-none text-[10px] py-0.5 text-center">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <div class="flex flex-wrap items-center gap-1">
-                                        <input type="number" step="any" min="0" x-model.number="row.price" title="Harga dari vendor"
-                                               class="w-20 bg-transparent border-0 border-b border-dashed border-slate-300 focus:outline-none text-right font-mono py-0.5">
-                                        <input type="text" list="unitSuggestions" x-model="row.price_unit" title="Satuan harga vendor" placeholder="CTN"
-                                               class="w-11 bg-transparent border-0 border-b border-dashed border-slate-200 focus:outline-none text-[10px] text-slate-700 text-center uppercase">
-                                        <span class="text-[9px] text-slate-400" title="Pengali">&times;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="row.qty_factor" title="Faktor Pengali"
-                                               class="w-8 bg-transparent border-0 border-b border-dashed border-slate-300 focus:outline-none text-center font-mono text-[10px]">
-                                        <span class="text-[9px] text-slate-400" title="Pembagi konversi ke satuan HPP 1">&divide;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="row.conversion_quantity" title="Kuantitas Konversi (mis. isi per CTN)"
-                                               class="w-8 bg-transparent border-0 border-b border-dashed border-slate-300 focus:outline-none text-center font-mono text-[10px]">
-                                    </div>
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5 bg-emerald-50/40">
-                                    <div class="flex items-center justify-end gap-1">
-                                        <span class="font-bold font-mono text-right" x-text="formatNum(logisticsRowTotal(row))"></span>
-                                        <span class="text-[9px] text-slate-400">/</span>
-                                        <input type="text" list="unitSuggestions" x-model="row.hpp1_unit" title="Satuan akhir HPP 1" placeholder="sak"
-                                               class="w-10 bg-transparent border-0 border-b border-dashed border-emerald-300 focus:outline-none text-[9.5px] font-bold text-emerald-900 text-center uppercase">
-                                    </div>
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" x-model="row.price_condition" placeholder="Kondisi"
-                                           class="w-full bg-transparent border-0 focus:outline-none text-center px-0.5 py-0.5">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" x-model="row.tax_inclusion" placeholder="PPN/PPH"
-                                           class="w-full bg-transparent border-0 focus:outline-none text-center px-0.5 py-0.5">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <input type="text" x-model="row.additional_note" placeholder="Ket..."
-                                           class="w-full bg-transparent border-0 focus:outline-none px-0.5 py-0.5">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5 text-center whitespace-nowrap bg-slate-50">
-                                    <button type="button" @click="duplicateLogisticsRow(idx)" title="Duplikasi" class="text-sky-700 hover:underline font-bold text-[9px] mr-1">Dup</button>
-                                    <button type="button" @click="removeLogisticsRow(idx)" title="Hapus" class="text-rose-600 hover:text-rose-800 font-bold">&times;</button>
-                                </td>
-                            </tr>
-                        </template>
-
-                        <!-- Total Logistics Row -->
-                        <tr class="bg-emerald-50 font-bold">
-                            <td colspan="5" class="border border-slate-700 px-2 py-1 text-right">HPP 1 LOGISTIK (Total)</td>
-                            <td class="border border-slate-700 px-1.5 py-1 text-right font-mono" x-text="formatNum(logisticsTotal())"></td>
-                            <td colspan="4" class="border border-slate-700 px-2 py-1"></td>
-                        </tr>
-
-                        <!-- Dynamic Per-Shipping-Condition Summary Rows inside Section A Table -->
-                        <template x-for="(cond, cIdx) in form.shipping_conditions" :key="cond.code_key">
-                            <tr class="bg-slate-50/70">
-                                <td colspan="5" class="border border-slate-700 px-2 py-1">
-                                    <div class="flex flex-wrap items-center justify-between gap-2">
-                                        <div class="flex flex-wrap items-center gap-1">
-                                            <span class="font-bold">HPP 1 LOGISTIK:</span>
-                                            <template x-for="(lItem, lIdx) in form.logistics_items" :key="lIdx">
-                                                <button type="button"
-                                                        @click="toggleConditionOption(cond, lIdx + 1)"
-                                                        :class="isOptionSelected(cond, lIdx + 1) ? 'bg-[#007c36] text-white border-[#007c36]' : 'bg-white text-slate-500 border-slate-300'"
-                                                        class="px-1.5 py-0 border rounded text-[9px] font-bold">
-                                                    <span x-text="lIdx + 1"></span>
-                                                </button>
-                                            </template>
-                                            <button type="button" @click="selectAllConditionOptions(cond)" class="text-[9px] text-sky-700 hover:underline ml-1">All</button>
-                                        </div>
-                                        <div class="flex items-center gap-1 text-[10px]">
-                                            <span class="text-slate-500">+Jasa:</span>
-                                            <input type="number" step="any" min="0" x-model.number="cond.extra_fee"
-                                                   class="w-20 border-0 border-b border-slate-300 bg-transparent text-right font-mono">
-                                            <span class="text-slate-500">&divide;</span>
-                                            <input type="number" step="any" min="0.0001" x-model.number="cond.unit_divisor"
-                                                   class="w-14 border-0 border-b border-slate-300 bg-transparent text-center font-mono">
-                                            <input type="text" x-model="cond.unit_label" class="w-10 border-0 border-b border-slate-300 bg-transparent text-center">
-                                        </div>
-                                    </div>
-                                </td>
-                                <td class="border border-slate-700 px-1.5 py-1 text-right font-extrabold font-mono text-emerald-950" x-text="formatNum(Math.ceil(Number(conditionPerUnit(cond).toFixed(6))))"></td>
-                                <td colspan="2" class="border border-slate-700 px-1.5 py-1 font-bold">
-                                    <input type="text" list="shippingConditionSuggestions" x-model="cond.name" placeholder="Nama kondisi pengiriman..."
-                                           class="w-full bg-transparent border-0 focus:outline-none font-bold">
-                                </td>
-                                <td class="border border-slate-700 px-1.5 py-1 text-[9.5px] text-slate-600" x-text="'Sub: ' + formatNum(conditionSubtotal(cond))"></td>
-                                <td class="border border-slate-700 px-1 py-1 text-center">
-                                    <button type="button" @click="removeShippingCondition(cIdx)" class="text-rose-600 font-bold">&times;</button>
-                                </td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-
-                <!-- Quick Add Shipping Condition Strip -->
-                <div class="flex flex-wrap items-center gap-1.5 mb-5 text-[10px]">
-                    <button type="button" @click="addShippingCondition('')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded">
-                        + Tambah Kondisi Pengiriman
-                    </button>
-                    <span class="text-slate-400">| Saran cepat:</span>
-                    @foreach($defaultConditionSuggestions as $sug)
-                        <button type="button" @click="addShippingCondition(@js($sug))" class="px-2 py-0.5 bg-slate-100 hover:bg-emerald-100 text-slate-700 rounded border border-slate-200">
-                            + {{ $sug }}
-                        </button>
-                    @endforeach
-                </div>
-
-                <!-- 4. SECTION B: MATERIAL -->
-                <div class="flex items-center justify-between my-1.5">
-                    <input type="text" x-model="form.material_section_title" class="font-bold text-[11px] bg-transparent border-0 focus:outline-none w-80">
-                    <button type="button" @click="addMaterialRow()" class="px-2.5 py-1 bg-[#007c36] hover:bg-[#00632b] text-white text-[10px] font-bold rounded">
-                        + Tambah Baris Material
-                    </button>
-                </div>
-
-                <table class="w-full border-collapse border border-slate-800 text-[10.5px] mb-5">
-                    <thead>
-                        <tr class="bg-slate-100 font-bold text-center">
-                            <th class="border border-slate-700 px-2 py-1 w-[20%]">Nama Item</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[5%]">op.</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[12%]">Supplier</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[12%]">Harga Vendor</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[13%]">Satuan Vendor &amp; Konversi</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[13%]">Satuan &amp; Nilai HPP 1</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[10%]">Kondisi Harga</th>
-                            <th class="border border-slate-700 px-2 py-1 w-[10%]">SO Tujuan</th>
-                            <th class="border border-slate-700 px-1 py-1 w-[5%] bg-slate-200 text-[9px]">Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-for="(mat, mIdx) in form.material_items" :key="mIdx">
-                            <tr class="hover:bg-amber-50/30">
-                                <td class="border border-slate-700 px-1.5 py-0.5">
-                                    <input type="text" list="masterItemSuggestions" x-model="mat.item_name" @change="matchMaterialMasterItem(mat)" placeholder="Pilih / ketik barang..." class="w-full bg-transparent border-0 focus:outline-none">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5 text-center">
-                                    <input type="number" min="1" x-model.number="mat.option_number" class="w-full bg-transparent border-0 text-center font-bold focus:outline-none">
-                                </td>
-                                <td class="border border-slate-700 px-1.5 py-0.5">
-                                    <input type="text" list="supplierSuggestions" x-model="mat.supplier_name" placeholder="Supplier" class="w-full bg-transparent border-0 text-center focus:outline-none">
-                                </td>
-                                <td class="border border-slate-700 px-1.5 py-0.5">
-                                    <input type="number" step="any" min="0" x-model.number="mat.price" class="w-full bg-transparent border-0 text-right font-mono font-bold focus:outline-none">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5">
-                                    <div class="flex items-center justify-center gap-0.5 text-[10px]">
-                                        <input type="text" list="unitSuggestions" x-model="mat.unit" placeholder="TON" class="w-10 bg-transparent border-0 border-b border-dashed border-slate-200 text-center uppercase focus:outline-none">
-                                        <span class="text-slate-400">&times;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_factor" title="Faktor Konversi" class="w-8 bg-transparent border-0 border-b border-dashed border-slate-200 text-center font-mono focus:outline-none">
-                                        <span class="text-slate-400">&divide;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_quantity" title="Pembagi Konversi" class="w-8 bg-transparent border-0 border-b border-dashed border-slate-200 text-center font-mono focus:outline-none">
-                                    </div>
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5 bg-emerald-50/40">
-                                    <div class="flex items-center justify-between gap-1">
-                                        <span class="font-mono font-bold text-emerald-950" x-text="formatNum(materialHpp1Price(mat))"></span>
-                                        <span class="text-[9px] text-slate-400">/</span>
-                                        <input type="text" list="unitSuggestions" x-model="mat.hpp1_unit" placeholder="sak" class="w-10 bg-transparent border-0 border-b border-dashed border-emerald-300 text-center uppercase font-bold text-emerald-900 focus:outline-none">
-                                    </div>
-                                </td>
-                                <td class="border border-slate-700 px-1.5 py-0.5">
-                                    <input type="text" x-model="mat.price_condition" placeholder="FOB / Franco" class="w-full bg-transparent border-0 text-center focus:outline-none">
-                                </td>
-                                <td class="border border-slate-700 px-1.5 py-0.5">
-                                    <input type="text" x-model="mat.so_destination" placeholder="SO Tujuan" class="w-full bg-transparent border-0 text-center focus:outline-none">
-                                </td>
-                                <td class="border border-slate-700 px-1 py-0.5 text-center bg-slate-50 whitespace-nowrap">
-                                    <button type="button" @click="duplicateMaterialRow(mIdx)" class="text-sky-700 font-bold text-[9px] mr-1">Dup</button>
-                                    <button type="button" @click="removeMaterialRow(mIdx)" class="text-rose-600 font-bold">&times;</button>
-                                </td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-
-                <!-- 5. ALTERNATIF KONDISI PENGIRIMAN (YELLOW CARDS) -->
-                <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-100 border border-slate-300 px-3 py-2 mb-3 rounded">
-                    <div class="flex flex-wrap items-center gap-3 text-[10.5px]">
-                        <span class="font-bold text-slate-800">Alternatif Kondisi Pengiriman</span>
-                        <div class="flex items-center gap-1">
-                            <span>Biaya Tambahan (%):</span>
-                            <input type="number" step="0.01" min="0" max="100" x-model.number="form.additional_cost_percent"
-                                   class="w-16 px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-center">
-                        </div>
-                        <div class="flex items-center gap-1">
-                            <span>Label:</span>
-                            <input type="text" x-model="form.additional_cost_label" class="w-40 px-1.5 py-0.5 bg-white border border-slate-300 rounded">
-                        </div>
-                        <div class="flex items-center gap-1">
-                            <span>Pajak:</span>
-                            <input type="text" x-model="form.tax_note" class="w-32 px-1.5 py-0.5 bg-white border border-slate-300 rounded">
-                        </div>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                        <button type="button" @click="generateAllAlternatives()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-bold rounded">
-                            Generate Kombinasi Material &times; Kondisi
-                        </button>
-                        <button type="button" @click="addManualAlternative()" class="px-2.5 py-1 bg-[#007c36] hover:bg-[#00632b] text-white text-[10px] font-bold rounded">
-                            + Alternatif
-                        </button>
-                    </div>
-                </div>
-
-                <div class="space-y-2.5 mb-5">
-                    <template x-for="(alt, aIdx) in form.alternatives" :key="aIdx">
-                        <table class="w-full border-collapse border border-slate-800 text-[10.5px]">
-                            <tr class="bg-slate-100 font-bold">
-                                <td class="border border-slate-700 px-2 py-1 w-[20%]">
-                                    <div class="flex items-center justify-between">
-                                        <span>HPP1</span>
-                                        <select x-model.number="alt.material_option_number" @change="syncAltMaterial(alt)" class="bg-transparent border-0 text-[10px] font-semibold focus:outline-none">
-                                            <option value="">-- Material --</option>
-                                            <template x-for="m in form.material_items" :key="m.option_number">
-                                                <option :value="m.option_number" x-text="'Op.' + m.option_number"></option>
-                                            </template>
-                                        </select>
-                                    </div>
-                                </td>
-                                <td class="border border-slate-700 px-2 py-1 w-[18%]" x-text="alt.material_price_condition || '-'"></td>
-                                <td class="border border-slate-700 px-2 py-1 w-[36%] bg-purple-200 text-center">
-                                    <select x-model="alt.condition_code_key" @change="syncAltCondition(alt)" class="w-full bg-transparent border-0 text-center font-bold focus:outline-none">
-                                        <option value="">-- Pilih Kondisi Pengiriman --</option>
-                                        <template x-for="c in form.shipping_conditions" :key="c.code_key">
-                                            <option :value="c.code_key" x-text="c.name"></option>
-                                        </template>
-                                    </select>
-                                </td>
-                                <td class="border border-slate-700 px-2 py-1 w-[26%] bg-emerald-300">
-                                    <div class="flex items-center justify-between gap-1">
-                                        <input type="text" x-model="alt.so_destination" placeholder="SO Tujuan" class="w-full bg-transparent border-0 text-center font-bold focus:outline-none">
-                                        <label class="inline-flex items-center gap-0.5 text-[9px] whitespace-nowrap cursor-pointer" title="Tampilkan di Pilihan Marketing">
-                                            <input type="checkbox" x-model="alt.is_selected_for_final"> Mkt
-                                        </label>
-                                        <button type="button" @click="removeAlternative(aIdx)" class="text-rose-700 font-bold ml-1">&times;</button>
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr class="bg-yellow-200">
-                                <td class="border border-slate-700 px-2 py-0.5" x-text="': ' + (alt.material_name || 'Material')"></td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></td>
-                                <td rowspan="3" class="border border-slate-700 px-2.5 py-1 align-middle text-[10px]">
-                                    <div>Subtotal: <strong class="font-mono" x-text="formatRp(altSubtotal(alt))"></strong></div>
-                                    <div class="flex items-center gap-1">
-                                        <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' ('"></span>
-                                        <input type="number" step="0.01" min="0" x-model.number="alt.additional_cost_percent" :placeholder="form.additional_cost_percent"
-                                               class="w-11 bg-white/70 border border-amber-400 rounded text-center font-mono text-[9.5px]">
-                                        <span>%):</span>
-                                        <strong class="font-mono" x-text="formatRp(altAdditionalAmount(alt))"></strong>
-                                    </div>
-                                    <input type="text" x-model="alt.marketing_note" placeholder="Catatan alternatif..."
-                                           class="w-full mt-1 bg-transparent border-0 border-b border-dashed border-amber-500/60 focus:outline-none text-[10px]">
-                                </td>
-                                <td rowspan="3" class="border border-slate-700 px-2 py-1 text-center align-middle bg-yellow-100">
-                                    <div class="text-[9px] text-slate-600 font-semibold">TOTAL HPP1 (Round Up)</div>
-                                    <div class="text-sm font-extrabold text-emerald-950 font-mono" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
-                                    <div class="text-[9px] font-bold" x-text="form.tax_note"></div>
-                                </td>
-                            </tr>
-                            <tr class="bg-yellow-200">
-                                <td class="border border-slate-700 px-2 py-0.5">Biaya Logistik</td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></td>
-                            </tr>
-                            <tr class="bg-yellow-200 font-bold">
-                                <td class="border border-slate-700 px-2 py-0.5">TOTAL HPP1</td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altFinalTotal(alt)) + ' /' + altUnit(alt)"></td>
-                            </tr>
-                        </table>
-                    </template>
-                </div>
-
-                <!-- 6. MARKETING RECOMMENDED SECTION (BLUE CARDS) -->
-                <div x-show="selectedMarketingAlternatives().length > 0" class="mb-5 space-y-2">
-                    <div class="font-bold text-xs text-emerald-950">Marketing dapat menggunakan HPP 1 Berikut</div>
-                    <template x-for="(alt, mIdx) in selectedMarketingAlternatives()" :key="mIdx">
-                        <table class="w-full border-collapse border border-slate-800 text-[10.5px]">
-                            <tr class="bg-slate-100 font-bold">
-                                <td class="border border-slate-700 px-2 py-1 w-[20%]">HPP1</td>
-                                <td class="border border-slate-700 px-2 py-1 w-[18%]" x-text="alt.material_price_condition || '-'"></td>
-                                <td class="border border-slate-700 px-2 py-1 w-[36%] bg-purple-200 text-center" x-text="alt.shipping_condition_name"></td>
-                                <td class="border border-slate-700 px-2 py-1 w-[26%] bg-emerald-300 text-center" x-text="alt.so_destination || 'Rekomendasi'"></td>
-                            </tr>
-                            <tr class="bg-sky-200">
-                                <td class="border border-slate-700 px-2 py-0.5" x-text="': ' + alt.material_name"></td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></td>
-                                <td rowspan="3" class="border border-slate-700 px-2.5 py-1 align-middle text-[10px]">
-                                    <div x-text="'Include ' + (form.additional_cost_label || 'Biaya Tambahan') + ' ' + altPercent(alt) + '%'"></div>
-                                    <div x-show="alt.marketing_note" x-text="alt.marketing_note"></div>
-                                </td>
-                                <td rowspan="3" class="border border-slate-700 px-2 py-1 text-center align-middle bg-sky-100">
-                                    <div class="text-[9px] text-sky-800 font-bold">HPP 1 FINAL (Round Up)</div>
-                                    <div class="text-sm font-extrabold text-sky-950 font-mono" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
-                                    <div class="text-[9px] font-bold" x-text="form.tax_note"></div>
-                                </td>
-                            </tr>
-                            <tr class="bg-sky-200">
-                                <td class="border border-slate-700 px-2 py-0.5">Biaya Logistik</td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altLogisticsPrice(alt)) + ' /' + (form.unit || 'sak')"></td>
-                            </tr>
-                            <tr class="bg-sky-200 font-bold">
-                                <td class="border border-slate-700 px-2 py-0.5">TOTAL HPP1</td>
-                                <td class="border border-slate-700 px-2 py-0.5 text-right font-mono" x-text="formatNum(altFinalTotal(alt)) + ' /' + (form.unit || 'sak')"></td>
-                            </tr>
-                        </table>
-                    </template>
-                </div>
-
-                <!-- 7. NOTES & VALIDITY BANNER -->
-                <table class="w-full border-collapse border border-slate-800 text-[10.5px]">
-                    <tr>
-                        <td class="w-[18%] border border-slate-700 px-3 py-2 font-bold align-top">
-                            <div>NOTES :</div>
-                            <button type="button" @click="form.document_notes.push('')" class="mt-2 px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[9px] font-bold rounded">
-                                + Tambah Note
-                            </button>
-                        </td>
-                        <td class="w-[82%] border border-slate-700 px-3 py-2 space-y-1">
-                            <template x-for="(note, nIdx) in form.document_notes" :key="nIdx">
-                                <div class="flex items-center gap-1.5">
-                                    <span>*</span>
-                                    <input type="text" x-model="form.document_notes[nIdx]" placeholder="Ketik ketentuan / catatan..."
-                                           class="flex-1 bg-transparent border-0 border-b border-dashed border-slate-300 focus:border-[#007c36] focus:outline-none py-0.5">
-                                    <button type="button" @click="form.document_notes.splice(nIdx, 1)" class="text-rose-600 font-bold px-1">&times;</button>
-                                </div>
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+                <div class="md:col-span-5">
+                    <label class="block font-bold text-slate-700 mb-1">Proyek Master (Sequence Nomor) <span class="text-rose-600">*</span></label>
+                    <div class="flex gap-2">
+                        <select x-model="form.hpp_project_id" @change="onProjectChange()" :disabled="Boolean(documentId)"
+                                class="flex-1 px-3 py-2 border border-slate-300 rounded-xl bg-white disabled:bg-slate-100 font-semibold text-slate-900 focus:ring-2 focus:ring-[#007c36]">
+                            <option value="">-- Pilih Proyek Master --</option>
+                            <template x-for="p in projects" :key="p.id">
+                                <option :value="p.id" x-text="p.code + ' - ' + p.name + ' (Seq #' + String(p.next_sequence || 1).padStart(3, '0') + ')'"></option>
                             </template>
-                        </td>
-                    </tr>
-                </table>
-                <div class="border border-t-0 border-slate-800 bg-yellow-200 px-3 py-1.5 font-bold flex flex-wrap items-center gap-4 text-[10.5px]">
-                    <div class="flex items-center gap-1">
-                        <span>* HPP1 ini berlaku mulai</span>
-                        <input type="date" x-model="form.valid_from" class="bg-white/70 border border-amber-400 rounded px-1.5 py-0.5 text-[10px]">
+                        </select>
+                        <template x-if="!documentId">
+                            <button type="button" @click="showProjectModal = true" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl whitespace-nowrap">
+                                + Proyek
+                            </button>
+                        </template>
                     </div>
-                    <div class="flex items-center gap-1">
-                        <span>* Valid sampai</span>
-                        <input type="date" x-model="form.valid_until" class="bg-white/70 border border-amber-400 rounded px-1.5 py-0.5 text-[10px]">
-                    </div>
-                </div>
-                <div class="border border-t-0 border-slate-800 bg-emerald-300 px-3 py-1 font-bold mb-5">
-                    <input type="text" x-model="form.validity_note" class="w-full bg-transparent border-0 focus:outline-none font-bold text-[10.5px]">
+                    <p class="text-[10px] text-slate-400 mt-1">Setiap proyek memiliki nomor urut tersendiri mulai dari 001.</p>
                 </div>
 
-                <!-- 8. DYNAMIC 3-GROUP BOTTOM SIGNATURE BLOCK (PAGE 6 STYLE) -->
-                <div class="flex items-center justify-between mb-1.5 text-[10.5px]">
-                    <span class="font-bold text-slate-700">Tabel Tanda Tangan Persetujuan (Otomatis Terbawa ke PDF)</span>
-                    <div class="flex items-center gap-2">
-                        <span class="font-semibold">Alur Tanda Tangan:</span>
-                        <select x-model="form.approval_mode" class="px-2 py-0.5 border border-slate-300 rounded bg-white font-semibold text-[10.5px]">
-                            <option value="sequential">Berurutan (Sequential)</option>
-                            <option value="parallel">Paralel (Semua Sekaligus)</option>
+                @if($hasDelegationAccess)
+                    <div class="md:col-span-4">
+                        <label class="block font-bold text-indigo-900 mb-1">Atas Nama <span class="text-rose-600">*</span></label>
+                        <select x-model="form.represented_employee_id" :required="afterSaveAction === 'submit'"
+                                class="w-full px-3 py-2 border border-indigo-300 rounded-xl bg-indigo-50/40 font-semibold text-slate-900 focus:ring-2 focus:ring-[#007c36]">
+                            @foreach($selectableEmployees as $empOpt)
+                                <option value="{{ $empOpt->id }}">
+                                    {{ $empOpt->name }} ({{ $empOpt->employee_id ?? 'SLI-EMP-' . $empOpt->id }}) &mdash; {{ $empOpt->position?->name ?? 'Pegawai' }}
+                                </option>
+                            @endforeach
                         </select>
                     </div>
+                @endif
+
+                <div class="{{ $hasDelegationAccess ? 'md:col-span-3' : 'md:col-span-4' }}">
+                    <label class="block font-bold text-slate-700 mb-1">Tanggal Dokumen <span class="text-rose-600">*</span></label>
+                    <input type="date" x-model="form.document_date" :required="afterSaveAction === 'submit'"
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#007c36]">
                 </div>
 
-                <table class="w-full border-collapse border border-slate-800 text-[10.5px]">
-                    <thead>
-                        <tr class="bg-slate-100 font-bold text-center">
-                            <th :colspan="Math.max(1, signersInGroup('membuat').length)" class="border border-slate-700 px-2 py-1">
-                                <div class="flex items-center justify-center gap-2">
-                                    <span>Membuat</span>
-                                    <button type="button" @click="addSigner('membuat')" class="px-1.5 py-0 bg-[#007c36] text-white rounded text-[9px]">+</button>
-                                </div>
-                            </th>
-                            <th :colspan="Math.max(1, signersInGroup('mengetahui').length)" class="border border-slate-700 px-2 py-1">
-                                <div class="flex items-center justify-center gap-2">
-                                    <span>Mengetahui</span>
-                                    <button type="button" @click="addSigner('mengetahui')" class="px-1.5 py-0 bg-[#007c36] text-white rounded text-[9px]">+</button>
-                                </div>
-                            </th>
-                            <th :colspan="Math.max(1, signersInGroup('menyetujui').length)" class="border border-slate-700 px-2 py-1">
-                                <div class="flex items-center justify-center gap-2">
-                                    <span>Menyetujui</span>
-                                    <button type="button" @click="addSigner('menyetujui')" class="px-1.5 py-0 bg-[#007c36] text-white rounded text-[9px]">+</button>
-                                </div>
-                            </th>
+                @if(!$hasDelegationAccess)
+                    <div class="md:col-span-3">
+                        <label class="block font-bold text-slate-700 mb-1">Atas Nama</label>
+                        <input type="text" value="{{ auth()->user()->name }}" readonly
+                               class="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 font-semibold text-slate-700">
+                    </div>
+                @endif
+
+                <div class="md:col-span-4">
+                    <label class="block font-bold text-slate-700 mb-1">Nama Customer <span class="text-rose-600">*</span></label>
+                    <input type="text" list="customerSuggestions" x-model="form.customer_name" :required="afterSaveAction === 'submit'"
+                           placeholder="Ketik atau pilih nama customer..."
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#007c36]">
+                </div>
+
+                <div class="md:col-span-4">
+                    <label class="block font-bold text-slate-700 mb-1">Nama Proyek <span class="text-rose-600">*</span></label>
+                    <input type="text" x-model="form.project_name" :required="afterSaveAction === 'submit'"
+                           placeholder="Nama proyek..."
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#007c36]">
+                </div>
+
+                <div class="md:col-span-4">
+                    <label class="block font-bold text-slate-700 mb-1">Lokasi Proyek</label>
+                    <input type="text" x-model="form.project_location" placeholder="Kota / Kabupaten tujuan..."
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#007c36]">
+                </div>
+
+                <!-- Searchable Master Item + QTY + Master Unit -->
+                <div class="md:col-span-6 relative" @click.away="showHeaderItemDropdown = false">
+                    <label class="block font-bold text-slate-700 mb-1">Nama Barang (Master Item) <span class="text-rose-600">*</span></label>
+                    <div class="flex gap-2">
+                        <div class="flex-1 relative">
+                            <input type="text"
+                                   x-model="form.item_name"
+                                   @focus="showHeaderItemDropdown = true"
+                                   @input="form.hpp_item_id = ''; showHeaderItemDropdown = true"
+                                   :required="afterSaveAction === 'submit'"
+                                   placeholder="Cari kode / nama item di Master Item..."
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-xl font-semibold focus:ring-2 focus:ring-[#007c36]">
+                            <div x-show="showHeaderItemDropdown && filteredMasterItems(form.item_name).length > 0" x-cloak
+                                 class="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-300 rounded-xl shadow-xl max-h-52 overflow-y-auto z-40">
+                                <template x-for="mi in filteredMasterItems(form.item_name)" :key="mi.id">
+                                    <button type="button" @click="selectHeaderMasterItem(mi)"
+                                            class="w-full text-left px-3 py-2 hover:bg-emerald-50 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2">
+                                        <div>
+                                            <span class="font-mono text-[10px] text-slate-500 mr-1" x-text="mi.code"></span>
+                                            <strong class="text-slate-900" x-text="mi.name"></strong>
+                                            <span class="text-[10px] text-slate-400 block" x-text="mi.category || 'Umum'"></span>
+                                        </div>
+                                        <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[10px] font-bold" x-text="mi.standard_unit"></span>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                        @if(auth()->user()->canManageHppMasters())
+                            <button type="button" @click="openQuickItemModal()"
+                                    class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold rounded-xl whitespace-nowrap">
+                                + Item Baru
+                            </button>
+                        @endif
+                    </div>
+                </div>
+
+                <div class="md:col-span-3">
+                    <label class="block font-bold text-slate-700 mb-1">Quantity &amp; Satuan</label>
+                    <div class="flex gap-1.5">
+                        <input type="number" step="any" min="0" x-model.number="form.quantity" placeholder="0"
+                               class="w-24 px-3 py-2 border border-slate-300 rounded-xl font-mono text-right focus:ring-2 focus:ring-[#007c36]">
+                        <input type="text" list="unitSuggestions" x-model="form.unit" @input="syncHeaderUnitId()" placeholder="SAK"
+                               class="flex-1 min-w-[70px] px-2.5 py-2 border border-slate-300 rounded-xl uppercase font-bold text-center focus:ring-2 focus:ring-[#007c36]">
+                        @if(auth()->user()->canManageHppMasters())
+                            <button type="button" @click="showUnitModal = true" title="Tambah Master Satuan"
+                                    class="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl">+Sat</button>
+                        @endif
+                    </div>
+                </div>
+
+                <div class="md:col-span-3">
+                    <label class="block font-bold text-slate-700 mb-1">Asal Pemuatan</label>
+                    <input type="text" x-model="form.loading_origin" placeholder="Lokasi / pelabuhan muat..."
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#007c36]">
+                </div>
+
+                <div class="md:col-span-6">
+                    <label class="block font-bold text-slate-700 mb-1">Notes Header</label>
+                    <input type="text" x-model="form.header_note" placeholder="Catatan singkat header (opsional)..."
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#007c36]">
+                </div>
+
+                <div class="md:col-span-6">
+                    <label class="block font-bold text-slate-700 mb-1">Keterangan Revisi</label>
+                    <input type="text" x-model="form.revision_summary" placeholder="Contoh: Dokumen awal / Update penawaran"
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#007c36]">
+                </div>
+            </div>
+        </div>
+
+        <!-- SECTION 2: BAGIAN A — LOGISTIK -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div class="flex items-center gap-3">
+                    <h2 class="text-sm font-black text-slate-900">2. Bagian A &mdash; Logistik</h2>
+                    <input type="text" x-model="form.logistics_section_label"
+                           class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-950 font-bold text-[11px] w-28 text-center border border-emerald-200">
+                </div>
+                <button type="button" @click="addLogisticsRow()"
+                        class="px-3.5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl shadow-xs">
+                    + Tambah Baris Logistik
+                </button>
+            </div>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                <table class="w-full min-w-[1060px] text-left text-[11px]">
+                    <thead class="bg-slate-50 border-b border-slate-200 font-bold text-slate-700 text-center">
+                        <tr>
+                            <th class="p-2 w-10">Opsi</th>
+                            <th class="p-2 text-left w-44">Nama Item</th>
+                            <th class="p-2 text-left w-32">Nama Supplier</th>
+                            <th class="p-2 w-32">Bulan Penawaran</th>
+                            <th class="p-2 text-right w-32">Harga Vendor</th>
+                            <th class="p-2 w-24">Satuan Vendor</th>
+                            <th class="p-2 w-28">Pengali / Konversi</th>
+                            <th class="p-2 text-right w-28 bg-emerald-50 text-emerald-950">Harga HPP 1</th>
+                            <th class="p-2 w-24 bg-emerald-50 text-emerald-950">Satuan HPP 1</th>
+                            <th class="p-2 w-28">Kondisi Harga</th>
+                            <th class="p-2 w-24">Inc. PPN/PPH</th>
+                            <th class="p-2 w-32">Ket. Tambahan</th>
+                            <th class="p-2 w-20">Aksi</th>
                         </tr>
                     </thead>
-                    <tbody>
-                        <!-- Signature Space + Account Selector -->
-                        <tr>
-                            <template x-for="(signer, idx) in orderedAllSigners()" :key="idx">
-                                <td class="border border-slate-700 px-1.5 py-2 text-center align-top h-20 bg-slate-50/40">
-                                    <div class="flex items-center justify-between gap-1 mb-1">
-                                        <span class="text-[9px] text-slate-400 font-bold">#<input type="number" min="1" x-model.number="signer.order_index" class="w-7 text-center bg-transparent border-b border-slate-300"></span>
-                                        <button type="button" @click="removeSignerObj(signer)" class="text-rose-600 font-bold text-[10px]" title="Hapus kolom">&times;</button>
+                    <tbody class="divide-y divide-slate-100">
+                        <template x-for="(row, idx) in form.logistics_items" :key="idx">
+                            <tr class="hover:bg-slate-50/70">
+                                <td class="p-2 text-center font-bold text-slate-700" x-text="idx + 1"></td>
+                                <td class="p-1.5">
+                                    <input type="text" list="masterItemSuggestions" x-model="row.item_name" @change="matchLogisticsMasterItem(row)"
+                                           placeholder="Pilih / ketik item..."
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" list="supplierSuggestions" x-model="row.supplier_name" placeholder="Supplier"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" x-model="row.offer_month" placeholder="Desember 2026"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-center focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="number" step="any" min="0" x-model.number="row.price"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-right font-mono focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" list="unitSuggestions" x-model="row.price_unit" placeholder="CTN"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-center uppercase focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5">
+                                    <div class="flex items-center justify-center gap-1">
+                                        <span class="text-slate-400">&times;</span>
+                                        <input type="number" step="any" min="0.0001" x-model.number="row.qty_factor" title="Faktor Pengali"
+                                               class="w-11 px-1 py-1.5 border border-slate-200 rounded-lg text-center font-mono">
+                                        <span class="text-slate-400">&divide;</span>
+                                        <input type="number" step="any" min="0.0001" x-model.number="row.conversion_quantity" title="Konversi ke Satuan HPP 1"
+                                               class="w-11 px-1 py-1.5 border border-slate-200 rounded-lg text-center font-mono">
                                     </div>
-                                    <select x-model="signer.user_id" @change="onSelectSignerUser(signer)" class="w-full px-1 py-0.5 border border-slate-300 rounded bg-white text-[9.5px]">
-                                        <option value="">-- Akun / Manual --</option>
-                                        <template x-for="u in users" :key="u.id">
-                                            <option :value="u.id" x-text="u.name"></option>
-                                        </template>
-                                    </select>
-                                    <div class="text-[9px] italic text-slate-400 mt-2">[Tanda Tangan Digital]</div>
                                 </td>
-                            </template>
-                        </tr>
-                        <!-- Signer Name Row -->
+                                <td class="p-2 text-right font-bold font-mono bg-emerald-50/50 text-emerald-950" x-text="formatNum(logisticsRowTotal(row))"></td>
+                                <td class="p-1.5 bg-emerald-50/50">
+                                    <input type="text" list="unitSuggestions" x-model="row.hpp1_unit" placeholder="SAK"
+                                           class="w-full px-2 py-1.5 border border-emerald-200 rounded-lg text-center uppercase font-bold text-emerald-900 bg-white">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" x-model="row.price_condition" placeholder="Kondisi"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" x-model="row.tax_inclusion" placeholder="PPN/PPH"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" x-model="row.additional_note" placeholder="Keterangan..."
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg focus:ring-1 focus:ring-[#007c36]">
+                                </td>
+                                <td class="p-1.5 text-center whitespace-nowrap">
+                                    <button type="button" @click="duplicateLogisticsRow(idx)" class="text-sky-700 hover:underline font-bold mr-1.5">Dup</button>
+                                    <button type="button" @click="removeLogisticsRow(idx)" class="text-rose-600 hover:underline font-bold">Hapus</button>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                    <tfoot class="bg-emerald-50 font-bold border-t border-emerald-200">
                         <tr>
-                            <template x-for="(signer, idx) in orderedAllSigners()" :key="'n_'+idx">
-                                <td class="border border-slate-700 px-1 py-0.5 text-center font-bold">
-                                    <input type="text" x-model="signer.name" placeholder="Nama penandatangan" class="w-full bg-transparent border-0 text-center font-bold focus:outline-none">
-                                </td>
-                            </template>
+                            <td colspan="7" class="p-2.5 text-right text-emerald-950">TOTAL HPP 1 LOGISTIK</td>
+                            <td class="p-2.5 text-right font-mono text-emerald-950" x-text="formatRp(logisticsTotal())"></td>
+                            <td colspan="5"></td>
                         </tr>
-                        <!-- Signer Position Row -->
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+
+        <!-- SECTION 3: KONDISI PENGIRIMAN DINAMIS -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                    <h2 class="text-sm font-black text-slate-900">3. Kondisi Pengiriman (Dynamic Shipping Conditions)</h2>
+                    <p class="text-[11px] text-slate-500">Pilih item logistik (Opsi) yang membentuk masing-masing kondisi pengiriman proyek.</p>
+                </div>
+                <button type="button" @click="addShippingCondition('')" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl">
+                    + Tambah Kondisi Pengiriman
+                </button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="text-slate-500 font-semibold">Saran cepat:</span>
+                @foreach($defaultConditionSuggestions as $sug)
+                    <button type="button" @click="addShippingCondition(@js($sug))" class="px-2.5 py-1 bg-slate-100 hover:bg-emerald-100 text-slate-700 rounded-lg border border-slate-200">
+                        + {{ $sug }}
+                    </button>
+                @endforeach
+            </div>
+
+            <div class="space-y-3">
+                <template x-for="(cond, cIdx) in form.shipping_conditions" :key="cond.code_key">
+                    <div class="p-4 rounded-xl bg-slate-50/80 border border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+                        <div class="lg:col-span-4">
+                            <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Nama Kondisi Pengiriman</label>
+                            <input type="text" list="shippingConditionSuggestions" x-model="cond.name" placeholder="Contoh: Franco Gudang Kota"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold">
+                        </div>
+                        <div class="lg:col-span-3">
+                            <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Opsi Logistik Termasuk</label>
+                            <div class="flex flex-wrap items-center gap-1">
+                                <template x-for="(lItem, lIdx) in form.logistics_items" :key="lIdx">
+                                    <button type="button"
+                                            @click="toggleConditionOption(cond, lIdx + 1)"
+                                            :class="isOptionSelected(cond, lIdx + 1) ? 'bg-[#007c36] text-white border-[#007c36]' : 'bg-white text-slate-600 border-slate-300'"
+                                            class="px-2 py-1 border rounded-lg text-[10px] font-bold">
+                                        Op.<span x-text="lIdx + 1"></span>
+                                    </button>
+                                </template>
+                                <button type="button" @click="selectAllConditionOptions(cond)" class="text-[10px] font-bold text-sky-700 hover:underline ml-1">Semua</button>
+                            </div>
+                        </div>
+                        <div class="lg:col-span-3">
+                            <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">+ Biaya Tambahan &amp; Pembagi Satuan</label>
+                            <div class="flex items-center gap-1">
+                                <input type="number" step="any" min="0" x-model.number="cond.extra_fee" title="+Jasa"
+                                       class="w-24 px-2 py-1.5 border border-slate-300 rounded-lg bg-white text-right font-mono">
+                                <span class="text-slate-400">&divide;</span>
+                                <input type="number" step="any" min="0.0001" x-model.number="cond.unit_divisor" title="Pembagi Unit"
+                                       class="w-16 px-2 py-1.5 border border-slate-300 rounded-lg bg-white text-center font-mono">
+                                <input type="text" list="unitSuggestions" x-model="cond.unit_label" class="w-14 px-2 py-1.5 border border-slate-300 rounded-lg bg-white text-center uppercase">
+                            </div>
+                        </div>
+                        <div class="lg:col-span-2 flex items-center justify-between gap-2 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
+                            <div>
+                                <div class="text-[9.5px] font-bold text-emerald-800 uppercase">HPP1 Logistik/Unit</div>
+                                <div class="font-mono font-extrabold text-emerald-950" x-text="formatRp(Math.ceil(Number(conditionPerUnit(cond).toFixed(6))))"></div>
+                                <div class="text-[9.5px] text-slate-500" x-text="'Sub: ' + formatNum(conditionSubtotal(cond))"></div>
+                            </div>
+                            <button type="button" @click="removeShippingCondition(cIdx)" class="text-rose-600 font-bold text-sm px-1">&times;</button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- SECTION 4: BAGIAN B — MATERIAL / SEMEN -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <input type="text" x-model="form.material_section_title" class="text-sm font-black text-slate-900 bg-transparent border-0 focus:outline-none w-80">
+                <button type="button" @click="addMaterialRow()" class="px-3.5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl">
+                    + Tambah Baris Material
+                </button>
+            </div>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                <table class="w-full min-w-[1040px] text-left text-[11px]">
+                    <thead class="bg-slate-50 border-b border-slate-200 font-bold text-slate-700 text-center">
                         <tr>
-                            <template x-for="(signer, idx) in orderedAllSigners()" :key="'p_'+idx">
-                                <td class="border border-slate-700 px-1 py-0.5 text-center text-slate-700 text-[10px]">
-                                    <input type="text" x-model="signer.position" placeholder="Jabatan" class="w-full bg-transparent border-0 text-center focus:outline-none">
-                                    <input type="email" x-model="signer.email" placeholder="email@perusahaan" class="w-full bg-transparent border-0 text-center text-[9px] text-slate-400 focus:outline-none">
-                                </td>
-                            </template>
+                            <th class="p-2 w-12">Opsi</th>
+                            <th class="p-2 text-left w-44">Nama Item</th>
+                            <th class="p-2 text-left w-32">Supplier</th>
+                            <th class="p-2 text-right w-32">Harga Vendor</th>
+                            <th class="p-2 w-36">Satuan Vendor &amp; Konversi</th>
+                            <th class="p-2 text-right w-28 bg-emerald-50 text-emerald-950">Harga HPP 1</th>
+                            <th class="p-2 w-24 bg-emerald-50 text-emerald-950">Satuan HPP 1</th>
+                            <th class="p-2 w-28">Kondisi Harga</th>
+                            <th class="p-2 w-28">SO Tujuan</th>
+                            <th class="p-2 w-36">Catatan</th>
+                            <th class="p-2 w-20">Aksi</th>
                         </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        <template x-for="(mat, mIdx) in form.material_items" :key="mIdx">
+                            <tr class="hover:bg-slate-50/70">
+                                <td class="p-1.5">
+                                    <input type="number" min="1" x-model.number="mat.option_number" class="w-full px-1 py-1.5 border border-slate-200 rounded-lg text-center font-bold">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" list="masterItemSuggestions" x-model="mat.item_name" @change="matchMaterialMasterItem(mat)"
+                                           placeholder="Pilih / ketik barang..."
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" list="supplierSuggestions" x-model="mat.supplier_name" placeholder="Supplier"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="number" step="any" min="0" x-model.number="mat.price"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-right font-mono font-bold">
+                                </td>
+                                <td class="p-1.5">
+                                    <div class="flex items-center justify-center gap-1">
+                                        <input type="text" list="unitSuggestions" x-model="mat.unit" placeholder="TON"
+                                               class="w-12 px-1 py-1.5 border border-slate-200 rounded-lg text-center uppercase">
+                                        <span class="text-slate-400">&times;</span>
+                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_factor"
+                                               class="w-10 px-1 py-1.5 border border-slate-200 rounded-lg text-center font-mono">
+                                        <span class="text-slate-400">&divide;</span>
+                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_quantity"
+                                               class="w-10 px-1 py-1.5 border border-slate-200 rounded-lg text-center font-mono">
+                                    </div>
+                                </td>
+                                <td class="p-2 text-right font-mono font-bold bg-emerald-50/50 text-emerald-950" x-text="formatNum(materialHpp1Price(mat))"></td>
+                                <td class="p-1.5 bg-emerald-50/50">
+                                    <input type="text" list="unitSuggestions" x-model="mat.hpp1_unit" placeholder="SAK"
+                                           class="w-full px-2 py-1.5 border border-emerald-200 rounded-lg text-center uppercase font-bold text-emerald-900 bg-white">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" x-model="mat.price_condition" placeholder="FOB / Franco"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" x-model="mat.so_destination" placeholder="SO Tujuan"
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg">
+                                </td>
+                                <td class="p-1.5">
+                                    <input type="text" x-model="mat.note" placeholder="Catatan..."
+                                           class="w-full px-2 py-1.5 border border-slate-200 rounded-lg">
+                                </td>
+                                <td class="p-1.5 text-center whitespace-nowrap">
+                                    <button type="button" @click="duplicateMaterialRow(mIdx)" class="text-sky-700 hover:underline font-bold mr-1.5">Dup</button>
+                                    <button type="button" @click="removeMaterialRow(mIdx)" class="text-rose-600 hover:underline font-bold">Hapus</button>
+                                </td>
+                            </tr>
+                        </template>
                     </tbody>
                 </table>
             </div>
         </div>
+
+        <!-- SECTION 5: ALTERNATIF KONDISI PENGIRIMAN & REKAPITULASI OTOMATIS -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                    <h2 class="text-sm font-black text-slate-900">5. Alternatif Kondisi Pengiriman &amp; Total HPP 1 (Otomatis Round Up)</h2>
+                    <p class="text-[11px] text-slate-500">Total HPP 1 = RoundUp((Material + Logistik) &times; (1 + Biaya Tambahan %)).</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" @click="generateAllAlternatives()" class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl">
+                        Generate Kombinasi Material &times; Kondisi
+                    </button>
+                    <button type="button" @click="addManualAlternative()" class="px-3 py-2 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl">
+                        + Tambah Alternatif
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-xl bg-[#fbf9f5] border border-[#ded8cb]">
+                <div>
+                    <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Biaya Tambahan Default (%)</label>
+                    <input type="number" step="0.01" min="0" max="100" x-model.number="form.additional_cost_percent"
+                           class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl font-mono font-bold">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Label Biaya Tambahan</label>
+                    <input type="text" x-model="form.additional_cost_label" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Keterangan Pajak</label>
+                    <input type="text" x-model="form.tax_note" class="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl">
+                </div>
+            </div>
+
+            <div class="space-y-3">
+                <template x-for="(alt, aIdx) in form.alternatives" :key="aIdx">
+                    <div class="border border-slate-300 rounded-xl overflow-hidden">
+                        <div class="bg-slate-100 px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-bold text-slate-800">Alternatif #<span x-text="aIdx + 1"></span></span>
+                                <select x-model.number="alt.material_option_number" @change="syncAltMaterial(alt)" class="px-2 py-1 border border-slate-300 rounded-lg bg-white font-semibold">
+                                    <option value="">-- Pilih Material --</option>
+                                    <template x-for="m in form.material_items" :key="m.option_number">
+                                        <option :value="m.option_number" x-text="'Op.' + m.option_number + ' - ' + (m.item_name || 'Material')"></option>
+                                    </template>
+                                </select>
+                                <select x-model="alt.condition_code_key" @change="syncAltCondition(alt)" class="px-2 py-1 border border-purple-300 rounded-lg bg-purple-50 font-bold text-purple-950">
+                                    <option value="">-- Pilih Kondisi Pengiriman --</option>
+                                    <template x-for="c in form.shipping_conditions" :key="c.code_key">
+                                        <option :value="c.code_key" x-text="c.name"></option>
+                                    </template>
+                                </select>
+                                <input type="text" x-model="alt.so_destination" placeholder="SO Tujuan" class="px-2.5 py-1 border border-emerald-300 rounded-lg bg-emerald-50 font-bold text-emerald-900 w-36">
+                            </div>
+                            <div class="flex items-center gap-3">
+                                <label class="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                                    <input type="checkbox" x-model="alt.is_selected_for_final" class="rounded text-[#007c36]">
+                                    <span>Tampilkan di Rekomendasi PDF</span>
+                                </label>
+                                <button type="button" @click="removeAlternative(aIdx)" class="text-rose-600 font-bold hover:underline">Hapus</button>
+                            </div>
+                        </div>
+
+                        <div class="p-4 grid grid-cols-1 md:grid-cols-4 gap-3 bg-amber-50/40 items-center">
+                            <div class="space-y-1">
+                                <div class="text-[10px] text-slate-500">Material (<span x-text="alt.material_name || '-'"></span>)</div>
+                                <div class="font-mono font-bold text-slate-900" x-text="formatRp(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></div>
+                            </div>
+                            <div class="space-y-1">
+                                <div class="text-[10px] text-slate-500">Biaya Logistik</div>
+                                <div class="font-mono font-bold text-slate-900" x-text="formatRp(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></div>
+                            </div>
+                            <div class="space-y-1">
+                                <div class="flex items-center gap-1 text-[10px] text-slate-600">
+                                    <span>Subtotal: <strong class="font-mono" x-text="formatRp(altSubtotal(alt))"></strong></span>
+                                </div>
+                                <div class="flex items-center gap-1">
+                                    <span class="text-[10px]" x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (%):'"></span>
+                                    <input type="number" step="0.01" min="0" x-model.number="alt.additional_cost_percent" :placeholder="form.additional_cost_percent"
+                                           class="w-16 px-1.5 py-0.5 bg-white border border-slate-300 rounded text-center font-mono">
+                                    <span class="font-mono font-semibold text-amber-800" x-text="formatRp(altAdditionalAmount(alt))"></span>
+                                </div>
+                                <input type="text" x-model="alt.marketing_note" placeholder="Catatan alternatif..."
+                                       class="w-full px-2 py-1 bg-white border border-slate-200 rounded text-[11px]">
+                            </div>
+                            <div class="p-3 rounded-xl bg-emerald-100/80 border border-emerald-300 text-center">
+                                <div class="text-[10px] font-bold text-emerald-900 uppercase">TOTAL HPP 1 (Round Up)</div>
+                                <div class="text-base font-black font-mono text-emerald-950" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
+                                <div class="text-[9.5px] font-bold text-emerald-800" x-text="form.tax_note"></div>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- SECTION 6: CATATAN / KETENTUAN & MASA BERLAKU -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h2 class="text-sm font-black text-slate-900">6. Notes, Ketentuan &amp; Masa Berlaku</h2>
+                <button type="button" @click="form.document_notes.push('')" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl">
+                    + Tambah Baris Note
+                </button>
+            </div>
+
+            <div class="space-y-2">
+                <template x-for="(noteText, nIdx) in form.document_notes" :key="nIdx">
+                    <div class="flex items-center gap-2">
+                        <span class="font-bold text-slate-400" x-text="(nIdx + 1) + '.'"></span>
+                        <input type="text" x-model="form.document_notes[nIdx]" placeholder="Ketik ketentuan atau catatan dokumen..."
+                               class="flex-1 px-3 py-2 border border-slate-300 rounded-xl">
+                        <button type="button" @click="form.document_notes.splice(nIdx, 1)" x-show="form.document_notes.length > 1"
+                                class="px-2.5 py-2 text-rose-600 font-bold">&times;</button>
+                    </div>
+                </template>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Berlaku Mulai</label>
+                    <input type="date" x-model="form.valid_from" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Berlaku Sampai</label>
+                    <input type="date" x-model="form.valid_until" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Catatan Masa Berlaku</label>
+                    <input type="text" x-model="form.validity_note" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                </div>
+            </div>
+        </div>
+
+        <!-- SECTION 7: KELOMPOK PENANDATANGAN (APPROVAL WORKFLOW) -->
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                    <h2 class="text-sm font-black text-slate-900">7. Pengaturan Penandatangan (Multi-Level Approval)</h2>
+                    <p class="text-[11px] text-slate-500">Pilih penandatangan untuk kelompok Membuat, Mengetahui, dan Menyetujui.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="font-bold text-slate-600">Urutan Approval:</span>
+                    <select x-model="form.approval_mode" class="px-3 py-1.5 border border-slate-300 rounded-xl bg-white font-semibold">
+                        <option value="sequential">Berurutan (Sequential)</option>
+                        <option value="parallel">Paralel (Bersamaan)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                @foreach(['membuat' => 'MEMBUAT', 'mengetahui' => 'MENGETAHUI', 'menyetujui' => 'MENYETUJUI'] as $grpKey => $grpTitle)
+                    <div class="border border-slate-200 rounded-2xl p-4 bg-slate-50/60 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="font-black text-slate-900 tracking-wide">{{ $grpTitle }}</span>
+                            <button type="button" @click="addSigner('{{ $grpKey }}')"
+                                    class="px-2.5 py-1 bg-[#007c36] hover:bg-[#00632b] text-white text-[10px] font-bold rounded-lg">
+                                + Tambah
+                            </button>
+                        </div>
+
+                        <template x-for="(signer, idx) in signersInGroup('{{ $grpKey }}')" :key="'{{ $grpKey }}_' + idx">
+                            <div class="p-3 bg-white border border-slate-200 rounded-xl space-y-2 shadow-2xs">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-[10px] font-bold text-slate-500">Urutan #
+                                        <input type="number" min="1" x-model.number="signer.order_index" class="w-10 text-center border-b border-slate-300 font-bold text-slate-800">
+                                    </span>
+                                    <button type="button" @click="removeSignerObj(signer)" class="text-rose-600 font-bold text-xs">Hapus</button>
+                                </div>
+                                <select x-model="signer.user_id" @change="onSelectSignerUser(signer)"
+                                        class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-[11px] font-semibold">
+                                    <option value="">-- Pilih dari Master Pegawai / Input Manual --</option>
+                                    <template x-for="u in users" :key="u.id">
+                                        <option :value="u.id" x-text="u.name + ' (' + u.position + ')'"></option>
+                                    </template>
+                                </select>
+                                <input type="text" x-model="signer.name" placeholder="Nama lengkap penandatangan"
+                                       class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg font-bold">
+                                <input type="text" x-model="signer.position" placeholder="Jabatan penandatangan"
+                                       class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg">
+                                <input type="email" x-model="signer.email" placeholder="email@saranalogistikindonesia.com"
+                                       class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-slate-500">
+                            </div>
+                        </template>
+                    </div>
+                @endforeach
+            </div>
+        </div>
     </form>
+
+    @include('hpp._history_drawer', ['versions' => $documentVersions ?? collect()])
 
     <datalist id="customerSuggestions">
         @foreach($customers as $cust)
@@ -902,12 +878,12 @@
         <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
             <h3 class="text-base font-bold text-slate-900">Ajukan Tanda Tangan FORM HPP 1</h3>
             <p class="text-xs text-slate-600 leading-relaxed">
-                Dokumen <strong class="font-mono" x-text="previewDocNumber()"></strong> akan disimpan, dikunci dari pengeditan langsung, dan dikirimkan kepada penandatangan yang tercantum pada lembar dokumen.
+                Dokumen <strong class="font-mono" x-text="previewDocNumber()"></strong> akan masuk ke status <strong>Menunggu Approval</strong>, dikunci dari pengeditan langsung, dan dikirimkan kepada para penandatangan yang dipilih.
             </p>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" @click="showSubmitConfirm = false" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">Batal</button>
                 <button type="button" @click="submitAction('submit')" class="px-5 py-2 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl">
-                    Ya, Simpan &amp; Ajukan
+                    Ya, Ajukan Sekarang
                 </button>
             </div>
         </div>
@@ -1006,19 +982,19 @@
 </div>
 
 <script>
-function hppLiveEditor() {
+function hppStructuredForm() {
     return {
         documentId: {{ $document ? (int) $document->id : 'null' }},
         storeUrl: '{{ route('hpp.store') }}',
         updateUrl: '{{ $document ? route('hpp.update', $document->id) : '' }}',
+        showUrl: '{{ $document ? route('hpp.show', $document->id) : '' }}',
+        unlockUrl: '{{ $document ? route('hpp.lock.release', $document->id) : '' }}',
         autosaveUrl: '{{ route('hpp.autosave') }}',
         heartbeatUrl: '{{ $document ? route('hpp.heartbeat', $document->id) : '' }}',
-        versionsUrl: '{{ $document ? route('hpp.versions.index', $document->id) : '' }}',
-        currentVersionNumber: {{ (int) ($document?->current_version_number ?? 1) }},
         autosavedDocNumber: @json($revision?->document_number ?? ''),
         lastModifiedText: @json($lastModifiedInitialText),
-        concurrentEditorName: @json($concurrentEditor?->name ?? ''),
-        versionConflictMessage: '',
+        lockOrConflictMessage: '',
+        historyDrawerOpen: false,
         autosaveState: 'saved',
         autosaveTimer: null,
         isDirtyForAutosave: false,
@@ -1029,7 +1005,6 @@ function hppLiveEditor() {
         form: @json($initialPayload),
         afterSaveAction: 'draft',
         serializedPayload: '',
-        liveDocNumber: '',
         autosaveStatus: '',
         showSubmitConfirm: false,
         showProjectModal: false,
@@ -1042,7 +1017,7 @@ function hppLiveEditor() {
         showUnitModal: false,
         unitModalError: '',
         newUnit: { code: '', name: '' },
-        storageKey: 'hpp1_live_editor_{{ $isEdit ? "doc_" . $document->id . "_rev_" . $revision->id : "new" }}',
+        storageKey: 'hpp1_form_{{ $isEdit ? "doc_" . $document->id . "_rev_" . $revision->id : "new" }}',
         offlineSyncKey: 'hpp1_offline_pending_{{ $isEdit ? "doc_" . $document->id : "new" }}',
 
         init() {
@@ -1064,7 +1039,13 @@ function hppLiveEditor() {
                 }
             });
 
-            // Pulihkan antrean perubahan offline bila ada dan koneksi sudah kembali
+            // Scroll cleanly to validation error summary if submit failed
+            const errBox = document.getElementById('validationErrorAlert');
+            if (errBox) {
+                errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+
+            // Pulihkan perubahan offline jika sempat terputus koneksi
             try {
                 const pendingOffline = localStorage.getItem(this.offlineSyncKey);
                 if (pendingOffline) {
@@ -1078,10 +1059,7 @@ function hppLiveEditor() {
                 }
             } catch (e) {}
 
-            this.liveDocNumber = this.previewDocNumber();
-
             this.$watch('form', () => {
-                this.liveDocNumber = this.previewDocNumber();
                 this.isDirtyForAutosave = true;
                 try {
                     localStorage.setItem(this.storageKey, JSON.stringify(this.form));
@@ -1089,7 +1067,7 @@ function hppLiveEditor() {
 
                 if (!navigator.onLine) {
                     this.autosaveState = 'offline';
-                    this.autosaveStatus = 'Mode Offline — perubahan disimpan lokal & menunggu koneksi';
+                    this.autosaveStatus = 'Koneksi terputus — perubahan disimpan lokal';
                     try {
                         localStorage.setItem(this.offlineSyncKey, JSON.stringify(this.form));
                     } catch (e) {}
@@ -1126,7 +1104,7 @@ function hppLiveEditor() {
         async triggerDbAutosave() {
             if (!navigator.onLine) {
                 this.autosaveState = 'offline';
-                this.autosaveStatus = 'Mode Offline — menunggu koneksi untuk sinkronisasi';
+                this.autosaveStatus = 'Mode Offline — menunggu koneksi';
                 try {
                     localStorage.setItem(this.offlineSyncKey, JSON.stringify(this.form));
                 } catch (e) {}
@@ -1134,7 +1112,7 @@ function hppLiveEditor() {
             }
 
             this.autosaveState = 'saving';
-            this.autosaveStatus = 'Menyimpan ke server...';
+            this.autosaveStatus = 'Menyimpan...';
 
             try {
                 const res = await fetch(this.autosaveUrl, {
@@ -1151,31 +1129,30 @@ function hppLiveEditor() {
                 });
                 const data = await res.json();
 
-                if (res.status === 409) {
+                if (res.status === 423 || res.status === 409) {
                     this.autosaveState = 'error';
-                    this.autosaveStatus = 'Konflik versi terdeteksi';
-                    this.versionConflictMessage = data.message || 'Dokumen telah diubah pengguna lain.';
+                    this.autosaveStatus = 'Gagal menyimpan (Dokumen terkunci / konflik)';
+                    this.lockOrConflictMessage = data.message || 'Dokumen sedang dikunci oleh editor lain.';
                     return;
                 }
 
                 if (!res.ok) {
                     this.autosaveState = 'error';
-                    this.autosaveStatus = data.message || 'Gagal autosave';
+                    this.autosaveStatus = data.message || 'Gagal Menyimpan';
                     return;
                 }
 
                 this.documentId = data.document_id;
                 this.autosavedDocNumber = data.document_number;
                 this.updateUrl = data.update_url;
+                this.unlockUrl = data.unlock_url || ('/hpp/' + data.document_id + '/unlock');
+                this.showUrl = '/hpp/' + data.document_id;
                 this.heartbeatUrl = data.heartbeat_url;
-                this.versionsUrl = '/hpp/' + data.document_id + '/versions';
                 this.form.expected_version_lock = data.version_lock;
-                this.currentVersionNumber = data.current_version_number;
                 this.lastModifiedText = data.last_modified_text;
-                this.liveDocNumber = this.previewDocNumber();
                 this.isDirtyForAutosave = false;
                 this.autosaveState = 'saved';
-                this.autosaveStatus = 'Tersimpan otomatis (V' + data.current_version_number + ')';
+                this.autosaveStatus = 'Tersimpan';
 
                 try {
                     localStorage.removeItem(this.offlineSyncKey);
@@ -1186,7 +1163,7 @@ function hppLiveEditor() {
                 }
             } catch (err) {
                 this.autosaveState = 'offline';
-                this.autosaveStatus = 'Koneksi terputus — perubahan dipertahankan lokal';
+                this.autosaveStatus = 'Gagal Menyimpan (Offline) — disimpan lokal';
                 try {
                     localStorage.setItem(this.offlineSyncKey, JSON.stringify(this.form));
                 } catch (e) {}
@@ -1207,14 +1184,20 @@ function hppLiveEditor() {
                             'X-CSRF-TOKEN': '{{ csrf_token() }}',
                         },
                     });
-                    if (!res.ok) return;
                     const data = await res.json();
-                    this.concurrentEditorName = data.other_editor ? data.other_editor.name : '';
-                    if (data.version_lock && Number(data.version_lock) > Number(this.form.expected_version_lock || 1)) {
-                        this.versionConflictMessage = 'Pengguna lain (' + (data.last_modified_by || 'Rekan Tim') + ') telah menyimpan perubahan baru. Muat ulang agar perubahan tidak saling menimpa.';
+                    if (res.status === 423 || data.locked_by_other) {
+                        this.lockOrConflictMessage = data.message || ('Dokumen sedang diedit oleh ' + (data.locked_by_name || 'pengguna lain') + '.');
                     }
                 } catch (e) {}
-            }, 25000);
+            }, 30000);
+        },
+
+        releaseLockAndExit() {
+            if (!this.unlockUrl) {
+                window.location.href = '{{ route('hpp.index') }}';
+                return;
+            }
+            this.$refs.unlockForm.submit();
         },
 
         filteredMasterItems(query) {
@@ -1437,14 +1420,8 @@ function hppLiveEditor() {
                 conversion_quantity: 1,
                 price_condition: '',
                 so_destination: '',
+                note: '',
             });
-        },
-
-        materialHpp1Price(mat) {
-            const price = Math.max(0, Number(mat.price) || 0);
-            const factor = (Number(mat.conversion_factor) || 1) > 0 ? Number(mat.conversion_factor) : 1;
-            const convQty = (Number(mat.conversion_quantity) || 1) > 0 ? Number(mat.conversion_quantity) : 1;
-            return (price * factor) / convQty;
         },
 
         duplicateMaterialRow(idx) {
@@ -1456,6 +1433,13 @@ function hppLiveEditor() {
         removeMaterialRow(idx) {
             if (!confirm('Hapus baris material ini?')) return;
             this.form.material_items.splice(idx, 1);
+        },
+
+        materialHpp1Price(mat) {
+            const price = Math.max(0, Number(mat.price) || 0);
+            const factor = (Number(mat.conversion_factor) || 1) > 0 ? Number(mat.conversion_factor) : 1;
+            const convQty = (Number(mat.conversion_quantity) || 1) > 0 ? Number(mat.conversion_quantity) : 1;
+            return (price * factor) / convQty;
         },
 
         addShippingCondition(name, divisor = 1, templateId = null) {
@@ -1563,10 +1547,6 @@ function hppLiveEditor() {
             this.form.alternatives.splice(idx, 1);
         },
 
-        selectedMarketingAlternatives() {
-            return this.form.alternatives.filter(a => Boolean(a.is_selected_for_final));
-        },
-
         syncAltMaterial(alt) {
             const mat = this.form.material_items.find(m => Number(m.option_number) === Number(alt.material_option_number));
             if (mat) {
@@ -1620,15 +1600,6 @@ function hppLiveEditor() {
 
         signersInGroup(groupKey) {
             return this.form.signers.filter(s => s.signer_group === groupKey);
-        },
-
-        orderedAllSigners() {
-            const order = ['membuat', 'mengetahui', 'menyetujui'];
-            let result = [];
-            order.forEach(g => {
-                result = result.concat(this.signersInGroup(g));
-            });
-            return result;
         },
 
         addSigner(groupKey) {
@@ -1690,14 +1661,6 @@ function hppLiveEditor() {
             } catch (e) {}
             this.$nextTick(() => {
                 this.$refs.mainForm.submit();
-            });
-        },
-
-        downloadLivePdf() {
-            this.prepareSubmit();
-            this.liveDocNumber = this.previewDocNumber();
-            this.$nextTick(() => {
-                this.$refs.livePdfForm.submit();
             });
         },
 

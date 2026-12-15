@@ -227,6 +227,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/{document}/contributors', [HppDocumentController::class, 'storeContributor'])->name('contributors.store');
         Route::delete('/{document}/contributors/{contributor}', [HppDocumentController::class, 'destroyContributor'])->name('contributors.destroy');
         Route::post('/{document}/heartbeat', [HppDocumentController::class, 'heartbeat'])->name('heartbeat');
+        Route::post('/{document}/unlock', [HppDocumentController::class, 'releaseLock'])->name('lock.release');
+        Route::post('/{document}/force-unlock', [HppDocumentController::class, 'forceUnlock'])->name('lock.force-unlock');
+        Route::post('/{document}/cancel', [HppDocumentController::class, 'cancel'])->name('cancel');
 
         Route::get('/{document}/versions', [HppDocumentController::class, 'versionsIndex'])->name('versions.index');
         Route::get('/{document}/versions/{version}', [HppDocumentController::class, 'versionShow'])->name('versions.show');

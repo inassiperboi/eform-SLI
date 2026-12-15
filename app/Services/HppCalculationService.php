@@ -131,6 +131,7 @@ class HppCalculationService
                 'hpp1_price' => $hpp1Price,
                 'price_condition' => trim((string) ($mat['price_condition'] ?? '')),
                 'so_destination' => trim((string) ($mat['so_destination'] ?? '')),
+                'note' => trim((string) ($mat['note'] ?? '')),
                 'sort_order' => $index + 1,
             ];
 

@@ -25,6 +25,7 @@ class HppMaterialItem extends Model
         'hpp1_price',
         'price_condition',
         'so_destination',
+        'note',
         'sort_order',
     ];
 

@@ -85,6 +85,7 @@ class HppVersionHistoryService
                 'hpp1_price' => (float) ($m->hpp1_price ?: $m->price),
                 'price_condition' => (string) ($m->price_condition ?? ''),
                 'so_destination' => (string) ($m->so_destination ?? ''),
+                'note' => (string) ($m->note ?? ''),
             ])->values()->all(),
             'shipping_conditions' => $revision->shippingConditions->map(static fn ($c): array => [
                 'code_key' => (string) $c->code_key,
@@ -289,6 +290,10 @@ class HppVersionHistoryService
     ): HppRevision {
         if ((int) $targetVersion->hpp_document_id !== (int) $document->id) {
             throw new DomainException('Versi dokumen tidak cocok dengan dokumen HPP 1 yang dipilih.');
+        }
+
+        if ($document->isFinalCompleted() || $document->isCancelled()) {
+            throw new DomainException('Dokumen yang sudah selesai atau dibatalkan tidak dapat dipulihkan secara langsung. Buat Amendment untuk perubahan dokumen final.');
         }
 
         $revision = $document->currentRevision()->firstOrFail();

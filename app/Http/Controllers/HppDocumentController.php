@@ -17,6 +17,7 @@ use App\Models\HppUnit;
 use App\Models\User;
 use App\Services\FormDelegationService;
 use App\Services\HppCalculationService;
+use App\Services\HppEditorLockService;
 use App\Services\HppPdfService;
 use App\Services\HppVersionHistoryService;
 use App\Services\HppWorkflowService;
@@ -35,9 +36,11 @@ class HppDocumentController extends Controller
         public HppWorkflowService $workflowService,
         public HppCalculationService $calculationService,
         public HppPdfService $pdfService,
-        public ?HppVersionHistoryService $versionService = null
+        public ?HppVersionHistoryService $versionService = null,
+        public ?HppEditorLockService $lockService = null
     ) {
         $this->versionService = $this->versionService ?? app(HppVersionHistoryService::class);
+        $this->lockService = $this->lockService ?? app(HppEditorLockService::class);
     }
 
     /**
@@ -48,7 +51,14 @@ class HppDocumentController extends Controller
         $user = Auth::user();
         abort_unless($user->hasAnyHppVisibility(), 403, 'Anda tidak memiliki hak akses ke modul rahasia FORM HPP 1.');
 
-        $query = HppDocument::with(['project', 'currentRevision', 'creator', 'representedEmployee', 'contributors']);
+        $query = HppDocument::with([
+            'project',
+            'currentRevision',
+            'creator',
+            'representedEmployee',
+            'contributors',
+            'activeLock.lockedByUser',
+        ]);
 
         if (!$user->canAccessHpp()) {
             $query->where(function ($q) use ($user): void {
@@ -70,7 +80,18 @@ class HppDocumentController extends Controller
         }
 
         if ($request->filled('status')) {
-            $query->where('status', (string) $request->input('status'));
+            $filterStatus = (string) $request->input('status');
+            $statusMap = [
+                'Draft' => [HppDocument::STATUS_DRAFT, HppDocument::STATUS_PREVIEW, HppDocument::STATUS_REVISION_REQUESTED],
+                'Menunggu Approval' => [HppDocument::STATUS_WAITING_SIGNATURE, HppDocument::STATUS_PARTIALLY_APPROVED],
+                'Dibatalkan' => [HppDocument::STATUS_CANCELLED, HppDocument::STATUS_REJECTED],
+                'Dokumen Selesai' => [HppDocument::STATUS_APPROVED],
+            ];
+            if (isset($statusMap[$filterStatus])) {
+                $query->whereIn('status', $statusMap[$filterStatus]);
+            } else {
+                $query->where('status', $filterStatus);
+            }
         }
 
         if ($request->filled('q')) {
@@ -89,14 +110,10 @@ class HppDocumentController extends Controller
         $documents = $query->orderByDesc('updated_at')->paginate(15)->withQueryString();
         $projects = HppProject::where('is_active', true)->orderBy('name')->get();
         $statuses = [
-            HppDocument::STATUS_DRAFT,
-            HppDocument::STATUS_PREVIEW,
-            HppDocument::STATUS_WAITING_SIGNATURE,
-            HppDocument::STATUS_PARTIALLY_APPROVED,
-            HppDocument::STATUS_REVISION_REQUESTED,
-            HppDocument::STATUS_REJECTED,
-            HppDocument::STATUS_APPROVED,
-            HppDocument::STATUS_AMENDED,
+            'Draft',
+            'Menunggu Approval',
+            'Dibatalkan',
+            'Dokumen Selesai',
         ];
 
         $pendingSignCount = $user->canAccessHpp() || $user->hasAnyHppVisibility()
@@ -189,13 +206,24 @@ class HppDocumentController extends Controller
             'signers',
         ])->firstOrFail();
 
-        if ($revision->isLocked()) {
+        if ($revision->isLocked() || $document->isCancelled() || $document->isFinalCompleted()) {
             return redirect()
                 ->route('hpp.show', $document->id)
-                ->with('error', 'Dokumen yang sudah diajukan atau disetujui terkunci. Gunakan tombol Amendment / Revisi untuk membuat revisi baru.');
+                ->with('error', 'Dokumen yang sudah diajukan, selesai, atau dibatalkan tidak dapat diedit secara langsung.');
         }
 
-        return view('hpp.form', $this->buildFormViewData($document, $document->hpp_project_id, $revision));
+        try {
+            $activeLock = $this->lockService->acquireLock($document, $user);
+        } catch (DomainException $e) {
+            return redirect()
+                ->route('hpp.show', $document->id)
+                ->with('error', $e->getMessage());
+        }
+
+        $viewData = $this->buildFormViewData($document, $document->hpp_project_id, $revision);
+        $viewData['activeLock'] = $activeLock;
+
+        return view('hpp.form', $viewData);
     }
 
     /**
@@ -242,6 +270,14 @@ class HppDocumentController extends Controller
             }
         }
 
+        if ($request->input('after_save') === 'draft_and_exit') {
+            $this->lockService->releaseLock($document, $user);
+
+            return redirect()
+                ->route('hpp.show', $document->id)
+                ->with('success', "Draft perubahan {$updated->document_number} disimpan dan kunci edit telah dilepaskan.");
+        }
+
         if ($request->input('after_save') === 'preview') {
             return redirect()
                 ->route('hpp.preview', $document->id)
@@ -278,6 +314,7 @@ class HppDocumentController extends Controller
         try {
             if ($document === null) {
                 $document = $this->workflowService->createDocument($user, $payload);
+                $this->lockService->acquireLock($document, $user);
                 $revision = $document->currentRevision;
             } else {
                 $revision = $document->currentRevision()->firstOrFail();
@@ -285,10 +322,13 @@ class HppDocumentController extends Controller
                 $document = $document->fresh();
             }
         } catch (DomainException $e) {
-            $status = str_contains($e->getMessage(), 'Konflik versi') ? 409 : 422;
+            $isLockError = str_contains($e->getMessage(), 'sedang diedit');
+            $isConflict = str_contains($e->getMessage(), 'Konflik versi');
+            $status = $isLockError ? 423 : ($isConflict ? 409 : 422);
 
             return response()->json([
-                'conflict' => $status === 409,
+                'conflict' => $isConflict,
+                'locked' => $isLockError,
                 'message' => $e->getMessage(),
                 'current_version_lock' => $document?->fresh()?->version_lock,
             ], $status);
@@ -299,10 +339,11 @@ class HppDocumentController extends Controller
             'document_number' => $revision->document_number,
             'edit_url' => route('hpp.edit', $document->id),
             'update_url' => route('hpp.update', $document->id),
+            'unlock_url' => route('hpp.lock.release', $document->id),
             'heartbeat_url' => route('hpp.heartbeat', $document->id),
             'version_lock' => (int) $document->version_lock,
             'current_version_number' => (int) $document->current_version_number,
-            'last_modified_text' => 'Terakhir disimpan ' . ($document->last_modified_at?->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') ?? now()->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i')) . ' oleh ' . $document->displayLastModifiedByFor($user),
+            'last_modified_text' => 'Terakhir diubah ' . ($document->last_modified_at?->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i') ?? now()->timezone('Asia/Jakarta')->translatedFormat('d F Y, H:i')) . ' oleh ' . $document->displayLastModifiedByFor($user),
         ]);
     }
 
@@ -320,9 +361,11 @@ class HppDocumentController extends Controller
             'createdByUser',
             'representedEmployee.position',
             'updatedByUser',
+            'cancelledByUser',
             'delegation',
+            'activeLock.lockedByUser',
             'contributors.user.position',
-            'versions' => fn ($q) => $q->with('details')->limit(15),
+            'versions' => fn ($q) => $q->with('details')->limit(30),
             'revisions.creator',
             'revisions.createdByUser',
             'revisions.updatedByUser',
@@ -376,6 +419,18 @@ class HppDocumentController extends Controller
             ? User::with('position')->where('is_active', true)->where('id', '!=', $document->created_by)->orderBy('name')->get()
             : collect();
 
+        $activeLock = $document->getValidActiveLock();
+
+        $groupProgress = [];
+        foreach (['membuat' => 'Membuat', 'mengetahui' => 'Mengetahui', 'menyetujui' => 'Menyetujui'] as $grpKey => $grpLabel) {
+            $grpSigners = $revision->signers->where('signer_group', $grpKey);
+            $groupProgress[$grpKey] = [
+                'label' => $grpLabel,
+                'total' => $grpSigners->count(),
+                'done' => $grpSigners->where('status', 'approved')->count(),
+            ];
+        }
+
         return view('hpp.show', compact(
             'document',
             'revision',
@@ -383,7 +438,9 @@ class HppDocumentController extends Controller
             'compareDiff',
             'actionableSigner',
             'auditLogs',
-            'collaboratorCandidates'
+            'collaboratorCandidates',
+            'activeLock',
+            'groupProgress'
         ));
     }
 
@@ -426,7 +483,7 @@ class HppDocumentController extends Controller
     }
 
     /**
-     * Download PDF (serves immutable archived PDF when Approved, or generated PDF otherwise).
+     * Download PDF final (strictly restricted to completed/approved documents).
      */
     public function downloadPdf(Request $request, HppDocument $document): Response
     {
@@ -434,6 +491,17 @@ class HppDocumentController extends Controller
         abort_unless($document->isAccessibleBy($user), 403, 'Akses ditolak.');
 
         $revision = $this->resolveRequestedRevision($document, $request);
+        $canDownloadFinal = !$document->isCancelled() && (
+            $revision->status === HppDocument::STATUS_APPROVED
+            || ($revision->archived_pdf_path !== null && $document->isFinalCompleted())
+        );
+
+        abort_unless(
+            $canDownloadFinal,
+            403,
+            'Download PDF final hanya tersedia setelah seluruh tanda tangan wajib selesai (Dokumen Selesai).'
+        );
+
         $bytes = $this->pdfService->renderPdfBytes($revision, false);
         $filename = preg_replace('/[^A-Za-z0-9\-_]/', '_', $revision->document_number) . '.pdf';
 
@@ -534,7 +602,7 @@ class HppDocumentController extends Controller
     }
 
     /**
-     * Update live editor presence heartbeat and return concurrent editing status.
+     * Update Single Editor Lock heartbeat while editing.
      */
     public function heartbeat(HppDocument $document): JsonResponse
     {
@@ -543,19 +611,87 @@ class HppDocumentController extends Controller
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
-        $concurrentEditor = $document->activeConcurrentEditor($user);
+        try {
+            $lock = $this->lockService->refreshHeartbeat($document, $user);
+        } catch (DomainException $e) {
+            $activeLock = $document->getValidActiveLock();
 
-        if (!$concurrentEditor || (int) $document->editing_by_user_id === (int) $user->id) {
-            $document->editing_by_user_id = $user->id;
-            $document->editing_heartbeat_at = now();
-            $document->save();
+            return response()->json([
+                'locked_by_other' => true,
+                'locked_by_name' => $activeLock?->lockedByUser?->name,
+                'message' => $e->getMessage(),
+            ], 423);
         }
 
         return response()->json([
-            'version_lock' => (int) $document->version_lock,
-            'other_editor' => $concurrentEditor?->name,
-            'last_modified_by' => $document->last_modified_by_name,
+            'locked_by_other' => false,
+            'version_lock' => (int) $document->fresh()->version_lock,
+            'expires_at' => $lock->expires_at?->toIso8601String(),
+            'last_modified_by' => $document->displayLastModifiedByFor($user),
         ]);
+    }
+
+    /**
+     * Release Single Editor Lock when editor explicitly finishes or leaves Edit mode.
+     */
+    public function releaseLock(Request $request, HppDocument $document): JsonResponse|RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($document->isAccessibleBy($user), 403, 'Akses ditolak.');
+
+        $this->lockService->releaseLock($document, $user);
+
+        if ($request->expectsJson()) {
+            return response()->json(['released' => true]);
+        }
+
+        return redirect()
+            ->route('hpp.show', $document->id)
+            ->with('success', 'Mode edit selesai. Kunci dokumen telah dilepaskan untuk editor lain.');
+    }
+
+    /**
+     * Administrator emergency force-unlock action with audit trail.
+     */
+    public function forceUnlock(Request $request, HppDocument $document): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($user->isAdmin(), 403, 'Hanya Administrator yang berwenang melepaskan kunci edit secara paksa.');
+
+        try {
+            $this->lockService->forceUnlock($document, $user, (string) $request->input('reason', ''));
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()
+            ->route('hpp.show', $document->id)
+            ->with('success', 'Kunci edit dokumen berhasil dilepaskan secara darurat dan tercatat dalam Audit Trail.');
+    }
+
+    /**
+     * Cancel an HPP 1 document with mandatory reason.
+     */
+    public function cancel(Request $request, HppDocument $document): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($document->isAccessibleBy($user) && $document->canBeEditedBy($user), 403, 'Anda tidak berwenang membatalkan dokumen ini.');
+
+        $validated = $request->validate([
+            'cancel_reason' => ['required', 'string', 'max:1000'],
+        ], [
+            'cancel_reason.required' => 'Alasan pembatalan dokumen wajib diisi.',
+        ]);
+
+        try {
+            $this->workflowService->cancelDocument($document, $user, $validated['cancel_reason']);
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()
+            ->route('hpp.show', $document->id)
+            ->with('success', 'Dokumen HPP 1 berhasil dibatalkan dan berstatus read-only.');
     }
 
     /**
@@ -827,6 +963,10 @@ class HppDocumentController extends Controller
         $masterItems = $masterItemsQuery->orderBy('name')->get();
         $masterUnits = HppUnit::where('is_active', true)->orderBy('code')->get();
         $concurrentEditor = $document?->activeConcurrentEditor($authUser);
+        $activeLock = $document?->getValidActiveLock();
+        $documentVersions = $document
+            ? HppDocumentVersion::with('details')->where('hpp_document_id', $document->id)->orderByDesc('version_number')->get()
+            : collect();
 
         return [
             'document' => $document,
@@ -840,6 +980,8 @@ class HppDocumentController extends Controller
             'masterItems' => $masterItems,
             'masterUnits' => $masterUnits,
             'concurrentEditor' => $concurrentEditor,
+            'activeLock' => $activeLock,
+            'documentVersions' => $documentVersions,
             'users' => $users,
             'selectableEmployees' => $selectableEmployees,
             'hasDelegationAccess' => $hasDelegationAccess,
@@ -889,18 +1031,32 @@ class HppDocumentController extends Controller
             'approval_mode' => ['nullable', 'in:sequential,parallel'],
             'revision_summary' => ['nullable', 'string', 'max:1000'],
             'logistics_items' => ['nullable', 'array'],
+            'logistics_items.*.hpp_item_id' => ['nullable', 'integer'],
             'logistics_items.*.item_name' => $isDraftMode ? ['nullable', 'string', 'max:255'] : ['required_with:logistics_items', 'string', 'max:255'],
+            'logistics_items.*.supplier_name' => ['nullable', 'string', 'max:255'],
             'logistics_items.*.offer_month' => ['nullable', 'string', 'max:80'],
+            'logistics_items.*.offer_date' => ['nullable', 'date'],
             'logistics_items.*.price' => ['nullable', 'numeric', 'min:0'],
+            'logistics_items.*.price_unit' => ['nullable', 'string', 'max:40'],
             'logistics_items.*.qty_factor' => ['nullable', 'numeric', 'min:0.0001'],
             'logistics_items.*.conversion_quantity' => ['nullable', 'numeric', 'min:0.0001'],
             'logistics_items.*.hpp1_unit' => ['nullable', 'string', 'max:40'],
+            'logistics_items.*.price_condition' => ['nullable', 'string', 'max:150'],
+            'logistics_items.*.tax_inclusion' => ['nullable', 'string', 'max:150'],
+            'logistics_items.*.additional_note' => ['nullable', 'string', 'max:500'],
             'material_items' => ['nullable', 'array'],
+            'material_items.*.hpp_item_id' => ['nullable', 'integer'],
+            'material_items.*.option_number' => ['nullable', 'integer', 'min:1'],
             'material_items.*.item_name' => $isDraftMode ? ['nullable', 'string', 'max:255'] : ['required_with:material_items', 'string', 'max:255'],
+            'material_items.*.supplier_name' => ['nullable', 'string', 'max:255'],
             'material_items.*.price' => ['nullable', 'numeric', 'min:0'],
+            'material_items.*.unit' => ['nullable', 'string', 'max:40'],
             'material_items.*.hpp1_unit' => ['nullable', 'string', 'max:40'],
             'material_items.*.conversion_factor' => ['nullable', 'numeric', 'min:0.0001'],
             'material_items.*.conversion_quantity' => ['nullable', 'numeric', 'min:0.0001'],
+            'material_items.*.price_condition' => ['nullable', 'string', 'max:150'],
+            'material_items.*.so_destination' => ['nullable', 'string', 'max:255'],
+            'material_items.*.note' => ['nullable', 'string', 'max:1000'],
             'shipping_conditions' => ['nullable', 'array'],
             'alternatives' => ['nullable', 'array'],
             'document_notes' => ['nullable', 'array'],

@@ -363,14 +363,15 @@
     <table class="data-table">
         <thead>
             <tr>
-                <th style="width: 22%;">Nama Item</th>
-                <th style="width: 5%;">op.</th>
-                <th style="width: 13%;">Supplier</th>
-                <th style="width: 14%;">Harga Vendor</th>
-                <th style="width: 9%;">Satuan Vendor</th>
-                <th style="width: 13%;">Kondisi Harga</th>
-                <th style="width: 13%;">SO Tujuan</th>
-                <th style="width: 11%;">Satuan HPP 1</th>
+                <th style="width: 19%;">Nama Item</th>
+                <th style="width: 4%;">op.</th>
+                <th style="width: 11%;">Supplier</th>
+                <th style="width: 13%;">Harga Vendor</th>
+                <th style="width: 8%;">Satuan Vendor</th>
+                <th style="width: 11%;">Kondisi Harga</th>
+                <th style="width: 11%;">SO Tujuan</th>
+                <th style="width: 9%;">Satuan HPP 1</th>
+                <th style="width: 14%;">Catatan</th>
             </tr>
         </thead>
         <tbody>
@@ -389,10 +390,11 @@
                     <td class="text-center">{{ $mat->price_condition ?: '-' }}</td>
                     <td class="text-center">{{ $mat->so_destination ?: '-' }}</td>
                     <td class="text-center font-bold">/{{ $mat->hpp1_unit ?: $mat->unit }}</td>
+                    <td>{{ $mat->note ?: '' }}</td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="8" class="text-center" style="color: #6b7280;">Belum ada item material.</td>
+                    <td colspan="9" class="text-center" style="color: #6b7280;">Belum ada item material.</td>
                 </tr>
             @endforelse
         </tbody>

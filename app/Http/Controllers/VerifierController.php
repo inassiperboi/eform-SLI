@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\FormApproval;
 use App\Models\FormSubmission;
 use App\Services\ApprovalService;
+use App\Services\PdfService;
 use Exception;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,8 +15,11 @@ use Illuminate\View\View;
 class VerifierController extends Controller
 {
     public function __construct(
-        protected ApprovalService $approvalService
-    ) {}
+        protected ApprovalService $approvalService,
+        protected ?PdfService $pdfService = null
+    ) {
+        $this->pdfService = $this->pdfService ?? app(PdfService::class);
+    }
 
     public function index(Request $request): View
     {
@@ -161,7 +165,21 @@ class VerifierController extends Controller
             }
         }
 
-        return view('verifier.review', compact('submission', 'currentApproval', 'userApproval', 'canDecide', 'user'));
+        $pdfPreviewHtml = '';
+        try {
+            $pdfPreviewHtml = $this->pdfService->renderHtml($submission);
+        } catch (Exception $e) {
+            $pdfPreviewHtml = '';
+        }
+
+        return view('verifier.review', compact(
+            'submission',
+            'currentApproval',
+            'userApproval',
+            'canDecide',
+            'user',
+            'pdfPreviewHtml'
+        ));
     }
 
     public function approve(Request $request, FormSubmission $submission): RedirectResponse
