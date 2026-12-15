@@ -193,13 +193,10 @@ class FormDelegationTest extends TestCase
             ->assertDontSee('Detail Audit Dokumen')
             ->assertDontSee($this->inas->name);
 
-        // Admin / Auditor sees full internal audit panel including Created By and Represented Employee
+        // Inline dark audit panel is no longer displayed on submission detail; Admin/Auditor inspects via Audit Trail / /audit-dokumen
         $this->actingAs($this->admin)->get(route('submissions.show', $submission->id))
             ->assertOk()
-            ->assertSee('Detail Audit Dokumen')
-            ->assertSee('Dibuat Oleh (Created By)')
-            ->assertSee($this->inas->name)
-            ->assertSee($this->budi->name);
+            ->assertDontSee('Detail Audit Dokumen');
 
         $this->actingAs($this->admin)->get(route('admin.audit.index'))
             ->assertOk()
@@ -339,10 +336,14 @@ class FormDelegationTest extends TestCase
         $this->assertStringNotContainsString($this->ungranted->name, $hppPdfHtml);
         $this->assertStringContainsString($this->sinta->name, $hppPdfHtml);
 
-        // Admin audit view on HPP document shows Created By and Atas Nama
+        // Inline dark audit panel is also omitted on HPP detail page; Admin/Auditor checks via /audit-dokumen
         $this->actingAs($this->admin)->get(route('hpp.show', $hppDoc->id))
             ->assertOk()
-            ->assertSee('Detail Audit Dokumen FORM HPP 1')
+            ->assertDontSee('Detail Audit Dokumen FORM HPP 1');
+
+        $this->actingAs($this->admin)->get(route('audit.documents'))
+            ->assertOk()
+            ->assertSee($hppDoc->base_document_number)
             ->assertSee($this->ungranted->name)
             ->assertSee($this->budi->name);
 

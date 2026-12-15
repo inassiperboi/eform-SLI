@@ -549,4 +549,44 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertStringContainsString('REKENING TUJUAN TRANSFER', $pdfHtml);
         $this->assertNotEmpty(Pdf::loadHTML($pdfHtml)->output());
     }
+
+    public function test_fprd_submitted_by_general_manager_skips_superior_bod_stage(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+
+        // Pastikan GM (Odysseus) tetap punya atasan BOD secara struktur organisasi
+        $this->assertTrue($this->gmBisnis->isGeneralManager());
+
+        // Ketika GM mengajukan FPRD tanpa memilih BOD, alur tidak naik ke BOD lagi -> langsung Finance Manager -> HC Manager
+        $res = $this->actingAs($this->gmBisnis)->post(route('forms.submit', $fprd->id), [
+            'action' => 'submit',
+            'submission_title' => 'FPRD Langsung Oleh GM',
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-2026-GM-01',
+            'pengajuan_tanggal' => '15/12/2026',
+            'pengajuan_nominal' => '1200000',
+            'pengajuan_rincian' => 'Dana operasional proyek GM',
+            'fprd_use_bod' => 'tidak',
+        ]);
+        $res->assertSessionHasNoErrors()->assertRedirect();
+
+        $submission = FormSubmission::where('title', 'FPRD Langsung Oleh GM')->firstOrFail();
+        $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
+
+        $this->assertEquals([
+            $this->financeManager->id,
+            $this->hcm->id,
+        ], $approverIds);
+
+        $approvalService = app(ApprovalService::class);
+        foreach ($submission->approvals()->orderBy('step_order')->get() as $step) {
+            $approvalService->approve($submission->fresh(), User::findOrFail($step->user_id), 'Disetujui.');
+        }
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+    }
 }

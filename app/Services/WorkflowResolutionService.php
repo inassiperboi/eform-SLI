@@ -46,6 +46,15 @@ class WorkflowResolutionService
             if ($stepConfig->approver_type === 'hcm_final' && $submitter->skip_level3_approval) {
                 continue;
             }
+            // Pada Form Pengajuan dan Realisasi Dana (FPRD), jika pengaju sudah menjabat GM (atau BOD),
+            // tahap General Manager Divisi dilewati agar tidak otomatis dieskalasi ke atasannya lagi (BOD).
+            if (
+                $formType->code === 'FPRD'
+                && $stepConfig->approver_type === 'gm_division'
+                && ($submitter->isGeneralManager() || $submitter->isBod())
+            ) {
+                continue;
+            }
 
             if ($stepConfig->approver_type === 'bod_fprd_conditional') {
                 $bodApprovers = $this->resolveFprdConditionalBods($submitter, $submission);
