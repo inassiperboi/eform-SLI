@@ -9,9 +9,11 @@ use App\Models\FormSubmission;
 use App\Models\FormSubmissionValue;
 use App\Services\ApprovalService;
 use App\Services\PdfService;
+use App\Services\SubmissionService;
 use Exception;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
@@ -27,10 +29,11 @@ class VerifierController extends Controller
     public function index(Request $request): View
     {
         $user = Auth::user();
-        $search = $request->query('search');
+        $search = trim((string) $request->query('search', ''));
+        $selectedFormTypeId = $request->filled('form_type_id') ? (int) $request->query('form_type_id') : null;
 
         // Pending verifications actively waiting for current user's decision (strictly their active step)
-        $query = FormApproval::with(['submission.formType', 'submission.user'])
+        $baseQuery = FormApproval::with(['submission.formType', 'submission.user'])
             ->where('user_id', $user->id)
             ->where('status', FormApproval::STATUS_IN_REVIEW)
             ->whereHas('submission', function ($q) {
@@ -38,39 +41,109 @@ class VerifierController extends Controller
                     ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
             });
 
-        if ($search) {
-            $query->whereHas('submission', function ($q) use ($search) {
+        if ($search !== '') {
+            $baseQuery->whereHas('submission', function ($q) use ($search) {
                 $q->where('document_number', 'like', "%{$search}%")
                     ->orWhere('title', 'like', "%{$search}%")
                     ->orWhere('submitter_name', 'like', "%{$search}%");
             });
         }
 
-        $pendingApprovals = $query->latest('received_at')->paginate(10)->withQueryString();
+        $allPendingForFolders = (clone $baseQuery)->get();
+        $folderGroups = $this->buildFormTypeFolders($allPendingForFolders, 'received_at');
 
-        return view('verifier.index', compact('pendingApprovals', 'search'));
+        if ($selectedFormTypeId !== null && !$folderGroups->contains(fn (array $folder): bool => $folder['form_type_id'] === $selectedFormTypeId)) {
+            $selectedFormTypeId = null;
+        }
+
+        $listQuery = clone $baseQuery;
+        if ($selectedFormTypeId !== null) {
+            $listQuery->whereHas('submission', function ($q) use ($selectedFormTypeId) {
+                $q->where('form_type_id', $selectedFormTypeId);
+            });
+        }
+
+        $pendingApprovals = $listQuery->latest('received_at')->paginate(10)->withQueryString();
+        $totalPendingCount = $allPendingForFolders->count();
+
+        return view('verifier.index', compact(
+            'pendingApprovals',
+            'search',
+            'folderGroups',
+            'selectedFormTypeId',
+            'totalPendingCount'
+        ));
     }
 
     public function history(Request $request): View
     {
         $user = Auth::user();
-        $search = $request->query('search');
+        $search = trim((string) $request->query('search', ''));
+        $selectedFormTypeId = $request->filled('form_type_id') ? (int) $request->query('form_type_id') : null;
 
         // History of verifications decided by current user
-        $query = FormApproval::with(['submission.formType', 'submission.user'])
+        $baseQuery = FormApproval::with(['submission.formType', 'submission.user'])
             ->where('user_id', $user->id)
             ->whereIn('status', [FormApproval::STATUS_APPROVED, FormApproval::STATUS_REJECTED]);
 
-        if ($search) {
-            $query->whereHas('submission', function ($q) use ($search) {
+        if ($search !== '') {
+            $baseQuery->whereHas('submission', function ($q) use ($search) {
                 $q->where('document_number', 'like', "%{$search}%")
-                    ->orWhere('title', 'like', "%{$search}%");
+                    ->orWhere('title', 'like', "%{$search}%")
+                    ->orWhere('submitter_name', 'like', "%{$search}%");
             });
         }
 
-        $reviewedApprovals = $query->latest('decided_at')->paginate(10)->withQueryString();
+        $allHistoryForFolders = (clone $baseQuery)->get();
+        $folderGroups = $this->buildFormTypeFolders($allHistoryForFolders, 'decided_at');
 
-        return view('verifier.history', compact('reviewedApprovals', 'search'));
+        if ($selectedFormTypeId !== null && !$folderGroups->contains(fn (array $folder): bool => $folder['form_type_id'] === $selectedFormTypeId)) {
+            $selectedFormTypeId = null;
+        }
+
+        $listQuery = clone $baseQuery;
+        if ($selectedFormTypeId !== null) {
+            $listQuery->whereHas('submission', function ($q) use ($selectedFormTypeId) {
+                $q->where('form_type_id', $selectedFormTypeId);
+            });
+        }
+
+        $reviewedApprovals = $listQuery->latest('decided_at')->paginate(10)->withQueryString();
+        $totalHistoryCount = $allHistoryForFolders->count();
+
+        return view('verifier.history', compact(
+            'reviewedApprovals',
+            'search',
+            'folderGroups',
+            'selectedFormTypeId',
+            'totalHistoryCount'
+        ));
+    }
+
+    /**
+     * Group a collection of FormApproval records into non-empty FormType folder cards.
+     *
+     * @param Collection<int, FormApproval> $approvals
+     * @return Collection<int, array<string, mixed>>
+     */
+    protected function buildFormTypeFolders(Collection $approvals, string $timestampColumn = 'received_at'): Collection
+    {
+        return $approvals
+            ->groupBy(fn (FormApproval $approval): int => (int) ($approval->submission?->form_type_id ?? 0))
+            ->filter(fn (Collection $items, int $formTypeId): bool => $formTypeId > 0 && $items->isNotEmpty())
+            ->map(function (Collection $items, int $formTypeId) use ($timestampColumn): array {
+                $formType = $items->first()?->submission?->formType;
+
+                return [
+                    'form_type_id' => $formTypeId,
+                    'code' => (string) ($formType?->code ?? 'DOC'),
+                    'name' => (string) ($formType?->name ?? 'Dokumen'),
+                    'count' => $items->count(),
+                    'latest_at' => $items->max($timestampColumn),
+                ];
+            })
+            ->sortByDesc('count')
+            ->values();
     }
 
     public function handover(Request $request): View
@@ -142,9 +215,11 @@ class VerifierController extends Controller
             ->where('step_order', $submission->current_step_order)
             ->first();
 
-        // Approval assigned to current user for this submission (if any)
+        // Approval assigned to current user for this submission (prioritize active / pending step)
         $userApproval = FormApproval::where('form_submission_id', $submission->id)
             ->where('user_id', $user->id)
+            ->orderByRaw('CASE WHEN step_order = ? THEN 0 WHEN status IN (\'pending\', \'in_review\') THEN 1 ELSE 2 END', [(int) $submission->current_step_order])
+            ->orderByDesc('step_order')
             ->first();
 
         $submission->load([
@@ -155,7 +230,10 @@ class VerifierController extends Controller
             'histories.user'
         ]);
 
-        $isCurrentVerifier = $currentApproval && $currentApproval->user_id === $user->id;
+        $isHrRealisasiStep = $currentApproval !== null
+            && strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD'
+            && str_contains(strtolower((string) $currentApproval->step_name), 'pengisian realisasi');
+        $isCurrentVerifier = $currentApproval && ($currentApproval->user_id === $user->id || ($isHrRealisasiStep && $user->isHr()));
         $isSuperAdmin = $user->hasRole('Super Administrator');
 
         // Strictly verify that it is the user's turn to decide
@@ -258,6 +336,172 @@ class VerifierController extends Controller
         return back()->with('success', 'Informasi Rekening Tujuan Transfer berhasil disimpan dan diperbarui di dokumen.');
     }
 
+    public function updateFprdRealisasi(Request $request, FormSubmission $submission): RedirectResponse
+    {
+        $user = Auth::user();
+        $submission->loadMissing(['formType.fields', 'values', 'approvals']);
+
+        abort_unless(
+            $submission->canEditFprdRealisasiDetails($user),
+            403,
+            'Hanya HR yang berwenang mengisi atau mengubah Realisasi Dana pada dokumen ini.'
+        );
+
+        $actionMode = (string) $request->input('action_mode', 'save');
+        $sendToFinance = $actionMode === 'send_to_finance';
+
+        if ($request->hasFile('lampiran') && !is_array($request->file('lampiran'))) {
+            $request->merge(['lampiran' => [$request->file('lampiran')]]);
+        }
+
+        $validated = $request->validate([
+            'action_mode' => ['nullable', 'in:save,send_to_finance'],
+            'realisasi_tanggal' => [$sendToFinance ? 'required' : 'nullable', 'string', 'max:50'],
+            'realisasi_nominal' => [$sendToFinance ? 'required' : 'nullable', 'string', 'max:50'],
+            'realisasi_rincian' => [$sendToFinance ? 'required' : 'nullable', 'string', 'max:2000'],
+            'hr_realisasi_notes' => ['nullable', 'string', 'max:1000'],
+            'lampiran' => ['nullable'],
+            'lampiran.*' => ['nullable', 'file', 'max:2048', 'mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png'],
+        ], [
+            'realisasi_tanggal.required' => 'Tanggal Realisasi wajib diisi sebelum mengirim ke Finance.',
+            'realisasi_nominal.required' => 'Nominal Realisasi wajib diisi sebelum mengirim ke Finance.',
+            'realisasi_rincian.required' => 'Rincian Realisasi wajib diisi sebelum mengirim ke Finance.',
+            'lampiran.*.max' => 'Ukuran setiap berkas lampiran tidak boleh melebihi 2MB.',
+            'lampiran.*.mimes' => 'Format berkas lampiran harus berupa PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, atau PNG.',
+        ]);
+
+        $rawTanggal = trim((string) ($validated['realisasi_tanggal'] ?? ''));
+        $isoTanggal = $rawTanggal !== '' ? FormSubmission::normalizeDateIso($rawTanggal) : null;
+        if ($rawTanggal !== '' && $isoTanggal === null) {
+            return back()->withInput()->withErrors([
+                'realisasi_tanggal' => 'Format Tanggal Realisasi tidak valid. Gunakan format dd/mm/yyyy atau yyyy-mm-dd.',
+            ]);
+        }
+
+        $rawNominalInput = trim((string) ($validated['realisasi_nominal'] ?? ''));
+        $parsedNominal = $rawNominalInput !== '' ? FormSubmission::parseNumericValue($rawNominalInput) : null;
+        if ($sendToFinance && ($parsedNominal === null || $parsedNominal <= 0)) {
+            return back()->withInput()->withErrors([
+                'realisasi_nominal' => 'Nominal Realisasi harus lebih besar dari 0.',
+            ]);
+        }
+
+        $realisasiRincian = trim((string) ($validated['realisasi_rincian'] ?? ''));
+        $storedTanggal = $isoTanggal ?? '';
+        $storedNominal = $parsedNominal !== null ? (string) $parsedNominal : '';
+
+        $realisasiFieldLabels = [
+            'realisasi_tanggal' => 'Tanggal Realisasi',
+            'realisasi_nominal' => 'Nominal Realisasi (Rp)',
+            'realisasi_rincian' => 'Rincian Realisasi',
+        ];
+        $newMap = [
+            'realisasi_tanggal' => $storedTanggal,
+            'realisasi_nominal' => $storedNominal,
+            'realisasi_rincian' => $realisasiRincian,
+        ];
+
+        $fieldsByName = $submission->formType?->fields?->keyBy('name') ?? collect();
+        $oldValues = [];
+
+        foreach ($realisasiFieldLabels as $fieldName => $defaultLabel) {
+            $oldValues[$fieldName] = (string) ($submission->getValue($fieldName) ?? '');
+            $fieldDef = $fieldsByName->get($fieldName);
+
+            FormSubmissionValue::updateOrCreate(
+                [
+                    'form_submission_id' => $submission->id,
+                    'field_name' => $fieldName,
+                ],
+                [
+                    'form_field_id' => $fieldDef?->id,
+                    'field_label' => $fieldDef?->label ?? $defaultLabel,
+                    'value' => $newMap[$fieldName],
+                ]
+            );
+        }
+
+        // Ensure REALISASI is marked in tahap_dana whenever HR fills realisasi
+        if ($storedTanggal !== '' || $storedNominal !== '' || $realisasiRincian !== '') {
+            $tahapRaw = $submission->getValue('tahap_dana');
+            $tahapList = [];
+            if (is_array($tahapRaw)) {
+                $tahapList = array_map(static fn ($v): string => strtoupper(trim((string) $v)), $tahapRaw);
+            } elseif (is_string($tahapRaw) && $tahapRaw !== '') {
+                $decoded = json_decode($tahapRaw, true);
+                $tahapList = is_array($decoded)
+                    ? array_map(static fn ($v): string => strtoupper(trim((string) $v)), $decoded)
+                    : [strtoupper(trim($tahapRaw))];
+            }
+            if (!in_array('REALISASI', $tahapList, true)) {
+                $tahapList[] = 'REALISASI';
+            }
+            $tahapDef = $fieldsByName->get('tahap_dana');
+            FormSubmissionValue::updateOrCreate(
+                [
+                    'form_submission_id' => $submission->id,
+                    'field_name' => 'tahap_dana',
+                ],
+                [
+                    'form_field_id' => $tahapDef?->id,
+                    'field_label' => $tahapDef?->label ?? 'Tahap Dana',
+                    'value' => json_encode(array_values(array_unique($tahapList))),
+                ]
+            );
+        }
+
+        $uploadedFiles = $request->file('lampiran');
+        if ($uploadedFiles && !is_array($uploadedFiles)) {
+            $uploadedFiles = [$uploadedFiles];
+        }
+        $uploadedFiles = array_values(array_filter($uploadedFiles ?: []));
+        if (!empty($uploadedFiles)) {
+            app(SubmissionService::class)->saveAttachments($submission, $user, $uploadedFiles, []);
+        }
+
+        $uploadedCount = count($uploadedFiles);
+        $attachmentNote = $uploadedCount > 0 ? " Disertai {$uploadedCount} berkas lampiran." : '';
+
+        ApprovalHistory::create([
+            'form_submission_id' => $submission->id,
+            'user_id' => $user->id,
+            'action' => 'UPDATE_FPRD_REALISASI',
+            'step_order' => (int) ($submission->current_step_order ?? 1),
+            'step_name' => 'Pengisian / Pembaruan Realisasi Dana (HR)',
+            'previous_status' => $submission->status,
+            'new_status' => $submission->status,
+            'comments' => "Rincian Realisasi Dana diperbarui oleh HR ({$user->name}).{$attachmentNote}",
+            'action_at' => now(),
+        ]);
+
+        AuditLog::log(
+            action: 'UPDATE_FPRD_REALISASI',
+            notes: "HR ({$user->name}) mengisi/memperbarui Realisasi Dana pada {$submission->document_number}.",
+            auditable: $submission,
+            oldValues: $oldValues,
+            newValues: $newMap,
+            documentNumber: $submission->document_number
+        );
+
+        if ($sendToFinance) {
+            if (!$submission->fresh()->isFprdAwaitingHrRealisasi()) {
+                return back()->with('error', 'Dokumen ini belum berada pada tahap pengisian Realisasi HR.');
+            }
+
+            try {
+                $notes = trim((string) ($validated['hr_realisasi_notes'] ?? '')) ?: 'Realisasi Dana telah diisi oleh HR dan dikirim ke Finance.';
+                $this->approvalService->approve($submission->fresh(), $user, $notes);
+
+                return redirect()->route('verifier.index')
+                    ->with('success', "Realisasi Dana untuk dokumen #{$submission->document_number} berhasil disimpan dan dikirim ke Finance Manager.");
+            } catch (Exception $e) {
+                return back()->withInput()->with('error', $e->getMessage());
+            }
+        }
+
+        return back()->with('success', 'Data Realisasi Dana berhasil disimpan dan diperbarui di dokumen.');
+    }
+
     public function approve(Request $request, FormSubmission $submission): RedirectResponse
     {
         $user = Auth::user();
@@ -268,6 +512,8 @@ class VerifierController extends Controller
 
         $userApproval = FormApproval::where('form_submission_id', $submission->id)
             ->where('user_id', $user->id)
+            ->orderByRaw('CASE WHEN step_order = ? THEN 0 WHEN status IN (\'pending\', \'in_review\') THEN 1 ELSE 2 END', [(int) $submission->current_step_order])
+            ->orderByDesc('step_order')
             ->first();
 
         // Enforce sequential check: cannot approve if assigned to a future step
@@ -275,7 +521,14 @@ class VerifierController extends Controller
             return back()->with('error', "Dokumen #{$submission->document_number} belum dapat diproses oleh Anda. Saat ini dokumen masih menunggu persetujuan pada Tahap {$submission->current_step_order}: {$currentApproval?->step_name} ({$currentApproval?->verifier_name}).");
         }
 
-        if (!$currentApproval || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator'))) {
+        $isHrRealisasiStep = $currentApproval !== null
+            && strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD'
+            && str_contains(strtolower((string) $currentApproval->step_name), 'pengisian realisasi');
+
+        if (
+            !$currentApproval
+            || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !($isHrRealisasiStep && $user->isHr()))
+        ) {
             return back()->with('error', "Anda tidak memiliki kewenangan untuk melakukan persetujuan pada tahapan ini.");
         }
 

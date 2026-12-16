@@ -57,7 +57,10 @@ class PdfService
         $isCustomHcForm = $defaultCustomHtml !== null;
 
         $templateHtml = (string) ($template->custom_html ?? '');
-        if ($formCode === 'FPRD' && $defaultCustomHtml !== null && str_contains($templateHtml, '{{fprd_project_manager_sig}}')) {
+        if ($formCode === 'FPRD' && $defaultCustomHtml !== null && str_contains($templateHtml, '{{fprd_bottom_signatures}}')) {
+            $templateHtml = $defaultCustomHtml;
+        }
+        if ($formCode === 'FBAP' && $defaultCustomHtml !== null && !str_contains($templateHtml, '{{fbap_atasan_signatures}}')) {
             $templateHtml = $defaultCustomHtml;
         }
 
@@ -347,6 +350,7 @@ class PdfService
                 '{{bap_tanggal_num}}' => '....',
                 '{{bap_bulan}}' => '..........',
                 '{{bap_tahun}}' => '....',
+                '{{fbap_atasan_signatures}}' => '<div style="height:38px; padding-top:4px;">&nbsp;</div><div style="font-weight:bold; margin-top:4px;">( Atasan / General Manager )</div>',
                 '{{fbap_bod_signatures}}' => $this->buildFbapBodSignaturesHtml(null),
                 '{{fprd_project_manager_sig}}' => '&nbsp;',
                 '{{fprd_project_gm_sig}}' => '&nbsp;',
@@ -570,6 +574,7 @@ class PdfService
             '{{bap_tanggal_num}}' => $bapParts['tanggal'],
             '{{bap_bulan}}' => $bapParts['bulan'],
             '{{bap_tahun}}' => $bapParts['tahun'],
+            '{{fbap_atasan_signatures}}' => $this->buildFbapAtasanSignaturesHtml($submission),
             '{{fbap_bod_signatures}}' => $this->buildFbapBodSignaturesHtml($stepBod ?? ($this->isBodApproval($stepAtasan) ? $stepAtasan : null)),
             '{{fprd_project_manager_sig}}' => $fprdSigs['project_manager'],
             '{{fprd_project_gm_sig}}' => $fprdSigs['project_gm'],
@@ -1792,22 +1797,29 @@ class PdfService
             return '&nbsp;';
         }
 
+        $nameHtml = '';
+        if ($includeName) {
+            $nameLine = htmlspecialchars((string) $approval->verifier_name);
+            $posText = trim((string) ($approval->verifier_position ?? ''));
+            $posLine = $posText !== ''
+                ? '<div style="font-size:7px; color:#475569; margin-top:1px; line-height:1.15;">' . htmlspecialchars($posText) . '</div>'
+                : '';
+            $nameHtml = '<div style="font-size:8px; font-weight:bold; color:#0f172a; margin-top:2px; line-height:1.15;">' . $nameLine . '</div>' . $posLine;
+        }
+
         if ($approval->status === 'approved') {
             $timeStr = $approval->decided_at
                 ? $approval->decided_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') . ' WIB'
                 : '';
-            $nameLine = $includeName
-                ? '<div style="font-size:8px; font-weight:bold; color:#0f172a; margin-top:2px;">' . htmlspecialchars((string) $approval->verifier_name) . '</div>'
-                : '';
 
-            return '<div style="color:#166534; font-weight:bold; font-family:\'Courier New\', monospace; font-size:8.5px; line-height:1.2;">[VERIFIKASI VALID]<br><span style="color:#64748b; font-size:7.5px; font-family:Arial;">' . $timeStr . '</span></div>' . $nameLine;
+            return '<div style="color:#166534; font-weight:bold; font-family:\'Courier New\', monospace; font-size:8.5px; line-height:1.2;">[VERIFIKASI VALID]<br><span style="color:#64748b; font-size:7.5px; font-family:Arial;">' . $timeStr . '</span></div>' . $nameHtml;
         }
 
         if ($approval->status === 'rejected') {
-            return '<div style="color:#b91c1c; font-weight:bold; font-size:8.5px;">[DITOLAK]</div>';
+            return '<div style="color:#b91c1c; font-weight:bold; font-size:8.5px;">[DITOLAK]</div>' . $nameHtml;
         }
 
-        return '<div style="color:#94a3b8; font-style:italic; font-size:8.5px;">[Menunggu]</div>';
+        return '<div style="color:#94a3b8; font-style:italic; font-size:8.5px;">[Menunggu]</div>' . $nameHtml;
     }
 
     /**
@@ -1903,6 +1915,40 @@ class PdfService
     }
 
     /**
+     * Render the Atasan (Manager & General Manager) signature cell for Berita Acara Penyimpangan (FBAP).
+     */
+    protected function buildFbapAtasanSignaturesHtml(FormSubmission $submission): string
+    {
+        $atasanApprovals = $submission->approvals
+            ->sortBy('step_order')
+            ->filter(fn (FormApproval $appr): bool => !$this->isBodApproval($appr))
+            ->values();
+
+        if ($atasanApprovals->isEmpty()) {
+            return '<div style="height:38px; padding-top:4px; color:#94a3b8; font-style:italic; font-size:9px;">[Menunggu Verifikasi]</div>'
+                . '<div style="font-weight:bold; margin-top:4px;">( Atasan )</div>';
+        }
+
+        if ($atasanApprovals->count() === 1) {
+            $single = $atasanApprovals->first();
+
+            return '<div style="padding:2px 4px;">' . $this->formatCompactApprovalStamp($single, true) . '</div>';
+        }
+
+        $html = '<table style="width:100%; border-collapse:collapse; border:none;"><tr>';
+        $colWidth = number_format(100 / $atasanApprovals->count(), 2, '.', '') . '%';
+        foreach ($atasanApprovals as $idx => $appr) {
+            $borderLeft = $idx > 0 ? 'border-left:1px solid #cbd5e1;' : '';
+            $html .= '<td style="width:' . $colWidth . '; border:none; ' . $borderLeft . ' text-align:center; vertical-align:top; padding:2px 3px;">'
+                . $this->formatCompactApprovalStamp($appr, true)
+                . '</td>';
+        }
+        $html .= '</tr></table>';
+
+        return $html;
+    }
+
+    /**
      * Resolve signature stamps inside Form Pengajuan dan Realisasi Dana (FPRD) boxes.
      *
      * @return array{
@@ -1924,6 +1970,7 @@ class PdfService
         ?FormApproval $stepBod,
         ?Collection $bodSteps = null
     ): array {
+        $approvals = $submission->approvals->sortBy('step_order')->values();
         $resolvedBodSteps = ($bodSteps !== null ? $bodSteps : ($stepBod ? collect([$stepBod]) : collect()))
             ->filter(fn ($step): bool => $step instanceof FormApproval)
             ->values();
@@ -1933,63 +1980,159 @@ class PdfService
         $tahapList = [];
         if (is_string($tahapRaw) && $tahapRaw !== '') {
             $decoded = json_decode($tahapRaw, true);
-            $tahapList = is_array($decoded) ? array_map('strtoupper', $decoded) : [strtoupper($tahapRaw)];
+            $tahapList = is_array($decoded)
+                ? array_map(static fn ($v): string => strtoupper(trim((string) $v)), $decoded)
+                : [strtoupper(trim($tahapRaw))];
+        } elseif (is_array($tahapRaw)) {
+            $tahapList = array_map(static fn ($v): string => strtoupper(trim((string) $v)), $tahapRaw);
         }
 
-        $hasPengajuan = in_array('PENGAJUAN', $tahapList, true) || (!empty($submission->getValue('pengajuan_nominal')) || !empty($submission->getValue('pengajuan_tanggal')));
-        $hasRealisasi = in_array('REALISASI', $tahapList, true) || (!empty($submission->getValue('realisasi_nominal')) || !empty($submission->getValue('realisasi_tanggal')));
+        $hasPengajuan = in_array('PENGAJUAN', $tahapList, true)
+            || (!empty($submission->getValue('pengajuan_nominal')) || !empty($submission->getValue('pengajuan_tanggal')));
+        $hasRealisasi = in_array('REALISASI', $tahapList, true)
+            || (!empty($submission->getValue('realisasi_nominal')) || !empty($submission->getValue('realisasi_tanggal')));
 
         if (!$hasPengajuan && !$hasRealisasi) {
             $hasPengajuan = true;
         }
 
-        $atasanIsBod = $this->isBodApproval($stepAtasan);
-        $atasanIsDeptMgr = $stepAtasan && str_contains(strtolower((string) $stepAtasan->verifier_position), 'manager')
-            && !str_contains(strtolower((string) $stepAtasan->verifier_position), 'general manager');
+        // Resolve phase-specific HR, Manager, GM, and Finance approvals
+        $pengajuanHcmStep = $approvals->first(function (FormApproval $appr): bool {
+            $name = strtolower((string) ($appr->step_name ?? ''));
+            $pos = strtolower((string) ($appr->verifier_position ?? ''));
+
+            return !str_contains($name, 'realisasi')
+                && (str_contains($name, 'human capital') || str_contains($name, 'hcm') || str_contains($pos, 'human capital') || str_contains($pos, 'hr manager'));
+        }) ?? $stepHcm;
+
+        $realisasiHcmStep = $approvals->first(function (FormApproval $appr): bool {
+            $name = strtolower((string) ($appr->step_name ?? ''));
+
+            return str_contains($name, 'pengisian realisasi')
+                || (str_contains($name, 'realisasi') && (str_contains($name, 'hr') || str_contains($name, 'human capital')));
+        });
+
+        $pengajuanFinStep = $approvals->first(function (FormApproval $appr): bool {
+            $name = strtolower((string) ($appr->step_name ?? ''));
+            $pos = strtolower((string) ($appr->verifier_position ?? ''));
+
+            return !str_contains($name, 'realisasi')
+                && (str_contains($name, 'finance') || str_contains($name, 'fat manager') || str_contains($pos, 'fat manager') || str_contains($pos, 'finance manager'));
+        }) ?? $stepFinance;
+
+        $realisasiFinStep = $approvals->first(function (FormApproval $appr): bool {
+            $name = strtolower((string) ($appr->step_name ?? ''));
+
+            return str_contains($name, 'realisasi') && (str_contains($name, 'finance') || str_contains($name, 'fat'));
+        });
+
+        $managerStep = $approvals->first(function (FormApproval $appr): bool {
+            $name = strtolower((string) ($appr->step_name ?? ''));
+            $pos = strtolower((string) ($appr->verifier_position ?? ''));
+
+            if (str_contains($name, 'general manager') || str_contains($pos, 'general manager')) {
+                return false;
+            }
+            if (str_contains($name, 'human capital') || str_contains($pos, 'human capital') || str_contains($pos, 'hr manager')) {
+                return false;
+            }
+            if (str_contains($name, 'finance') || str_contains($pos, 'fat manager') || str_contains($pos, 'finance manager')) {
+                return false;
+            }
+            if ($this->isBodApproval($appr)) {
+                return false;
+            }
+
+            return str_contains($name, 'persetujuan manager') || str_contains($pos, 'manager');
+        });
+
+        $gmStep = $approvals->first(function (FormApproval $appr): bool {
+            $name = strtolower((string) ($appr->step_name ?? ''));
+            $pos = strtolower((string) ($appr->verifier_position ?? ''));
+
+            return !$this->isBodApproval($appr)
+                && (str_contains($name, 'general manager') || str_contains($pos, 'general manager'));
+        });
+
+        // Submitter self-stamp when submitter IS Manager or General Manager
+        $submitterUser = $submission->user;
+        $submitterPosLower = strtolower((string) ($submission->submitter_position_name ?: ($submitterUser?->position?->name ?? '')));
+        $submitterIsGm = ($submitterUser?->isGeneralManager() ?? false) || str_contains($submitterPosLower, 'general manager');
+        $submitterIsManager = !$submitterIsGm
+            && !($submitterUser?->isBod() ?? false)
+            && str_contains($submitterPosLower, 'manager');
+
+        $submittedTime = $submission->submitted_at
+            ? $submission->submitted_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') . ' WIB'
+            : '';
+        $submitterPosDisplay = trim((string) ($submission->submitter_position_name ?: ($submitterUser?->position?->name ?? '')));
+        $submitterPosHtml = $submitterPosDisplay !== ''
+            ? '<div style="font-size:7px; color:#475569; margin-top:1px; line-height:1.15;">' . htmlspecialchars($submitterPosDisplay) . '</div>'
+            : '';
+        $submitterSelfStamp = '<div style="color:#166534; font-weight:bold; font-family:\'Courier New\', monospace; font-size:8.5px; line-height:1.2;">[DIAJUKAN DIGITAL]<br><span style="color:#64748b; font-size:7.5px; font-family:Arial;">'
+            . $submittedTime . '</span></div><div style="font-size:8px; font-weight:bold; color:#0f172a; margin-top:2px; line-height:1.15;">'
+            . htmlspecialchars((string) ($submission->submitter_name ?: ($submitterUser?->name ?? '-'))) . '</div>' . $submitterPosHtml;
 
         $projectManager = '&nbsp;';
         $projectGm = '&nbsp;';
         $nonProjectGm = '&nbsp;';
         $nonProjectBod = '&nbsp;';
 
-        if ($kategori === 'PROJECT') {
-            if ($atasanIsDeptMgr) {
-                $projectManager = $this->formatCompactApprovalStamp($stepAtasan);
-            } else {
+        if ($kategori === 'PROJECT' || $kategori === '') {
+            if ($managerStep) {
+                $projectManager = $this->formatCompactApprovalStamp($managerStep);
+            } elseif ($submitterIsManager) {
+                $projectManager = $submitterSelfStamp;
+            }
+
+            if ($gmStep) {
+                $projectGm = $this->formatCompactApprovalStamp($gmStep);
+            } elseif ($submitterIsGm) {
+                $projectGm = $submitterSelfStamp;
+            } elseif ($stepAtasan && !$this->isBodApproval($stepAtasan) && !$managerStep) {
                 $projectGm = $this->formatCompactApprovalStamp($stepAtasan);
             }
-            if ($resolvedBodSteps->isNotEmpty()) {
-                $nonProjectBod = $this->formatFprdBodSignaturesHtml($resolvedBodSteps);
-            }
         } elseif ($kategori === 'NON_PROJECT') {
-            if ($atasanIsBod && $resolvedBodSteps->isEmpty()) {
-                $nonProjectBod = $this->formatCompactApprovalStamp($stepAtasan);
-            } elseif ($atasanIsBod) {
-                $combinedBod = collect([$stepAtasan])->merge($resolvedBodSteps)->unique('id')->values();
-                $nonProjectBod = $this->formatFprdBodSignaturesHtml($combinedBod);
-            } else {
+            if ($gmStep) {
+                $nonProjectGm = $this->formatCompactApprovalStamp($gmStep);
+            } elseif ($submitterIsGm) {
+                $nonProjectGm = $submitterSelfStamp;
+            } elseif ($stepAtasan && !$this->isBodApproval($stepAtasan) && !$managerStep) {
                 $nonProjectGm = $this->formatCompactApprovalStamp($stepAtasan);
-                $nonProjectBod = $this->formatFprdBodSignaturesHtml($resolvedBodSteps);
-            }
-        } else {
-            $projectGm = $this->formatCompactApprovalStamp($stepAtasan);
-            if ($resolvedBodSteps->isNotEmpty()) {
-                $nonProjectBod = $this->formatFprdBodSignaturesHtml($resolvedBodSteps);
             }
         }
 
-        $hcStamp = $this->formatCompactApprovalStamp($stepHcm);
-        $finStamp = $this->formatCompactApprovalStamp($stepFinance);
+        if ($resolvedBodSteps->isNotEmpty()) {
+            $nonProjectBod = $this->formatFprdBodSignaturesHtml($resolvedBodSteps);
+        }
+
+        $isTwoPhasePengajuan = ($pengajuanFinStep !== null && str_contains(strtolower((string) $pengajuanFinStep->step_name), 'persetujuan pengajuan'))
+            || $realisasiHcmStep !== null
+            || $realisasiFinStep !== null;
+
+        $realisasiHcStamp = '&nbsp;';
+        if ($realisasiHcmStep) {
+            $realisasiHcStamp = $this->formatCompactApprovalStamp($realisasiHcmStep);
+        } elseif ($hasRealisasi && $pengajuanHcmStep && !$isTwoPhasePengajuan) {
+            $realisasiHcStamp = $this->formatCompactApprovalStamp($pengajuanHcmStep);
+        }
+
+        $realisasiFinStamp = '&nbsp;';
+        if ($realisasiFinStep) {
+            $realisasiFinStamp = $this->formatCompactApprovalStamp($realisasiFinStep);
+        } elseif ($hasRealisasi && $pengajuanFinStep && !$isTwoPhasePengajuan) {
+            $realisasiFinStamp = $this->formatCompactApprovalStamp($pengajuanFinStep);
+        }
 
         return [
             'project_manager' => $projectManager,
             'project_gm' => $projectGm,
             'nonproject_gm' => $nonProjectGm,
             'nonproject_bod' => $nonProjectBod,
-            'pengajuan_hc' => $hasPengajuan ? $hcStamp : '&nbsp;',
-            'pengajuan_fin' => $hasPengajuan ? $finStamp : '&nbsp;',
-            'realisasi_hc' => $hasRealisasi ? $hcStamp : '&nbsp;',
-            'realisasi_fin' => $hasRealisasi ? $finStamp : '&nbsp;',
+            'pengajuan_hc' => $hasPengajuan && $pengajuanHcmStep ? $this->formatCompactApprovalStamp($pengajuanHcmStep) : '&nbsp;',
+            'pengajuan_fin' => $hasPengajuan && $pengajuanFinStep ? $this->formatCompactApprovalStamp($pengajuanFinStep) : '&nbsp;',
+            'realisasi_hc' => $realisasiHcStamp,
+            'realisasi_fin' => $realisasiFinStamp,
         ];
     }
 
@@ -3352,6 +3495,33 @@ class PdfService
                     </table>
                 </td>
             </tr>
+            <!-- Baris Tanda Tangan Kategori Biaya: PROJECT (Manager | General Manager) & NON PROJECT (General Manager | BOD) -->
+            <tr>
+                <td style="width: 50%; border: 1px solid #000; padding: 0;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 9px;">
+                        <tr>
+                            <td style="width: 50%; border-right: 1px solid #000; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_project_manager_sig}}</td>
+                            <td style="width: 50%; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_project_gm_sig}}</td>
+                        </tr>
+                        <tr>
+                            <td style="width: 50%; border-top: 1px solid #000; border-right: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">Manager</td>
+                            <td style="width: 50%; border-top: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">General Manager</td>
+                        </tr>
+                    </table>
+                </td>
+                <td style="width: 50%; border: 1px solid #000; padding: 0;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 9px;">
+                        <tr>
+                            <td style="width: 50%; border-right: 1px solid #000; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_nonproject_gm_sig}}</td>
+                            <td style="width: 50%; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_nonproject_bod_sig}}</td>
+                        </tr>
+                        <tr>
+                            <td style="width: 50%; border-top: 1px solid #000; border-right: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">General Manager</td>
+                            <td style="width: 50%; border-top: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">BOD</td>
+                        </tr>
+                    </table>
+                </td>
+            </tr>
         </table>
 
         <!-- PENGAJUAN & REALISASI -->
@@ -3383,6 +3553,33 @@ class PdfService
                     </table>
                 </td>
             </tr>
+            <!-- Baris Tanda Tangan PENGAJUAN & REALISASI: masing-masing HC Manager | Finance Manager -->
+            <tr>
+                <td style="width: 50%; border: 1px solid #000; padding: 0;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 9px;">
+                        <tr>
+                            <td style="width: 50%; border-right: 1px solid #000; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_pengajuan_hc_sig}}</td>
+                            <td style="width: 50%; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_pengajuan_fin_sig}}</td>
+                        </tr>
+                        <tr>
+                            <td style="width: 50%; border-top: 1px solid #000; border-right: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">HC Manager</td>
+                            <td style="width: 50%; border-top: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">Finance Manager</td>
+                        </tr>
+                    </table>
+                </td>
+                <td style="width: 50%; border: 1px solid #000; padding: 0;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 9px;">
+                        <tr>
+                            <td style="width: 50%; border-right: 1px solid #000; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_realisasi_hc_sig}}</td>
+                            <td style="width: 50%; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">{{fprd_realisasi_fin_sig}}</td>
+                        </tr>
+                        <tr>
+                            <td style="width: 50%; border-top: 1px solid #000; border-right: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">HC Manager</td>
+                            <td style="width: 50%; border-top: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">Finance Manager</td>
+                        </tr>
+                    </table>
+                </td>
+            </tr>
         </table>
 
         <!-- REKENING TUJUAN TRANSFER -->
@@ -3403,9 +3600,6 @@ class PdfService
                 </td>
             </tr>
         </table>
-
-        <!-- KOLOM TANDA TANGAN BERURUTAN (USER -> HR -> ATASAN/BOD -> FINANCE MANAGER) -->
-        {{fprd_bottom_signatures}}
 
         <div style="text-align: right; font-size: 9px; font-weight: bold; margin-top: 4px; color: #334155;">
             {{form_id}}
@@ -3521,17 +3715,16 @@ class PdfService
                 <td colspan="3" style="border-bottom: 1.5px solid #000; height: 8px; padding: 0;">&nbsp;</td>
             </tr>
             <tr>
-                <td style="width: 24%; border-right: 1px solid #000; padding: 6px 4px; vertical-align: top;">
+                <td style="width: 22%; border-right: 1px solid #000; padding: 6px 4px; vertical-align: top;">
                     <div style="font-weight: bold; margin-bottom: 4px;">Yang membuat,<br>Karyawan</div>
                     <div style="height: 38px; vertical-align: middle; padding-top: 4px;">{{pemohon_signature}}</div>
                     <div style="font-weight: bold; margin-top: 4px;">( {{submitter_name}} )</div>
                 </td>
-                <td style="width: 24%; border-right: 1px solid #000; padding: 6px 4px; vertical-align: top;">
-                    <div style="font-weight: bold; margin-bottom: 4px;">Mengetahui,<br>Atasan</div>
-                    <div style="height: 38px; vertical-align: middle; padding-top: 4px;">{{atasan_signature}}</div>
-                    <div style="font-weight: bold; margin-top: 4px;">( {{atasan_name}} )</div>
+                <td style="width: 32%; border-right: 1px solid #000; padding: 6px 4px; vertical-align: top;">
+                    <div style="font-weight: bold; margin-bottom: 4px;">Mengetahui,<br>Atasan (Manager / GM)</div>
+                    {{fbap_atasan_signatures}}
                 </td>
-                <td style="width: 52%; padding: 6px 4px; vertical-align: top;">
+                <td style="width: 46%; padding: 6px 4px; vertical-align: top;">
                     <div style="font-weight: bold; margin-bottom: 4px;">Menyetujui,<br>BOD</div>
                     {{fbap_bod_signatures}}
                 </td>

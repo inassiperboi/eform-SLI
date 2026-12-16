@@ -52,6 +52,7 @@
             @php
                 $isHandover = request()->query('from') === 'handover' || str_contains(strtolower($currentApproval?->step_name ?? ''), 'pengganti');
                 $backRoute = $isHandover ? route('verifier.handover') : route('verifier.index');
+                $isAwaitingHrRealisasi = $submission->isFprdAwaitingHrRealisasi();
             @endphp
             <a href="{{ $backRoute }}" class="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold backdrop-blur transition flex items-center space-x-1">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
@@ -65,11 +66,13 @@
                     <span>Tolak Dokumen</span>
                 </button>
 
-                <button @click="approveModalOpen = true" 
-                        class="px-5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-900 border border-amber-300 text-xs font-bold rounded-xl shadow-md transition flex items-center space-x-1.5">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
-                    <span>Setujui Dokumen</span>
-                </button>
+                @if(!$isAwaitingHrRealisasi)
+                    <button @click="approveModalOpen = true" 
+                            class="px-5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-900 border border-amber-300 text-xs font-bold rounded-xl shadow-md transition flex items-center space-x-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                        <span>Setujui Dokumen</span>
+                    </button>
+                @endif
             @endif
         </div>
     </div>
@@ -116,6 +119,10 @@
             <svg class="w-5 h-5 flex-shrink-0 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
             <span>Saat ini dokumen tidak sedang menunggu persetujuan dari Anda, atau dokumen telah diputuskan sebelumnya.</span>
         </div>
+    @endif
+
+    @if($submission->canEditFprdRealisasiDetails(auth()->user()))
+        @include('submissions._fprd_realisasi_editor')
     @endif
 
     @if($submission->canEditFprdBankDetails(auth()->user()))
@@ -481,6 +488,7 @@
     </div>
 
     @if($canDecide)
+    @if(!$isAwaitingHrRealisasi)
     <!-- MODAL: Approve Confirmation -->
     <div x-show="approveModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" x-cloak>
         <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4" @click.away="approveModalOpen = false">
@@ -518,6 +526,7 @@
             </form>
         </div>
     </div>
+    @endif
 
     <!-- MODAL: Reject Confirmation -->
     <div x-show="rejectModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" x-cloak>

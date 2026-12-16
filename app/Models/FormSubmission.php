@@ -767,4 +767,41 @@ class FormSubmission extends Model
 
         return $user->isHr() || $user->isHumanCapitalManager() || $user->isAdmin();
     }
+
+    /**
+     * Determine whether the user (HR only) may fill or edit FPRD Realisasi details before completion.
+     */
+    public function canEditFprdRealisasiDetails(User $user): bool
+    {
+        if (strtoupper((string) ($this->formType?->code ?? '')) !== 'FPRD') {
+            return false;
+        }
+
+        if (in_array($this->status, [self::STATUS_COMPLETED, self::STATUS_REJECTED, self::STATUS_VOID], true)) {
+            return false;
+        }
+
+        return $user->isHr();
+    }
+
+    /**
+     * Determine whether this FPRD is currently at the post-Finance HR Realisasi entry stage.
+     */
+    public function isFprdAwaitingHrRealisasi(): bool
+    {
+        if (strtoupper((string) ($this->formType?->code ?? '')) !== 'FPRD') {
+            return false;
+        }
+
+        if (!in_array($this->status, [self::STATUS_WAITING_APPROVAL, self::STATUS_IN_REVIEW], true)) {
+            return false;
+        }
+
+        $current = $this->approvals()
+            ->where('step_order', $this->current_step_order)
+            ->first();
+
+        return $current !== null
+            && str_contains(strtolower((string) $current->step_name), 'pengisian realisasi');
+    }
 }

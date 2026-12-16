@@ -352,8 +352,14 @@ class SubmissionController extends Controller
                 removeAttachmentIds: $removeAttachmentIds
             );
 
-            return redirect()->route('submissions.show', $submission->id)
+            $redirect = redirect()->route('submissions.show', $submission->id)
                 ->with('success', "Pengajuan berhasil disubmit dengan nomor dokumen: {$submission->document_number}. Proses persetujuan telah dimulai.");
+
+            if (strtoupper((string) ($formType->code ?? '')) === 'FPRD') {
+                $redirect->with('fprd_submitted_notice', true);
+            }
+
+            return $redirect;
         } catch (\DomainException $e) {
             return back()->withInput()->withErrors(['represented_employee_id' => $e->getMessage()])->with('error', $e->getMessage());
         } catch (Exception $e) {

@@ -8,6 +8,8 @@
          deleteModalOpen: false,
          previewModalOpen: false, 
          hcModalOpen: false,
+         fprdNoticeModalOpen: {{ session('fprd_submitted_notice') ? 'true' : 'false' }},
+         copiedDocNumber: false,
          previewUrl: '', 
          previewName: '', 
          previewType: '', 
@@ -93,6 +95,10 @@
             @endif
         </div>
     </div>
+
+    @if($submission->canEditFprdRealisasiDetails(auth()->user()))
+        @include('submissions._fprd_realisasi_editor')
+    @endif
 
     @if($submission->canEditFprdBankDetails(auth()->user()))
         @include('submissions._fprd_bank_editor')
@@ -906,6 +912,64 @@
             </div>
         </div>
     </div>
+
+    @if(session('fprd_submitted_notice') && strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD')
+    <!-- MODAL: FPRD Submit Reminder Popup -->
+    <div x-show="fprdNoticeModalOpen"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+         x-cloak>
+        <div class="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-200"
+             @click.away="fprdNoticeModalOpen = false">
+            <div class="bg-gradient-to-r from-[#02240f] via-[#007c36] to-[#084d26] p-5 text-white flex items-center justify-between gap-3">
+                <div class="flex items-center space-x-3">
+                    <div class="w-10 h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center flex-shrink-0">
+                        <svg class="w-5 h-5 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    </div>
+                    <div>
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Dokumen Berhasil Dikirim</span>
+                        <h3 class="text-base font-black leading-tight">Catat Nomor Dokumen Anda</h3>
+                    </div>
+                </div>
+                <button type="button" @click="fprdNoticeModalOpen = false" class="p-1.5 hover:bg-white/10 rounded-lg text-white/80 hover:text-white transition">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+
+            <div class="p-5 sm:p-6 space-y-4">
+                <div class="p-4 rounded-xl bg-[#f7f5ef] border border-[#ded8cb] flex items-center justify-between gap-3">
+                    <div>
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Nomor Dokumen FPRD</span>
+                        <span class="text-lg font-black font-mono text-[#007c36] tracking-wide">{{ $submission->document_number }}</span>
+                    </div>
+                    <button type="button"
+                            @click="navigator.clipboard?.writeText('{{ $submission->document_number }}'); copiedDocNumber = true; setTimeout(() => copiedDocNumber = false, 2000);"
+                            class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition flex-shrink-0">
+                        <span x-show="!copiedDocNumber">Salin Nomor</span>
+                        <span x-show="copiedDocNumber" x-cloak class="text-[#007c36]">Tersalin &#10003;</span>
+                    </button>
+                </div>
+
+                <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2 leading-relaxed">
+                    <div class="font-extrabold flex items-center gap-1.5 text-amber-900">
+                        <svg class="w-4 h-4 text-amber-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <span>Informasi Penting untuk Proses Realisasi</span>
+                    </div>
+                    <p>
+                        Mohon <strong>catat dan simpan Nomor Dokumen di atas</strong>. Tuliskan nomor dokumen tersebut pada <strong>nota atau bukti pendukung realisasi</strong>, kemudian serahkan kepada <strong>tim HR (Human Capital)</strong> sebagai referensi saat pengajuan proses realisasi dana selanjutnya.
+                    </p>
+                </div>
+
+                <div class="flex items-center justify-end pt-1">
+                    <button type="button"
+                            @click="fprdNoticeModalOpen = false"
+                            class="px-5 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-xs transition">
+                        Saya Mengerti &amp; Tutup
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    @endif
 
 </div>
 @endsection

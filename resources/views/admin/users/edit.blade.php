@@ -112,15 +112,29 @@
             <div class="pt-3 border-t border-slate-100">
                 <span class="text-xs font-bold text-slate-800 uppercase tracking-wider block">Pengaturan Tingkatan Approval (Opsional)</span>
                 <p class="text-[11px] text-slate-500 mt-0.5 mb-3">
-                    Atur pejabat penyetuju per pegawai. Pilih pejabat untuk Tahap 2 (Atasan / GM / BOD) dan Tahap 3 (HR / Final), atau pilih opsi kosong agar tahapan terkait dilewati.
+                    Atur pejabat penyetuju per pegawai. Pilih <strong>Manager</strong> (standby khusus formulir yang membutuhkan persetujuan Manager seperti FPRD Project &amp; Berita Acara Penyimpangan), pejabat <strong>Tahap 2 (GM / BOD)</strong>, dan <strong>Tahap 3 (HR / Final)</strong>.
                 </p>
 
                 @php
+                    $selectedManager = old('manager_id', $user->manager_id);
                     $selectedL2 = old('approver_level2_id', $user->skip_level2_approval ? '' : $user->approver_level2_id);
                     $selectedL3 = old('approver_level3_id', $user->skip_level3_approval ? '' : $user->approver_level3_id);
                 @endphp
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Manager (Opsional / Standby)</label>
+                        <select name="manager_id" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
+                            <option value="">-- Opsional / Otomatis Sesuai Departemen --</option>
+                            @foreach($approverCandidates as $cand)
+                                <option value="{{ $cand->id }}" {{ (string) $selectedManager === (string) $cand->id ? 'selected' : '' }}>
+                                    {{ $cand->name }} ({{ $cand->employee_id }}) &mdash; {{ $cand->position?->name ?? 'Pegawai' }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <span class="text-[10px] text-slate-400 block mt-1">Tidak memengaruhi Cuti/Izin standar; hanya dipanggil saat ada berkas yang membutuhkan persetujuan Manager.</span>
+                    </div>
+
                     <div>
                         <label class="block font-semibold text-slate-700 mb-1">Approval Level 2 (Atasan / GM / BOD)</label>
                         <select name="approver_level2_id" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">

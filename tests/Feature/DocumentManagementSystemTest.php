@@ -233,15 +233,15 @@ class DocumentManagementSystemTest extends TestCase
         $this->assertEquals(FormSubmission::STATUS_WAITING_APPROVAL, $submission->status);
 
         // 2. CHECK QUEUES BEFORE STEP 1 APPROVAL:
-        // Step 1 (Pegawai Pengganti) MUST see 1 pending approval
+        // Step 1 (Pegawai Pengganti) MUST see 1 pending approval inside its form folder
         $this->actingAs($pengganti);
-        $respPengganti = $this->get(route('verifier.index'));
+        $respPengganti = $this->get(route('verifier.index', ['form_type_id' => $submission->form_type_id]));
         $respPengganti->assertStatus(200);
         $respPengganti->assertSee($submission->document_number);
 
         // Step 2 (GM Bisnis) MUST NOT see this document in pending queue (it is NOT their turn!)
         $this->actingAs($gmBisnis);
-        $respGm = $this->get(route('verifier.index'));
+        $respGm = $this->get(route('verifier.index', ['form_type_id' => $submission->form_type_id]));
         $respGm->assertStatus(200);
         $respGm->assertDontSee($submission->document_number);
 
@@ -253,7 +253,7 @@ class DocumentManagementSystemTest extends TestCase
 
         // Step 3 (HCM) MUST NOT see this document in pending queue
         $this->actingAs($hcm);
-        $respHcm = $this->get(route('verifier.index'));
+        $respHcm = $this->get(route('verifier.index', ['form_type_id' => $submission->form_type_id]));
         $respHcm->assertStatus(200);
         $respHcm->assertDontSee($submission->document_number);
 
@@ -273,15 +273,15 @@ class DocumentManagementSystemTest extends TestCase
         $respPenggantiEmpty->assertSee('Tidak ada antrean pending');
         $respPenggantiEmpty->assertDontSee($submission->document_number);
 
-        // Step 2 (GM Bisnis) NOW sees the document in pending queue!
+        // Step 2 (GM Bisnis) NOW sees the document in pending queue inside its folder!
         $this->actingAs($gmBisnis);
-        $respGmPending = $this->get(route('verifier.index'));
+        $respGmPending = $this->get(route('verifier.index', ['form_type_id' => $submission->form_type_id]));
         $respGmPending->assertStatus(200);
         $respGmPending->assertSee($submission->document_number);
 
         // Step 3 (HCM) STILL MUST NOT see this document in pending queue (waiting for GM Step 2)
         $this->actingAs($hcm);
-        $respHcmStillWait = $this->get(route('verifier.index'));
+        $respHcmStillWait = $this->get(route('verifier.index', ['form_type_id' => $submission->form_type_id]));
         $respHcmStillWait->assertStatus(200);
         $respHcmStillWait->assertDontSee($submission->document_number);
 
@@ -306,9 +306,9 @@ class DocumentManagementSystemTest extends TestCase
         $respGmEmpty->assertSee('Tidak ada antrean pending');
         $respGmEmpty->assertDontSee($submission->document_number);
 
-        // Step 3 (HCM) NOW sees the document in pending queue!
+        // Step 3 (HCM) NOW sees the document in pending queue inside its form folder!
         $this->actingAs($hcm);
-        $respHcmNowActive = $this->get(route('verifier.index'));
+        $respHcmNowActive = $this->get(route('verifier.index', ['form_type_id' => $submission->form_type_id]));
         $respHcmNowActive->assertStatus(200);
         $respHcmNowActive->assertSee($submission->document_number);
 
@@ -768,8 +768,8 @@ class DocumentManagementSystemTest extends TestCase
         // Acting as verifier (ayunur)
         $this->actingAs($pengganti);
 
-        // 1. Verifier Pending Index
-        $verifierResponse = $this->get(route('verifier.index'));
+        // 1. Verifier Pending Index (inside form folder)
+        $verifierResponse = $this->get(route('verifier.index', ['form_type_id' => $submission->form_type_id]));
         $verifierResponse->assertStatus(200);
         $verifierResponse->assertSee($submission->document_number);
         $verifierResponse->assertSee(route('verifier.review', $submission->id));
@@ -785,8 +785,8 @@ class DocumentManagementSystemTest extends TestCase
             'notes' => 'Disetujui',
         ]);
 
-        // 3. Verifier History
-        $historyResponse = $this->get(route('verifier.history'));
+        // 3. Verifier History (inside form folder)
+        $historyResponse = $this->get(route('verifier.history', ['form_type_id' => $submission->form_type_id]));
         $historyResponse->assertStatus(200);
         $historyResponse->assertSee($submission->document_number);
         $historyResponse->assertSee(route('submissions.show', $submission->id));
@@ -1417,7 +1417,7 @@ class DocumentManagementSystemTest extends TestCase
         $dashRes->assertSee('10/11/2026 10:15 WIB');
         $dashRes->assertDontSee('10 Nov 2026');
 
-        $verIndexRes = $this->actingAs($pengganti)->get(route('verifier.index'));
+        $verIndexRes = $this->actingAs($pengganti)->get(route('verifier.index', ['form_type_id' => $draftFpc->form_type_id]));
         $verIndexRes->assertOk();
         $verIndexRes->assertSee('10/11/2026 10:15 WIB');
         $verIndexRes->assertDontSee('10 Nov 2026');
@@ -1437,7 +1437,7 @@ class DocumentManagementSystemTest extends TestCase
             'notes' => 'Handover ok',
         ])->assertRedirect();
 
-        $historyRes = $this->actingAs($pengganti)->get(route('verifier.history'));
+        $historyRes = $this->actingAs($pengganti)->get(route('verifier.history', ['form_type_id' => $draftFpc->form_type_id]));
         $historyRes->assertOk();
         $historyRes->assertSee('10/11/2026 10:20:30 WIB');
         $historyRes->assertDontSee('10 Nov 2026');

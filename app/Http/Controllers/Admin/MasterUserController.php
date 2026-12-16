@@ -32,6 +32,7 @@ class MasterUserController extends Controller
             'department',
             'position',
             'roles',
+            'manager.position',
             'approverLevel2.position',
             'approverLevel3.position',
         ])->withCount(['submissions', 'activeFormDelegations']);
@@ -96,6 +97,7 @@ class MasterUserController extends Controller
             'division_id' => ['nullable', 'exists:divisions,id'],
             'department_id' => ['nullable', 'exists:departments,id'],
             'position_id' => ['nullable', 'exists:positions,id'],
+            'manager_id' => ['nullable', 'integer', 'exists:users,id'],
             'approver_level2_id' => ['nullable', 'integer', 'exists:users,id'],
             'approver_level3_id' => ['nullable', 'integer', 'exists:users,id'],
             'phone' => ['nullable', 'string', 'max:25'],
@@ -104,6 +106,7 @@ class MasterUserController extends Controller
             'roles' => ['nullable', 'array'],
         ]);
 
+        $managerId = !empty($validated['manager_id']) ? (int) $validated['manager_id'] : null;
         $level2Id = !empty($validated['approver_level2_id']) ? (int) $validated['approver_level2_id'] : null;
         $level3Id = !empty($validated['approver_level3_id']) ? (int) $validated['approver_level3_id'] : null;
 
@@ -116,6 +119,7 @@ class MasterUserController extends Controller
             'division_id' => !empty($validated['division_id']) ? $validated['division_id'] : null,
             'department_id' => !empty($validated['department_id']) ? $validated['department_id'] : null,
             'position_id' => !empty($validated['position_id']) ? $validated['position_id'] : null,
+            'manager_id' => $managerId,
             'approver_level2_id' => $level2Id,
             'skip_level2_approval' => $level2Id === null,
             'approver_level3_id' => $level3Id,
@@ -189,6 +193,7 @@ class MasterUserController extends Controller
             'division_id' => ['nullable', 'exists:divisions,id'],
             'department_id' => ['nullable', 'exists:departments,id'],
             'position_id' => ['nullable', 'exists:positions,id'],
+            'manager_id' => ['nullable', 'integer', 'exists:users,id', Rule::notIn([$user->id])],
             'approver_level2_id' => ['nullable', 'integer', 'exists:users,id', Rule::notIn([$user->id])],
             'approver_level3_id' => ['nullable', 'integer', 'exists:users,id', Rule::notIn([$user->id])],
             'phone' => ['nullable', 'string', 'max:25'],
@@ -197,6 +202,7 @@ class MasterUserController extends Controller
             'has_policy_access' => ['nullable', 'boolean'],
             'roles' => ['nullable', 'array'],
         ], [
+            'manager_id.not_in' => 'Pegawai tidak dapat memilih dirinya sendiri sebagai Manager.',
             'approver_level2_id.not_in' => 'Pegawai tidak dapat memilih dirinya sendiri sebagai Approval Level 2.',
             'approver_level3_id.not_in' => 'Pegawai tidak dapat memilih dirinya sendiri sebagai Approval Level 3.',
         ]);
@@ -215,8 +221,13 @@ class MasterUserController extends Controller
             'has_policy_access' => $request->boolean('has_policy_access'),
         ];
 
+        if ($request->exists('manager_id')) {
+            $updateData['manager_id'] = !empty($validated['manager_id']) ? (int) $validated['manager_id'] : null;
+        }
+
         if ($request->exists('approver_level2_id')) {
-            $level2Id = !empty($validated['approver_level2_id']) ? (int) $validated['approver_level2_id'] : null;
+            $managerId = !empty($validated['manager_id']) ? (int) $validated['manager_id'] : null;
+        $level2Id = !empty($validated['approver_level2_id']) ? (int) $validated['approver_level2_id'] : null;
             $updateData['approver_level2_id'] = $level2Id;
             $updateData['skip_level2_approval'] = $level2Id === null;
         }
@@ -372,6 +383,7 @@ class MasterUserController extends Controller
 
         DB::transaction(function () use ($user): void {
             // Clear approver references on subordinate accounts
+            User::where('manager_id', $user->id)->update(['manager_id' => null]);
             User::where('approver_level2_id', $user->id)->update(['approver_level2_id' => null]);
             User::where('approver_level3_id', $user->id)->update(['approver_level3_id' => null]);
 

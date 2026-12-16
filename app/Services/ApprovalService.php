@@ -19,7 +19,10 @@ class ApprovalService
     {
         return DB::transaction(function () use ($submission, $verifier, $notes) {
             // Lock submission for update to avoid race conditions
-            $submission = FormSubmission::where('id', $submission->id)->lockForUpdate()->firstOrFail();
+            $submission = FormSubmission::with(['formType', 'values', 'approvals'])
+                ->where('id', $submission->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
             if (!in_array($submission->status, [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])) {
                 throw new Exception("Dokumen ini tidak dalam status menunggu persetujuan (status saat ini: {$submission->status}).");
@@ -31,13 +34,39 @@ class ApprovalService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Validate that the acting user is the assigned verifier (or Super Administrator)
-            if ($currentApproval->user_id !== $verifier->id && !$verifier->hasRole('Super Administrator')) {
+            $isHrRealisasiStep = strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD'
+                && str_contains(strtolower((string) $currentApproval->step_name), 'pengisian realisasi');
+
+            // Validate that the acting user is the assigned verifier (or HR on Realisasi step, or Super Administrator)
+            if (
+                $currentApproval->user_id !== $verifier->id
+                && !$verifier->hasRole('Super Administrator')
+                && !($isHrRealisasiStep && $verifier->isHr())
+            ) {
                 throw new Exception("Anda tidak memiliki kewenangan untuk melakukan persetujuan pada tahapan ini (verifier terdaftar: {$currentApproval->verifier_name}).");
             }
 
             if ($currentApproval->status === FormApproval::STATUS_APPROVED) {
                 throw new Exception("Tahapan persetujuan ini sudah disetujui sebelumnya.");
+            }
+
+            if ($isHrRealisasiStep) {
+                $submission->load('values');
+                $rTanggal = trim((string) ($submission->getValue('realisasi_tanggal') ?? ''));
+                $rNominal = trim((string) ($submission->getValue('realisasi_nominal') ?? ''));
+                $rRincian = trim((string) ($submission->getValue('realisasi_rincian') ?? ''));
+
+                if ($rTanggal === '' || $rNominal === '' || $rRincian === '') {
+                    throw new Exception('Harap lengkapi Tanggal Realisasi, Nominal Realisasi, dan Rincian Realisasi terlebih dahulu sebelum mengirim ke Finance.');
+                }
+
+                if ($currentApproval->user_id !== $verifier->id && $verifier->isHr()) {
+                    $currentApproval->user_id = $verifier->id;
+                    $currentApproval->verifier_name = $verifier->name;
+                    $currentApproval->verifier_employee_id = $verifier->employee_id ?? 'N/A';
+                    $currentApproval->verifier_position = $verifier->position?->name ?? 'Human Capital';
+                    $currentApproval->verifier_division = $verifier->division?->name ?? 'Divisi Human Capital & Umum';
+                }
             }
 
             // Update current approval step
@@ -57,6 +86,46 @@ class ApprovalService
                 ->first();
 
             $previousStatus = $submission->status;
+
+            if (!$nextApproval && $isHrRealisasiStep) {
+                // HR completed Realisasi and clicked Kirim ke Finance -> create final Finance Realisasi step
+                $financeManager = app(WorkflowResolutionService::class)->findFinanceManager();
+                if (!$financeManager) {
+                    throw new Exception("Pejabat Finance Manager belum ditentukan dalam sistem untuk menerima Realisasi Dana.");
+                }
+
+                $nextOrder = $currentApproval->step_order + 1;
+                $nextApproval = FormApproval::create([
+                    'form_submission_id' => $submission->id,
+                    'step_order' => $nextOrder,
+                    'step_name' => 'Persetujuan Realisasi - Finance Manager',
+                    'user_id' => $financeManager->id,
+                    'verifier_name' => $financeManager->name,
+                    'verifier_employee_id' => $financeManager->employee_id ?? 'N/A',
+                    'verifier_position' => $financeManager->position?->name ?? 'FAT Manager',
+                    'verifier_division' => $financeManager->division?->name ?? 'Divisi Keuangan & Akuntansi (FAT)',
+                    'status' => FormApproval::STATUS_PENDING,
+                ]);
+                $submission->total_steps = max((int) $submission->total_steps, $nextOrder);
+            } elseif (!$nextApproval && $this->shouldTriggerFprdHrRealisasiPhase($submission, $currentApproval)) {
+                // Finance approved Pengajuan-only FPRD -> return document to HR for Realisasi entry
+                $hcm = app(WorkflowResolutionService::class)->findHumanCapitalManager();
+                if ($hcm) {
+                    $nextOrder = $currentApproval->step_order + 1;
+                    $nextApproval = FormApproval::create([
+                        'form_submission_id' => $submission->id,
+                        'step_order' => $nextOrder,
+                        'step_name' => 'Pengisian Realisasi Dana (HR)',
+                        'user_id' => $hcm->id,
+                        'verifier_name' => $hcm->name,
+                        'verifier_employee_id' => $hcm->employee_id ?? 'N/A',
+                        'verifier_position' => $hcm->position?->name ?? 'Human Capital Manager',
+                        'verifier_division' => $hcm->division?->name ?? 'Divisi Human Capital & Umum',
+                        'status' => FormApproval::STATUS_PENDING,
+                    ]);
+                    $submission->total_steps = max((int) $submission->total_steps, $nextOrder);
+                }
+            }
 
             if ($nextApproval) {
                 // Advance to next step
@@ -236,5 +305,59 @@ class ApprovalService
                 auditable: $approval->submission
             );
         });
+    }
+
+    /**
+     * Determine whether Finance approval of an FPRD Pengajuan should route back to HR for Realisasi entry.
+     */
+    protected function shouldTriggerFprdHrRealisasiPhase(FormSubmission $submission, FormApproval $justApprovedStep): bool
+    {
+        if (strtoupper((string) ($submission->formType?->code ?? '')) !== 'FPRD') {
+            return false;
+        }
+
+        $stepLower = strtolower((string) ($justApprovedStep->step_name ?? ''));
+        $posLower = strtolower((string) ($justApprovedStep->verifier_position ?? ''));
+
+        if (str_contains($stepLower, 'realisasi')) {
+            return false;
+        }
+
+        $isFinanceStep = str_contains($stepLower, 'finance')
+            || str_contains($stepLower, 'fat manager')
+            || str_contains($posLower, 'fat manager')
+            || str_contains($posLower, 'finance manager');
+
+        if (!$isFinanceStep) {
+            return false;
+        }
+
+        $alreadyHasRealisasiPhase = $submission->approvals->contains(function (FormApproval $appr): bool {
+            return str_contains(strtolower((string) ($appr->step_name ?? '')), 'realisasi');
+        });
+        if ($alreadyHasRealisasiPhase) {
+            return false;
+        }
+
+        if (str_contains($stepLower, 'persetujuan pengajuan')) {
+            return true;
+        }
+
+        $tahapRaw = $submission->getValue('tahap_dana');
+        $tahapList = [];
+        if (is_array($tahapRaw)) {
+            $tahapList = array_map(static fn ($v): string => strtoupper(trim((string) $v)), $tahapRaw);
+        } elseif (is_string($tahapRaw) && $tahapRaw !== '') {
+            $decoded = json_decode($tahapRaw, true);
+            $tahapList = is_array($decoded)
+                ? array_map(static fn ($v): string => strtoupper(trim((string) $v)), $decoded)
+                : [strtoupper(trim($tahapRaw))];
+        }
+
+        $hasRealisasiData = in_array('REALISASI', $tahapList, true)
+            || trim((string) ($submission->getValue('realisasi_nominal') ?? '')) !== ''
+            || trim((string) ($submission->getValue('realisasi_tanggal') ?? '')) !== '';
+
+        return !$hasRealisasiData;
     }
 }

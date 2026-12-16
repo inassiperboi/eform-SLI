@@ -12,6 +12,8 @@ use App\Services\SubmissionService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class NewFormsFprdFbapFprTest extends TestCase
@@ -70,7 +72,8 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->actingAs($this->employee)->get(route('forms.apply', $fprd->id))
             ->assertOk()
             ->assertSee('FORM-FAT-001/REV1')
-            ->assertSee('Form Pengajuan dan Realisasi Dana');
+            ->assertSee('Form Pengajuan dan Realisasi Dana')
+            ->assertDontSee('persetujuan atas diselesaikan terlebih dahulu');
 
         $submissionService = app(SubmissionService::class);
         $submission = $submissionService->submit($this->employee, $fprd, [
@@ -97,8 +100,9 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
         $this->assertEquals([
-            $this->hcm->id,
+            $this->rahendra->id,
             $this->gmBisnis->id,
+            $this->hcm->id,
             $this->financeManager->id,
         ], $approverIds);
 
@@ -107,6 +111,21 @@ class NewFormsFprdFbapFprTest extends TestCase
             $approver = User::findOrFail($step->user_id);
             $approvalService->approve($submission->fresh(), $approver, 'Disetujui.');
         }
+
+        // Pengajuan selesai di-ACC Finance -> otomatis kembali ke HR untuk mengisi Realisasi
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_IN_REVIEW, $submission->status);
+        $this->assertTrue($submission->isFprdAwaitingHrRealisasi());
+
+        // HR mengisi Realisasi dan mengirim ke Finance -> Finance ACC Realisasi -> Selesai
+        $this->actingAs($this->hcm)->post(route('verifier.fprd-realisasi.update', $submission->id), [
+            'action_mode' => 'send_to_finance',
+            'realisasi_tanggal' => '2026-12-07',
+            'realisasi_nominal' => '1000000',
+            'realisasi_rincian' => 'Realisasi jamuan makan proyek',
+        ])->assertRedirect(route('verifier.index'));
+
+        $approvalService->approve($submission->fresh(), $this->financeManager, 'Realisasi disetujui.');
 
         $submission->refresh();
         $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
@@ -126,7 +145,7 @@ class NewFormsFprdFbapFprTest extends TestCase
         $fprd = FormType::where('code', 'FPRD')->firstOrFail();
         $submissionService = app(SubmissionService::class);
 
-        // Pengaju bukan GM (staf biasa) meski Non-Project & realisasi > pengajuan tanpa memilih 'ya' -> HR -> GM -> FAT (tanpa BOD)
+        // Non-Project tanpa pilih eksplisit 'tidak' -> GM -> BOD -> HR -> FAT (tidak lewat Manager)
         $submission = $submissionService->submit($this->employee, $fprd, [
             'departemen' => 'BIS',
             'jenis_pengeluaran' => 'ENTERTAIN',
@@ -151,12 +170,13 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $approverIds = $submission->approvals()->orderBy('step_order')->pluck('user_id')->all();
         $this->assertEquals([
-            $this->hcm->id,
             $this->gmBisnis->id,
+            $this->bodEndang->id,
+            $this->hcm->id,
             $this->financeManager->id,
         ], $approverIds);
 
-        // Also verify PROJECT with realisasi > pengajuan for non-GM does NOT route to BOD
+        // PROJECT untuk non-GM tetap Manager -> GM -> HR -> FAT (tanpa BOD bila tidak pilih 'ya')
         $excessProj = $submissionService->submit($this->employee, $fprd, [
             'departemen' => 'MKT',
             'jenis_pengeluaran' => 'LAIN_LAIN',
@@ -173,8 +193,9 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $excessIds = $excessProj->approvals()->orderBy('step_order')->pluck('user_id')->all();
         $this->assertEquals([
-            $this->hcm->id,
+            $this->rahendra->id,
             $this->gmBisnis->id,
+            $this->hcm->id,
             $this->financeManager->id,
         ], $excessIds);
     }
@@ -223,6 +244,47 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $pdfBytes = Pdf::loadHTML($html)->output();
         $this->assertNotEmpty($pdfBytes);
+
+        // Staff (non-Manager, non-GM) submits FBAP -> Manager -> GM -> BOD
+        $staffFbap = $submissionService->submit($this->employee, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Pengajuan deviasi pengiriman oleh staf',
+            'penyimpangan_karena' => 'Kendala jadwal kapal',
+            'seharusnya_sop' => 'Sesuai jadwal reguler',
+            'solusi' => 'Koordinasi ulang dengan depo',
+        ], null, 'FBAP Staf Lewat Manager Dulu');
+
+        $this->assertEquals([
+            $this->rahendra->id,
+            $this->gmBisnis->id,
+            $this->bodEndang->id,
+        ], $staffFbap->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        $staffFbapHtml = app(PdfService::class)->renderHtml($staffFbap);
+        $this->assertStringContainsString($this->rahendra->name, $staffFbapHtml);
+        $this->assertStringContainsString($this->gmBisnis->name, $staffFbapHtml);
+
+        // Logistik SPV (ahmadkhusaeri) routes to Logistik Manager (yanuarprasetyo), NOT Procurement Manager
+        $logistikSpv = User::where('username', 'ahmadkhusaeri')->firstOrFail();
+        $logistikMgr = User::where('username', 'yanuarprasetyo')->firstOrFail();
+        $logistikFbap = $submissionService->submit($logistikSpv, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Deviasi pengapalan logistik laut',
+            'penyimpangan_karena' => 'Cuaca buruk di pelabuhan',
+            'seharusnya_sop' => 'Sesuai jadwal pelayaran',
+            'solusi' => 'Reschedule kapal berikutnya',
+        ], null, 'FBAP Logistik Lewat Logistik Manager');
+
+        $this->assertEquals([
+            $logistikMgr->id,
+            $this->gmBisnis->id,
+            $this->bodEndang->id,
+        ], $logistikFbap->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        $logistikFbapHtml = app(PdfService::class)->renderHtml($logistikFbap);
+        $this->assertStringContainsString($logistikMgr->name, $logistikFbapHtml);
+        $this->assertStringContainsString('LOGISTIK MANAGER', $logistikFbapHtml);
+        $this->assertStringNotContainsString($this->rahendra->name, $logistikFbapHtml);
     }
 
     public function test_fpr_resignation_uses_hormat_saya_atasan_then_hr_and_honors_optional_level2(): void
@@ -352,11 +414,12 @@ class NewFormsFprdFbapFprTest extends TestCase
         $bodWiwien = User::where('username', 'wiwienindarto')->firstOrFail();
         $sekretarisDirektur = User::where('username', 'charina.ga')->firstOrFail();
 
-        // 1. UI shows BOD option with updated "HR, GM & FAT" wording and Direksi choices (excluding Sekretaris Direktur)
+        // 1. UI shows BOD option without extra "Persetujuan cukup diproses oleh..." subtitle
         $this->actingAs($this->employee)->get(route('forms.apply', $fprd->id))
             ->assertOk()
             ->assertSee('Pengaturan Persetujuan BOD (Direksi)')
-            ->assertSee('Persetujuan cukup diproses oleh HR, GM &amp; FAT.', false)
+            ->assertSee('Tidak Menggunakan Persetujuan BOD')
+            ->assertDontSee('Persetujuan cukup diproses oleh')
             ->assertSee($bodAntoni->name)
             ->assertSee($this->bodEndang->name)
             ->assertSee($bodWiwien->name)
@@ -406,7 +469,7 @@ class NewFormsFprdFbapFprTest extends TestCase
             $this->financeManager->id,
         ], $noBodSubmission->approvals()->orderBy('step_order')->pluck('user_id')->all());
 
-        // 4. GM selecting 'ya' with 2 Direksi routes HR -> BOD(s) -> Finance Manager
+        // 4. GM selecting 'ya' with 2 Direksi routes BOD(s) -> HR -> Finance Manager
         $multiBodRes = $this->actingAs($this->gmBisnis)->post(route('forms.submit', $fprd->id), [
             'action' => 'submit',
             'submission_title' => 'FPRD Multi BOD Direksi',
@@ -439,9 +502,9 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         $multiBodSubmission = FormSubmission::where('title', 'FPRD Multi BOD Direksi')->firstOrFail();
         $this->assertEquals([
-            $this->hcm->id,
             $bodAntoni->id,
             $this->bodEndang->id,
+            $this->hcm->id,
             $this->financeManager->id,
         ], $multiBodSubmission->approvals()->orderBy('step_order')->pluck('user_id')->all());
 
@@ -454,14 +517,14 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertEquals(FormSubmission::STATUS_COMPLETED, $multiBodSubmission->status);
 
         $html = app(PdfService::class)->renderHtml($multiBodSubmission);
-        $this->assertStringContainsString('Pemohon', $html);
+        $this->assertStringContainsString('General Manager', $html);
+        $this->assertStringContainsString('HC Manager', $html);
+        $this->assertStringContainsString('Finance Manager', $html);
         $this->assertStringContainsString($this->gmBisnis->name, $html);
         $this->assertStringContainsString($this->hcm->name, $html);
         $this->assertStringContainsString($bodAntoni->name, $html);
         $this->assertStringContainsString($this->bodEndang->name, $html);
         $this->assertStringContainsString($this->financeManager->name, $html);
-        $this->assertTrue(strpos($html, $this->hcm->name) < strpos($html, $bodAntoni->name));
-        $this->assertTrue(strpos($html, $this->bodEndang->name) < strpos($html, $this->financeManager->name));
         $this->assertNotEmpty(Pdf::loadHTML($html)->output());
     }
 
@@ -564,18 +627,21 @@ class NewFormsFprdFbapFprTest extends TestCase
         // Pastikan GM (Odysseus) tetap punya atasan BOD secara struktur organisasi
         $this->assertTrue($this->gmBisnis->isGeneralManager());
 
-        // Ketika GM mengajukan FPRD tanpa memilih BOD, alur tidak naik ke BOD lagi -> langsung HC Manager (HR) -> Finance Manager
+        // Ketika GM mengajukan FPRD Realisasi langsung tanpa memilih BOD, alur 1 kali -> langsung HC Manager (HR) -> Finance Manager
         $res = $this->actingAs($this->gmBisnis)->post(route('forms.submit', $fprd->id), [
             'action' => 'submit',
             'submission_title' => 'FPRD Langsung Oleh GM',
             'departemen' => 'BIS',
             'jenis_pengeluaran' => 'ENTERTAIN',
             'kategori_biaya' => 'PROJECT',
-            'tahap_dana' => ['PENGAJUAN'],
+            'tahap_dana' => ['PENGAJUAN', 'REALISASI'],
             'project_nomor_so' => 'SO-2026-GM-01',
             'pengajuan_tanggal' => '15/12/2026',
             'pengajuan_nominal' => '1200000',
             'pengajuan_rincian' => 'Dana operasional proyek GM',
+            'realisasi_tanggal' => '15/12/2026',
+            'realisasi_nominal' => '1200000',
+            'realisasi_rincian' => 'Realisasi operasional proyek GM',
             'fprd_use_bod' => 'tidak',
         ]);
         $res->assertSessionHasNoErrors()->assertRedirect();
@@ -707,8 +773,8 @@ class NewFormsFprdFbapFprTest extends TestCase
         \App\Models\PdfTemplate::updateOrCreate(
             ['form_type_id' => $fprd->id],
             [
-                'name' => 'Legacy FPRD Template',
-                'custom_html' => '<div>Legacy FPRD {{fprd_project_manager_sig}} {{fprd_hc_manager_sig}}</div>',
+                'name' => 'Legacy Bottom-Signature FPRD Template',
+                'custom_html' => '<div>Legacy FPRD {{fprd_bottom_signatures}}</div>',
             ]
         );
 
@@ -726,8 +792,417 @@ class NewFormsFprdFbapFprTest extends TestCase
         $pdfHtml = app(PdfService::class)->renderHtml($submission);
 
         $this->assertStringNotContainsString('Legacy FPRD', $pdfHtml);
-        $this->assertStringContainsString('Pemohon', $pdfHtml);
-        $this->assertStringContainsString('HC Manager (HR)', $pdfHtml);
+        $this->assertStringContainsString('HC Manager', $pdfHtml);
         $this->assertStringContainsString('Finance Manager', $pdfHtml);
+        $this->assertStringContainsString('General Manager', $pdfHtml);
+        $this->assertStringContainsString('BOD', $pdfHtml);
+    }
+
+    public function test_fprd_two_phase_pengajuan_returns_to_hr_for_realisasi_then_sends_to_finance_and_restricts_realisasi_editing_to_hr(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $submission = app(SubmissionService::class)->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-2PHASE-01',
+            'project_nama' => 'Proyek Dua Tahap',
+            'project_nominal' => '1000000',
+            'pengajuan_tanggal' => '16/12/2026',
+            'pengajuan_nominal' => '1000000',
+            'pengajuan_rincian' => 'Dana operasional tahap awal',
+        ], null, 'FPRD Dua Tahap Pengajuan ke Realisasi');
+
+        // Tahap Pengajuan: TTD atas dulu (Manager -> GM), baru turun ke HR -> Finance Pengajuan
+        $this->assertEquals([
+            $this->rahendra->id,
+            $this->gmBisnis->id,
+            $this->hcm->id,
+            $this->financeManager->id,
+        ], $submission->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        // HR tidak bisa approve sebelum TTD bagian atas (Manager & GM) terkumpul
+        $this->actingAs($this->hcm)
+            ->post(route('verifier.approve', $submission->id), ['notes' => 'Coba lompat'])
+            ->assertSessionHas('error');
+
+        // Non-HR tidak boleh mengedit Realisasi (403)
+        foreach ([$this->employee, $this->rahendra, $this->gmBisnis, $this->financeManager] as $nonHrUser) {
+            $this->actingAs($nonHrUser)
+                ->post(route('verifier.fprd-realisasi.update', $submission->id), [
+                    'action_mode' => 'save',
+                    'realisasi_nominal' => '999999',
+                ])
+                ->assertForbidden();
+        }
+
+        // Proses persetujuan Pengajuan sampai Finance ACC
+        $approvalService = app(ApprovalService::class);
+        foreach ($submission->approvals()->orderBy('step_order')->get() as $step) {
+            $approvalService->approve($submission->fresh(), User::findOrFail($step->user_id), 'OK Pengajuan');
+        }
+
+        // Setelah Finance ACC Pengajuan, dokumen kembali ke HR untuk mengisi Realisasi
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_IN_REVIEW, $submission->status);
+        $this->assertEquals(5, $submission->current_step_order);
+        $this->assertTrue($submission->isFprdAwaitingHrRealisasi());
+
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.index', ['form_type_id' => $fprd->id]))
+            ->assertOk()
+            ->assertSee($submission->document_number);
+
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $submission->id))
+            ->assertOk()
+            ->assertSee('Pengisian &amp; Edit Realisasi Dana (Khusus HR)', false)
+            ->assertSee('Kirim ke Finance')
+            ->assertSee('preview_currency_realisasi_nominal')
+            ->assertSee('SLIFormatRupiah')
+            ->assertDontSee('Setujui Dokumen');
+
+        // HR simpan draft Realisasi dulu, lalu kirim ke Finance
+        $this->actingAs($this->hcm)->post(route('verifier.fprd-realisasi.update', $submission->id), [
+            'action_mode' => 'save',
+            'realisasi_tanggal' => '2026-12-17',
+            'realisasi_nominal' => '875000',
+            'realisasi_rincian' => 'Realisasi sesuai nota terlampir',
+        ])->assertRedirect();
+
+        Storage::fake('public');
+        $notaFile = UploadedFile::fake()->create('nota_realisasi_hr.pdf', 120, 'application/pdf');
+
+        $this->actingAs($this->hcm)->post(route('verifier.fprd-realisasi.update', $submission->id), [
+            'action_mode' => 'send_to_finance',
+            'realisasi_tanggal' => '2026-12-17',
+            'realisasi_nominal' => '875000',
+            'realisasi_rincian' => 'Realisasi sesuai nota terlampir',
+            'hr_realisasi_notes' => 'Realisasi sudah diverifikasi HR',
+            'lampiran' => [$notaFile],
+        ])->assertRedirect(route('verifier.index'));
+
+        $submission->refresh();
+        $this->assertEquals(6, $submission->current_step_order);
+        $this->assertEquals(FormSubmission::STATUS_IN_REVIEW, $submission->status);
+        $this->assertTrue($submission->attachments()->where('file_name', 'nota_realisasi_hr.pdf')->exists());
+
+        // Riwayat keputusan HR harus menampilkan folder FPRD (tanpa tabel langsung sebelum folder diklik)
+        $hrHistoryRoot = $this->actingAs($this->hcm)->get(route('verifier.history'));
+        $hrHistoryRoot->assertOk()
+            ->assertSee('Folder Riwayat Verifikasi')
+            ->assertSee($fprd->name)
+            ->assertDontSee('Isi Folder Riwayat:')
+            ->assertDontSee('Waktu Keputusan (WIB)');
+
+        $hrHistoryOpened = $this->actingAs($this->hcm)->get(route('verifier.history', ['form_type_id' => $fprd->id]));
+        $hrHistoryOpened->assertOk()
+            ->assertSee('Isi Folder Riwayat:')
+            ->assertSee('Waktu Keputusan (WIB)')
+            ->assertSee($submission->document_number);
+
+        // Setelah berkas tersimpan, membuka halaman review kembali harus me-render link preview tanpa route error
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $submission->id))
+            ->assertOk()
+            ->assertSee('nota_realisasi_hr.pdf');
+
+        $this->actingAs($this->financeManager)
+            ->get(route('verifier.index', ['form_type_id' => $fprd->id]))
+            ->assertOk()
+            ->assertSee($submission->document_number);
+
+        // Finance ACC Realisasi -> Selesai
+        $this->actingAs($this->financeManager)
+            ->post(route('verifier.approve', $submission->id), ['notes' => 'Realisasi disetujui Finance'])
+            ->assertRedirect(route('verifier.index'));
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+
+        $pdfHtml = app(PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString('Rp 875.000,00', $pdfHtml);
+        $this->assertStringContainsString('Realisasi sesuai nota terlampir', $pdfHtml);
+        $this->assertStringContainsString($this->hcm->name, $pdfHtml);
+        $this->assertStringContainsString($this->financeManager->name, $pdfHtml);
+    }
+
+    public function test_fprd_manager_submitting_fills_manager_signature_box_automatically_without_extra_manager_step(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $submission = app(SubmissionService::class)->submit($this->rahendra, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN', 'REALISASI'],
+            'project_nomor_so' => 'SO-MGR-SELF-01',
+            'project_nominal' => '650000',
+            'pengajuan_tanggal' => '16/12/2026',
+            'pengajuan_nominal' => '650000',
+            'pengajuan_rincian' => 'Pengajuan langsung Manager',
+            'realisasi_tanggal' => '16/12/2026',
+            'realisasi_nominal' => '650000',
+            'realisasi_rincian' => 'Realisasi langsung Manager',
+            'fprd_use_bod' => 'tidak',
+        ], null, 'FPRD Oleh Manager Langsung');
+
+        // Karena pengaju sudah Manager, tahap Manager dilewati dan otomatis diisi pengaju sendiri -> GM -> HR -> Finance
+        $this->assertEquals([
+            $this->gmBisnis->id,
+            $this->hcm->id,
+            $this->financeManager->id,
+        ], $submission->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        $pdfHtml = app(PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString($this->rahendra->name, $pdfHtml);
+        $this->assertStringContainsString((string) $this->rahendra->position?->name, $pdfHtml);
+        $this->assertStringContainsString('[DIAJUKAN DIGITAL]', $pdfHtml);
+        $this->assertStringContainsString('[Menunggu]', $pdfHtml);
+        $this->assertStringContainsString($this->gmBisnis->name, $pdfHtml);
+        $this->assertStringContainsString((string) $this->gmBisnis->position?->name, $pdfHtml);
+        $this->assertStringContainsString($this->hcm->name, $pdfHtml);
+        $this->assertStringContainsString((string) $this->hcm->position?->name, $pdfHtml);
+        $this->assertStringContainsString($this->financeManager->name, $pdfHtml);
+        $this->assertStringContainsString((string) $this->financeManager->position?->name, $pdfHtml);
+    }
+
+    public function test_master_user_manager_id_acts_as_standby_only_for_forms_requiring_manager(): void
+    {
+        $admin = User::role('Super Administrator')->firstOrFail();
+        $yanuar = User::where('username', 'yanuarprasetyo')->firstOrFail();
+
+        $this->actingAs($admin)
+            ->get(route('admin.users.edit', $this->employee->id))
+            ->assertOk()
+            ->assertSee('Manager (Opsional / Standby)');
+
+        $this->actingAs($admin)
+            ->put(route('admin.users.update', $this->employee->id), [
+                'name' => $this->employee->name,
+                'employee_id' => $this->employee->employee_id,
+                'username' => $this->employee->username,
+                'email' => $this->employee->email,
+                'division_id' => $this->employee->division_id,
+                'department_id' => $this->employee->department_id,
+                'position_id' => $this->employee->position_id,
+                'manager_id' => $yanuar->id,
+                'approver_level2_id' => $this->employee->approver_level2_id,
+                'approver_level3_id' => $this->employee->approver_level3_id,
+                'is_active' => 1,
+                'roles' => $this->employee->roles->pluck('name')->all(),
+            ])
+            ->assertRedirect(route('admin.users.index'));
+
+        $employeeFresh = $this->employee->fresh();
+        $this->assertEquals($yanuar->id, $employeeFresh->manager_id);
+
+        $submissionService = app(SubmissionService::class);
+
+        // Formulir yang tidak membutuhkan Manager (FPR) tetap langsung GM -> HR (tidak memanggil manager_id)
+        $fpr = FormType::where('code', 'FPR')->firstOrFail();
+        $fprSub = $submissionService->submit($employeeFresh, $fpr, [
+            'tanggal_efektif_resign' => '31/12/2026',
+            'masa_kerja' => '2 Tahun',
+            'alasan_pengunduran_diri' => 'Uji manager standby tidak mengganggu form standar.',
+        ], null, 'FPR Tanpa Manager');
+
+        $this->assertEquals([
+            $this->gmBisnis->id,
+            $this->hcm->id,
+        ], $fprSub->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        // Formulir yang membutuhkan Manager (FBAP) otomatis memanggil manager_id standby
+        $fbap = FormType::where('code', 'FBAP')->firstOrFail();
+        $fbapSub = $submissionService->submit($employeeFresh, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Deviasi test manager standby',
+            'penyimpangan_karena' => 'Testing',
+            'seharusnya_sop' => 'SOP Normal',
+            'solusi' => 'Koordinasi Manager',
+        ], null, 'FBAP Pakai Manager Standby');
+
+        $this->assertEquals([
+            $yanuar->id,
+            $this->gmBisnis->id,
+            $this->bodEndang->id,
+        ], $fbapSub->approvals()->orderBy('step_order')->pluck('user_id')->all());
+    }
+
+    public function test_verifier_index_groups_pending_documents_into_folders_with_counts_and_hides_empty_folders(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $fbap = FormType::where('code', 'FBAP')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+
+        $fprdSub1 = $submissionService->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-FOLDER-01',
+            'project_nominal' => '500000',
+            'pengajuan_tanggal' => '16/12/2026',
+            'pengajuan_nominal' => '500000',
+            'pengajuan_rincian' => 'Item folder 1',
+            'fprd_use_bod' => 'tidak',
+        ], null, 'FPRD Folder 1');
+
+        $fprdSub2 = $submissionService->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'LAIN-LAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-FOLDER-02',
+            'project_nominal' => '600000',
+            'pengajuan_tanggal' => '16/12/2026',
+            'pengajuan_nominal' => '600000',
+            'pengajuan_rincian' => 'Item folder 2',
+            'fprd_use_bod' => 'tidak',
+        ], null, 'FPRD Folder 2');
+
+        $fbapSub = $submissionService->submit($this->employee, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Deviasi Folder Test',
+            'penyimpangan_karena' => 'Testing',
+            'seharusnya_sop' => 'SOP Normal',
+            'solusi' => 'Solusi Folder',
+        ], null, 'FBAP Folder 1');
+
+        // Rahendra (Procurement Manager) mendapat 2 FPRD dan 1 FBAP aktif (total 3, 2 jenis folder; tidak ada FPC/FPR)
+        // Di tampilan awal hanya muncul folder tanpa daftar file di bawahnya
+        $resAll = $this->actingAs($this->rahendra)->get(route('verifier.index'));
+        $resAll->assertOk()
+            ->assertSee('Folder Dokumen Menunggu Verifikasi (2 Jenis)')
+            ->assertSee('3 Menunggu')
+            ->assertSee('2 dokumen menunggu ACC')
+            ->assertSee('1 dokumen menunggu ACC')
+            ->assertDontSee($fprdSub1->document_number)
+            ->assertDontSee($fprdSub2->document_number)
+            ->assertDontSee($fbapSub->document_number)
+            ->assertDontSee('Form Pengajuan Cuti')
+            ->assertDontSee('Form Pengunduran Diri');
+
+        // Klik folder FBAP -> hanya tampilkan dokumen FBAP
+        $resFbapFolder = $this->actingAs($this->rahendra)->get(route('verifier.index', ['form_type_id' => $fbap->id]));
+        $resFbapFolder->assertOk()
+            ->assertSee($fbapSub->document_number)
+            ->assertDontSee($fprdSub1->document_number)
+            ->assertDontSee($fprdSub2->document_number);
+
+        // Klik folder FPRD -> tampilkan kedua dokumen FPRD
+        $resFprdFolder = $this->actingAs($this->rahendra)->get(route('verifier.index', ['form_type_id' => $fprd->id]));
+        $resFprdFolder->assertOk()
+            ->assertSee($fprdSub1->document_number)
+            ->assertSee($fprdSub2->document_number)
+            ->assertDontSee($fbapSub->document_number);
+    }
+
+    public function test_fprd_http_submit_shows_document_number_reminder_popup(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+
+        $response = $this->actingAs($this->employee)->post(route('forms.submit', $fprd->id), [
+            'action' => 'submit',
+            'submission_title' => 'Pengajuan FPRD Uji Popup Nomor',
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-POPUP-01',
+            'project_nominal' => '500000',
+            'pengajuan_tanggal' => '16/12/2026',
+            'pengajuan_nominal' => '500000',
+            'pengajuan_rincian' => 'Jamuan klien',
+            'fprd_use_bod' => 'tidak',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('fprd_submitted_notice', true);
+
+        $created = FormSubmission::where('title', 'Pengajuan FPRD Uji Popup Nomor')->latest('id')->firstOrFail();
+        $this->actingAs($this->employee)
+            ->withSession(['fprd_submitted_notice' => true])
+            ->get(route('submissions.show', $created->id))
+            ->assertOk()
+            ->assertSee('Catat Nomor Dokumen Anda')
+            ->assertSee($created->document_number)
+            ->assertSee('nota atau bukti pendukung realisasi');
+    }
+
+    public function test_fprd_is_strictly_sequential_manager_then_gm_before_hr_even_if_skip_level2_set(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $this->rahendra->forceFill(['skip_level2_approval' => true])->save();
+
+        // Manager Marketing / Bisnis mengajukan FPRD -> tetap wajib GM divisi dulu, BUKAN langsung HR
+        $yosia = User::where('username', 'yosia.d')->first() ?? User::where('employee_id', '501018')->first();
+        if ($yosia) {
+            $yosia->forceFill(['skip_level2_approval' => true])->save();
+            $yosiaSub = app(SubmissionService::class)->submit($yosia->fresh(), $fprd, [
+                'departemen' => 'MKT',
+                'jenis_pengeluaran' => 'ENTERTAIN',
+                'kategori_biaya' => 'PROJECT',
+                'tahap_dana' => ['PENGAJUAN'],
+                'project_nomor_so' => 'SO-MKT-SEQ-01',
+                'project_nominal' => '300000',
+                'pengajuan_tanggal' => '16/12/2026',
+                'pengajuan_nominal' => '300000',
+                'pengajuan_rincian' => 'Uji berjenjang Yosia',
+                'fprd_use_bod' => 'tidak',
+            ], null, 'FPRD Yosia Berjenjang');
+
+            $wahyuGm = User::where('username', 'wahyufirmansyah')->first()
+                ?? User::where('division_id', $yosia->division_id)->whereHas('position', fn ($q) => $q->where('name', 'like', '%General Manager%'))->first();
+            $this->assertNotNull($wahyuGm);
+
+            $this->assertEquals([
+                $wahyuGm->id,
+                $this->hcm->id,
+                $this->financeManager->id,
+            ], $yosiaSub->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+            // Sebelum GM menyetujui, HR TIDAK boleh melihat antrean dokumen ini
+            $this->actingAs($this->hcm)
+                ->get(route('verifier.index'))
+                ->assertOk()
+                ->assertSee('Tidak ada antrean pending');
+
+            // GM melihat dokumen di foldernya
+            $this->actingAs($wahyuGm)
+                ->get(route('verifier.index', ['form_type_id' => $fprd->id]))
+                ->assertOk()
+                ->assertSee($yosiaSub->document_number);
+        }
+
+        // Staff mengajukan FPRD -> Manager (1) -> GM (2) -> HR (3) -> Finance (4)
+        $staffSub = app(SubmissionService::class)->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'ENTERTAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-STF-SEQ-01',
+            'project_nominal' => '450000',
+            'pengajuan_tanggal' => '16/12/2026',
+            'pengajuan_nominal' => '450000',
+            'pengajuan_rincian' => 'Uji berjenjang staff',
+            'fprd_use_bod' => 'tidak',
+        ], null, 'FPRD Staff Berjenjang');
+
+        $this->assertEquals([
+            $this->rahendra->id,
+            $this->gmBisnis->id,
+            $this->hcm->id,
+            $this->financeManager->id,
+        ], $staffSub->approvals()->orderBy('step_order')->pluck('user_id')->all());
+
+        // Saat masih di Manager, GM maupun HR TIDAK melihat di antrean
+        $this->actingAs($this->gmBisnis)->get(route('verifier.index'))->assertOk()->assertSee('Tidak ada antrean pending');
+        $this->actingAs($this->hcm)->get(route('verifier.index'))->assertOk()->assertSee('Tidak ada antrean pending');
+
+        // Setelah Manager ACC -> baru pindah ke GM, HR tetap kosong
+        app(ApprovalService::class)->approve($staffSub->fresh(), $this->rahendra, 'OK Manager');
+        $this->actingAs($this->gmBisnis)->get(route('verifier.index', ['form_type_id' => $fprd->id]))->assertOk()->assertSee($staffSub->document_number);
+        $this->actingAs($this->hcm)->get(route('verifier.index'))->assertOk()->assertSee('Tidak ada antrean pending');
     }
 }

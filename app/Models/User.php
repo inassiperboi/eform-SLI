@@ -24,6 +24,7 @@ class User extends Authenticatable
         'division_id',
         'department_id',
         'position_id',
+        'manager_id',
         'approver_level2_id',
         'skip_level2_approval',
         'approver_level3_id',
@@ -96,6 +97,11 @@ class User extends Authenticatable
     public function position(): BelongsTo
     {
         return $this->belongsTo(Position::class);
+    }
+
+    public function manager(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'manager_id');
     }
 
     public function approverLevel2(): BelongsTo

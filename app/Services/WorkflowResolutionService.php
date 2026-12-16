@@ -26,6 +26,10 @@ class WorkflowResolutionService
             return $this->resolveFprdWorkflow($submission);
         }
 
+        if ($formType->code === 'FBAP') {
+            return $this->resolveFbapWorkflow($submission);
+        }
+
         $workflow = ApprovalWorkflow::where('form_type_id', $formType->id)
             ->where('is_active', true)
             ->with(['steps.position', 'steps.division', 'steps.user'])
@@ -149,41 +153,143 @@ class WorkflowResolutionService
     }
 
     /**
+     * Resolve deterministic approval flow for Form Berita Acara Penyimpangan (FBAP):
+     * - Staff/SPV: Manager -> GM Divisi -> BOD (Final Approval)
+     * - Manager: GM Divisi -> BOD (Final Approval)
+     * - GM: BOD (Final Approval)
+     *
+     * @return array<int, array<string, mixed>>
+     * @throws Exception
+     */
+    protected function resolveFbapWorkflow(FormSubmission $submission): array
+    {
+        $submitter = $submission->user;
+        $steps = [];
+        $order = 1;
+
+        $posLower = strtolower((string) ($submitter->position?->name ?? ''));
+        $submitterIsGmOrBod = $submitter->isGeneralManager() || $submitter->isBod();
+        $submitterIsManager = !$submitterIsGmOrBod && str_contains($posLower, 'manager');
+
+        // 1. Manager Departemen terlebih dahulu sebelum GM (jika pengaju bukan Manager / GM / BOD)
+        if (!$submitterIsGmOrBod && !$submitterIsManager) {
+            $deptManager = $this->findDepartmentManagerForUser($submitter);
+            if ($deptManager && $deptManager->id !== $submitter->id) {
+                $steps[] = $this->formatFprdStep(
+                    $order++,
+                    $this->resolveStepDisplayName('department_manager', 'Persetujuan Manager', $deptManager),
+                    $deptManager,
+                    $deptManager->position?->name ?? 'Manager',
+                    $deptManager->division?->name ?? 'Divisi Terkait'
+                );
+            }
+        }
+
+        // 2. General Manager Divisi (Mengetahui Atasan)
+        if (!$submitterIsGmOrBod) {
+            $gm = $this->findGeneralManagerForUser($submitter, !$submitter->skip_level2_approval);
+            $alreadyIncluded = $gm && collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $gm->id);
+            if ($gm && $gm->id !== $submitter->id && !$gm->isBod() && !$alreadyIncluded) {
+                $steps[] = $this->formatFprdStep(
+                    $order++,
+                    $this->resolveStepDisplayName('gm_division', 'Mengetahui Atasan', $gm),
+                    $gm,
+                    $gm->position?->name ?? 'General Manager',
+                    $gm->division?->name ?? 'Divisi Terkait'
+                );
+            }
+        }
+
+        // 3. Menyetujui BOD (Final Approval)
+        $bod = $this->findBodApprover($submitter);
+        if (!$bod) {
+            throw new Exception("Pejabat berwenang untuk tahapan 'Menyetujui BOD (Final Approval)' belum ditentukan atau tidak aktif dalam sistem.");
+        }
+
+        $alreadyBodIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $bod->id);
+        if (!$alreadyBodIncluded) {
+            $steps[] = $this->formatFprdStep(
+                $order++,
+                'Menyetujui BOD (Final Approval)',
+                $bod,
+                $bod->position?->name ?? 'Direksi',
+                $bod->division?->name ?? 'Direksi & Dewan Komisaris'
+            );
+        }
+
+        return $steps;
+    }
+
+    /**
      * Resolve deterministic approval flow for Form Pengajuan dan Realisasi Dana (FPRD):
-     * - Non-GM / Staff / Manager: HR (HCM) -> GM Divisi -> (BOD if explicitly selected) -> Finance Manager (FAT)
-     * - GM: HR (HCM) -> BOD (if selected) -> Finance Manager (FAT)
+     * - Top (Kategori Biaya) approvals MUST be collected first before descending to HR & Finance:
+     *   * PROJECT: Manager (unless submitter is Manager/GM/BOD) -> GM Divisi (unless submitter is GM/BOD) -> (BOD if selected)
+     *   * NON_PROJECT: GM Divisi (unless submitter is GM/BOD) -> BOD (selected or default unless explicitly 'tidak')
+     * - Bottom (Pengajuan / Realisasi) approvals after top signatures are collected:
+     *   * HR (HC Manager) -> Finance Manager (FAT)
+     * - If submitted as Pengajuan-only (without Realisasi), Finance approval returns to HR to fill Realisasi
+     *   before final Finance Realisasi approval.
      *
      * @return array<int, array<string, mixed>>
      * @throws Exception
      */
     protected function resolveFprdWorkflow(FormSubmission $submission): array
     {
+        $submission->loadMissing('values');
         $submitter = $submission->user;
         $steps = [];
         $order = 1;
 
-        // 1. HR (Human Capital Manager) pertama
-        if (!$submitter->skip_level3_approval) {
-            $hcm = $this->findHumanCapitalManager();
-            if (!$hcm) {
-                throw new Exception("Pejabat berwenang untuk tahapan 'Persetujuan Human Capital Manager' belum ditentukan atau tidak aktif dalam sistem.");
-            }
-            $steps[] = $this->formatFprdStep(
-                $order++,
-                $this->resolveStepDisplayName('hcm_final', 'Persetujuan Human Capital Manager', $hcm),
-                $hcm,
-                'Human Capital Manager',
-                'Human Capital'
-            );
+        $kategori = strtoupper(trim((string) ($submission->getValue('kategori_biaya') ?? 'PROJECT')));
+        $isNonProject = $kategori === 'NON_PROJECT';
+
+        $tahapRaw = $submission->getValue('tahap_dana');
+        $tahapList = [];
+        if (is_array($tahapRaw)) {
+            $tahapList = array_map(static fn ($v): string => strtoupper(trim((string) $v)), $tahapRaw);
+        } elseif (is_string($tahapRaw) && $tahapRaw !== '') {
+            $decoded = json_decode($tahapRaw, true);
+            $tahapList = is_array($decoded)
+                ? array_map(static fn ($v): string => strtoupper(trim((string) $v)), $decoded)
+                : [strtoupper(trim($tahapRaw))];
         }
 
-        // 2. Atasan: Non-GM ke GM Divisi; GM langsung ke BOD yang dipilih (jika ada)
-        if (!$submitter->isGeneralManager() && !$submitter->isBod()) {
-            if (!$submitter->skip_level2_approval) {
-                $gm = $this->findGeneralManagerForUser($submitter);
-                if (!$gm) {
-                    throw new Exception("Pejabat berwenang untuk tahapan 'Persetujuan General Manager Divisi' belum ditentukan atau tidak aktif dalam sistem.");
-                }
+        $hasRealisasi = in_array('REALISASI', $tahapList, true)
+            || trim((string) ($submission->getValue('realisasi_nominal') ?? '')) !== ''
+            || trim((string) ($submission->getValue('realisasi_tanggal') ?? '')) !== '';
+
+        $posLower = strtolower((string) ($submitter->position?->name ?? ''));
+        $submitterIsGmOrBod = $submitter->isGeneralManager() || $submitter->isBod();
+        $submitterIsManager = !$submitterIsGmOrBod && str_contains($posLower, 'manager');
+
+        $hcm = $this->findHumanCapitalManager();
+        $financeManager = $this->findFinanceManager();
+
+        // === BAGIAN ATAS (KATEGORI BIAYA) ===
+        // 1. PROJECT: Manager Departemen (untuk Staff/SPV; jika pengaju adalah Manager atau GM, isi sendiri)
+        if (!$isNonProject && !$submitterIsGmOrBod && !$submitterIsManager) {
+            $deptManager = $this->findDepartmentManagerForUser($submitter);
+            if (
+                $deptManager
+                && $deptManager->id !== $submitter->id
+                && (!$hcm || $deptManager->id !== $hcm->id)
+                && (!$financeManager || $deptManager->id !== $financeManager->id)
+            ) {
+                $steps[] = $this->formatFprdStep(
+                    $order++,
+                    $this->resolveStepDisplayName('department_manager', 'Persetujuan Manager', $deptManager),
+                    $deptManager,
+                    $deptManager->position?->name ?? 'Manager',
+                    $deptManager->division?->name ?? 'Divisi Terkait'
+                );
+            }
+        }
+
+        // 2. PROJECT & NON PROJECT: General Manager Divisi (jika pengaju bukan GM / BOD)
+        if (!$submitterIsGmOrBod) {
+            $gm = $this->findGeneralManagerForUser($submitter, !$submitter->skip_level2_approval);
+            $alreadyIncluded = $gm && collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $gm->id);
+            if ($gm && $gm->id !== $submitter->id && !$alreadyIncluded) {
                 $steps[] = $this->formatFprdStep(
                     $order++,
                     $this->resolveStepDisplayName('gm_division', 'Persetujuan General Manager Divisi', $gm),
@@ -194,6 +300,7 @@ class WorkflowResolutionService
             }
         }
 
+        // 3. BOD (Direksi): utama pada NON PROJECT (GM -> BOD), atau pada PROJECT jika dipilih eksplisit
         $bodApprovers = $this->resolveFprdConditionalBods($submitter, $submission);
         foreach ($bodApprovers as $bodApprover) {
             $alreadyIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $bodApprover->id);
@@ -209,14 +316,34 @@ class WorkflowResolutionService
             );
         }
 
-        // 3. Tahap Akhir: Finance / FAT Manager
-        $financeManager = $this->findFinanceManager();
+        // === BAGIAN BAWAH (TURUN KE HR -> FINANCE SETELAH TTD ATAS LENGKAP) ===
+        // 4. HR (Human Capital Manager)
+        if (!$submitter->skip_level3_approval) {
+            if (!$hcm) {
+                throw new Exception("Pejabat berwenang untuk tahapan 'Persetujuan Human Capital Manager' belum ditentukan atau tidak aktif dalam sistem.");
+            }
+            $hcmStepLabel = $hasRealisasi
+                ? 'Persetujuan Human Capital Manager'
+                : 'Persetujuan Pengajuan - Human Capital Manager';
+            $steps[] = $this->formatFprdStep(
+                $order++,
+                $this->resolveStepDisplayName('hcm_final', $hcmStepLabel, $hcm),
+                $hcm,
+                'Human Capital Manager',
+                'Human Capital'
+            );
+        }
+
+        // 5. Finance / FAT Manager
         if (!$financeManager) {
             throw new Exception("Pejabat berwenang untuk tahapan 'Final Approval Finance Manager' belum ditentukan atau tidak aktif dalam sistem.");
         }
+        $finStepLabel = $hasRealisasi
+            ? 'Final Approval Finance Manager'
+            : 'Persetujuan Pengajuan - Finance Manager';
         $steps[] = $this->formatFprdStep(
             $order++,
-            $this->resolveStepDisplayName('finance_manager', 'Final Approval Finance Manager', $financeManager),
+            $this->resolveStepDisplayName('finance_manager', $finStepLabel, $financeManager),
             $financeManager,
             'FAT Manager',
             'Divisi Keuangan & Akuntansi (FAT)'
@@ -383,16 +510,13 @@ class WorkflowResolutionService
             return $resolved;
         }
 
-        // Default ketika fprd_use_bod belum dipilih: hanya aktifkan BOD otomatis jika pengaju adalah GM pada Non-Project/kelebihan realisasi
-        if (!$submitter->isGeneralManager()) {
-            return [];
-        }
-
+        // Default ketika fprd_use_bod belum dipilih secara eksplisit: NON PROJECT membutuhkan BOD (GM -> BOD)
         $kategori = strtoupper(trim((string) ($submission->getValue('kategori_biaya') ?? '')));
         $pengajuanNominal = FormSubmission::parseNumericValue($submission->getValue('pengajuan_nominal') ?? 0);
         $realisasiNominal = FormSubmission::parseNumericValue($submission->getValue('realisasi_nominal') ?? 0);
 
-        $requiresBod = ($kategori === 'NON_PROJECT') || ($realisasiNominal > $pengajuanNominal);
+        $requiresBod = ($kategori === 'NON_PROJECT')
+            || ($submitter->isGeneralManager() && $realisasiNominal > $pengajuanNominal);
 
         if (!$requiresBod) {
             return [];
@@ -574,7 +698,7 @@ class WorkflowResolutionService
     /**
      * Find active General Manager for user's division or parent division
      */
-    public function findGeneralManagerForUser(User $user): ?User
+    public function findGeneralManagerForUser(User $user, bool $allowGlobalFallback = true): ?User
     {
         $divisionId = $user->division_id;
         if (!$divisionId && $user->department?->division_id) {
@@ -594,6 +718,10 @@ class WorkflowResolutionService
             if ($gm) {
                 return $gm;
             }
+        }
+
+        if (!$allowGlobalFallback) {
+            return null;
         }
 
         // Fallback: any active General Manager
@@ -682,25 +810,92 @@ class WorkflowResolutionService
     }
 
     /**
-     * Find active Manager of submitter's department
+     * Find active Manager of submitter's department:
+     * 1. Explicit manager_id configured on the user account (standby Manager for forms that need Manager).
+     * 2. Active department Manager matching unit specialization (e.g. Logistik -> Logistik Manager).
      */
     public function findDepartmentManagerForUser(User $user): ?User
     {
-        if ($user->department_id) {
-            $mgr = User::where('department_id', $user->department_id)
+        if (!empty($user->manager_id)) {
+            $configuredManager = User::with(['position', 'division'])
+                ->where('id', $user->manager_id)
                 ->where('is_active', true)
-                ->whereHas('position', function ($q) {
-                    $q->where('name', 'like', '%Manager%')
-                        ->where('name', 'not like', '%General Manager%')
-                        ->where('name', 'not like', '%Human Capital%');
-                })->first();
+                ->first();
 
-            if ($mgr) {
-                return $mgr;
+            if ($configuredManager) {
+                return $configuredManager;
             }
         }
 
-        return null;
+        if (!$user->department_id) {
+            return null;
+        }
+
+        $user->loadMissing('position');
+
+        $managers = User::with('position')
+            ->where('department_id', $user->department_id)
+            ->where('is_active', true)
+            ->whereHas('position', function ($q) {
+                $q->where('name', 'like', '%Manager%')
+                    ->where('name', 'not like', '%General Manager%')
+                    ->where('name', 'not like', '%Human Capital%')
+                    ->where('name', 'not like', '%HR Manager%')
+                    ->where('name', 'not like', '%FAT Manager%')
+                    ->where('name', 'not like', '%Finance Manager%');
+            })
+            ->orderBy('id')
+            ->get();
+
+        if ($managers->isEmpty()) {
+            return null;
+        }
+
+        if ($managers->count() === 1) {
+            return $managers->first();
+        }
+
+        $submitterPos = strtolower((string) ($user->position?->name ?? ''));
+
+        if (str_contains($submitterPos, 'logistik') || str_contains($submitterPos, 'logistic')) {
+            $logistikMgr = $managers->first(function (User $mgr): bool {
+                $pos = strtolower((string) ($mgr->position?->name ?? ''));
+
+                return str_contains($pos, 'logistik') || str_contains($pos, 'logistic');
+            });
+
+            if ($logistikMgr) {
+                return $logistikMgr;
+            }
+        }
+
+        $ignoredWords = ['manager', 'staff', 'staf', 'spv', 'supervisor', 'admin', 'operasional', 'operational', 'sli', 'dan'];
+        $submitterWords = collect(preg_split('/[^a-z0-9]+/i', $submitterPos) ?: [])
+            ->filter(fn (string $word): bool => strlen($word) >= 4 && !in_array($word, $ignoredWords, true))
+            ->values();
+
+        if ($submitterWords->isNotEmpty()) {
+            $matchedMgr = $managers->first(function (User $mgr) use ($submitterWords): bool {
+                $mgrPos = strtolower((string) ($mgr->position?->name ?? ''));
+                foreach ($submitterWords as $word) {
+                    if (str_contains($mgrPos, $word)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            });
+
+            if ($matchedMgr) {
+                return $matchedMgr;
+            }
+        }
+
+        $procurementMgr = $managers->first(function (User $mgr): bool {
+            return str_contains(strtolower((string) ($mgr->position?->name ?? '')), 'procurement');
+        });
+
+        return $procurementMgr ?? $managers->first();
     }
 
     public function findByPositionAndDivision(?int $positionId, ?int $divisionId): ?User

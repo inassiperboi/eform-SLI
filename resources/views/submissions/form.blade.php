@@ -141,7 +141,7 @@
                     <ul class="list-disc pl-5 space-y-0.5 text-[11px] text-slate-600">
                         <li>Pencairan dana akan diproses <strong>2 hari kerja</strong> setelah seluruh approval selesai.</li>
                         <li>Pilih kategori <strong>PROJECT</strong> atau <strong>NON PROJECT (OVERHEAD)</strong> sesuai jenis pengeluaran.</li>
-                        <li>Anda dapat menentukan di bagian bawah formulir apakah pengajuan ini <strong>menggunakan persetujuan BOD (Direksi)</strong> atau tidak, serta memilih <strong>1 atau lebih BOD (Direksi)</strong> apabila diperlukan.</li>
+                        <li>Jika langsung mencentang <strong>REALISASI</strong> dari awal (reimburse), pengajuan diproses langsung sampai selesai.</li>
                     </ul>
                     <div id="fprdBodAlert" class="hidden mt-2 p-2.5 rounded-xl bg-amber-100/80 border border-amber-300 text-amber-900 text-[11px] font-semibold">
                         Rekomendasi: Karena kategori biaya adalah Non Project (Overhead) atau nominal Realisasi melebihi Pengajuan, pengajuan ini disarankan memilih opsi persetujuan BOD (Direksi) di bagian pengaturan BOD di bawah.
@@ -910,7 +910,6 @@
                             <input type="radio" name="fprd_use_bod" value="tidak" x-model="useBod" class="mt-0.5 text-[#007c36] focus:ring-[#007c36]">
                             <div class="text-xs">
                                 <span class="font-bold text-slate-900 block">Tidak Menggunakan Persetujuan BOD</span>
-                                <span class="text-[11px] text-slate-500">Persetujuan cukup diproses oleh HR, GM &amp; FAT.</span>
                             </div>
                         </label>
 

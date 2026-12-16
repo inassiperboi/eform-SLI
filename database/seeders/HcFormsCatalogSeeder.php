@@ -1244,6 +1244,11 @@ class HcFormsCatalogSeeder extends Seeder
             ],
         ], [
             [
+                'step_name' => 'Persetujuan Manager',
+                'approver_type' => 'department_manager',
+                'is_mandatory' => false,
+            ],
+            [
                 'step_name' => 'Mengetahui Atasan',
                 'approver_type' => 'gm_division',
                 'is_mandatory' => true,
@@ -1253,7 +1258,7 @@ class HcFormsCatalogSeeder extends Seeder
                 'approver_type' => 'bod_final',
                 'is_mandatory' => true,
             ],
-        ], 'Tahapan: Yang Membuat Karyawan -> Mengetahui Atasan (Level 2) -> Menyetujui BOD');
+        ], 'Tahapan: Yang Membuat Karyawan -> Manager (untuk Staff) -> Mengetahui Atasan (GM) -> Menyetujui BOD');
 
         // 9. FPR: Form Pengunduran Diri (FORM-RESIGN-HC-001)
         $syncHcForm([
