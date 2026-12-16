@@ -225,9 +225,10 @@ class PdfService
     /**
      * Generate and download PDF instance
      */
-    public function downloadPdf(FormSubmission $submission)
+    public function downloadPdf(FormSubmission $submission, ?User $actor = null)
     {
-        if (!$submission->canDownloadPdf()) {
+        $resolvedActor = $actor ?? auth()->user();
+        if (!$submission->canDownloadPdf($resolvedActor instanceof User ? $resolvedActor : null)) {
             throw new Exception("PDF hanya dapat diunduh jika dokumen telah disetujui sepenuhnya oleh seluruh pejabat berwenang.");
         }
 

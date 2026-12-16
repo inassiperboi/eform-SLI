@@ -135,6 +135,9 @@
                     </a>
                 </div>
 
+                @php
+                    $isHrViewer = auth()->user()?->isHr() ?? false;
+                @endphp
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs">
                         <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
@@ -144,6 +147,9 @@
                                 <th class="py-3.5 px-4">Keputusan Anda</th>
                                 <th class="py-3.5 px-4">Waktu Keputusan (WIB)</th>
                                 <th class="py-3.5 px-4">Catatan / Alasan</th>
+                                @if($isHrViewer)
+                                    <th class="py-3.5 px-4 text-center">Download PDF</th>
+                                @endif
                                 <th class="py-3.5 px-4 text-right">Detail</th>
                             </tr>
                         </thead>
@@ -179,6 +185,19 @@
                                 <td class="py-3 px-4 text-slate-600 truncate max-w-xs">
                                     {{ $ra->notes ?: ($ra->rejection_reason ?: '-') }}
                                 </td>
+                                @if($isHrViewer)
+                                    <td class="py-3 px-4 text-center whitespace-nowrap">
+                                        @if($ra->status === \App\Models\FormApproval::STATUS_APPROVED)
+                                            <a href="{{ route('submissions.pdf', $ra->form_submission_id) }}"
+                                               class="inline-flex items-center gap-1 px-3 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-[11px] shadow-xs transition">
+                                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                                <span>Download PDF</span>
+                                            </a>
+                                        @else
+                                            <span class="text-slate-400 text-[11px]">-</span>
+                                        @endif
+                                    </td>
+                                @endif
                                 <td class="py-3 px-4 text-right">
                                     <a href="{{ route('submissions.show', $ra->form_submission_id) }}" class="text-[#007c36] hover:text-[#00632b] font-bold">
                                         Lihat &rarr;

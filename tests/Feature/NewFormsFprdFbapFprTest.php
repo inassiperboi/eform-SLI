@@ -901,9 +901,19 @@ class NewFormsFprdFbapFprTest extends TestCase
             ->assertSee('Isi Folder Riwayat:')
             ->assertSee('Waktu Keputusan (WIB)')
             ->assertSee('Pengaju (NIP / Divisi)')
+            ->assertSee('Download PDF')
+            ->assertSee(route('submissions.pdf', $submission->id))
             ->assertDontSee('Tahapan Approval')
             ->assertSee($submission->submitter_name)
             ->assertSee($submission->document_number);
+
+        // Dokumen masih STATUS_IN_REVIEW (menunggu Finance), namun HR yang sudah approve tetap bisa mengunduh PDF
+        $hrPdfRes = $this->actingAs($this->hcm)->get(route('submissions.pdf', $submission->id));
+        $hrPdfRes->assertOk();
+        $this->assertStringContainsString('application/pdf', (string) $hrPdfRes->headers->get('Content-Type'));
+
+        // Pegawai biasa tidak bisa mengunduh sebelum seluruh approval selesai
+        $this->assertFalse($submission->fresh()->canDownloadPdf($this->employee));
 
         // Setelah berkas tersimpan, membuka halaman review kembali harus me-render link preview tanpa route error
         $this->actingAs($this->hcm)
@@ -1207,5 +1217,11 @@ class NewFormsFprdFbapFprTest extends TestCase
         app(ApprovalService::class)->approve($staffSub->fresh(), $this->rahendra, 'OK Manager');
         $this->actingAs($this->gmBisnis)->get(route('verifier.index', ['form_type_id' => $fprd->id]))->assertOk()->assertSee($staffSub->document_number);
         $this->actingAs($this->hcm)->get(route('verifier.index'))->assertOk()->assertSee('Tidak ada antrean pending');
+
+        // Verifier non-HR (Rahendra) pada riwayatnya TIDAK menampilkan kolom Download PDF khusus HR
+        $this->actingAs($this->rahendra)
+            ->get(route('verifier.history', ['form_type_id' => $fprd->id]))
+            ->assertOk()
+            ->assertDontSee('Download PDF');
     }
 }

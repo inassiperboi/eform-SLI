@@ -222,9 +222,45 @@ class FormSubmission extends Model
         return in_array($this->status, [self::STATUS_APPROVED, self::STATUS_COMPLETED]);
     }
 
-    public function canDownloadPdf(): bool
+    public function canDownloadPdf(?User $user = null): bool
     {
-        return $this->isFullyApproved();
+        if ($this->isFullyApproved()) {
+            return true;
+        }
+
+        if ($user !== null && $user->isHr()) {
+            return $this->hasApprovedByHr($user);
+        }
+
+        return false;
+    }
+
+    /**
+     * Check whether HR (either the acting HR user or an HR approver) has approved a step on this submission.
+     */
+    public function hasApprovedByHr(?User $user = null): bool
+    {
+        $approvals = $this->relationLoaded('approvals')
+            ? $this->approvals
+            : $this->approvals()->with('user')->get();
+
+        return $approvals->contains(function (FormApproval $approval) use ($user): bool {
+            if ($approval->status !== FormApproval::STATUS_APPROVED) {
+                return false;
+            }
+
+            if ($user !== null && (int) $approval->user_id === (int) $user->id) {
+                return true;
+            }
+
+            $posLower = strtolower((string) ($approval->verifier_position ?? ''));
+            $divLower = strtolower((string) ($approval->verifier_division ?? ''));
+
+            return str_contains($posLower, 'hr')
+                || str_contains($posLower, 'human capital')
+                || str_contains($divLower, 'human capital')
+                || ($approval->user?->isHr() ?? false);
+        });
     }
 
     public function getValue(string $fieldName, mixed $default = null): mixed

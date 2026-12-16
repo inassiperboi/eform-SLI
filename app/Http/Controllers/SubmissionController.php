@@ -436,7 +436,7 @@ class SubmissionController extends Controller
     public function downloadPdf(FormSubmission $submission)
     {
         try {
-            return $this->pdfService->downloadPdf($submission);
+            return $this->pdfService->downloadPdf($submission, Auth::user());
         } catch (Exception $e) {
             return back()->with('error', $e->getMessage());
         }

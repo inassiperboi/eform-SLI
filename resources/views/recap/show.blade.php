@@ -171,7 +171,7 @@
                             </td>
                             <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                                 <a href="{{ route('submissions.show', $sub->id) }}" class="inline-flex px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg">Detail</a>
-                                @if($sub->canDownloadPdf())
+                                @if($sub->canDownloadPdf(auth()->user()))
                                     <a href="{{ route('submissions.pdf', $sub->id) }}" class="inline-flex px-2.5 py-1 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-lg">PDF</a>
                                 @endif
                             </td>
