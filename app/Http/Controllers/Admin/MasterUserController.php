@@ -103,6 +103,7 @@ class MasterUserController extends Controller
             'phone' => ['nullable', 'string', 'max:25'],
             'has_hc_access' => ['nullable', 'boolean'],
             'has_policy_access' => ['nullable', 'boolean'],
+            'has_document_delete_access' => ['nullable', 'boolean'],
             'roles' => ['nullable', 'array'],
         ]);
 
@@ -128,6 +129,7 @@ class MasterUserController extends Controller
             'is_active' => true,
             'has_hc_access' => $request->boolean('has_hc_access'),
             'has_policy_access' => $request->boolean('has_policy_access'),
+            'has_document_delete_access' => $request->boolean('has_document_delete_access'),
         ]);
 
         if (!empty($validated['roles'])) {
@@ -200,6 +202,7 @@ class MasterUserController extends Controller
             'is_active' => ['nullable', 'boolean'],
             'has_hc_access' => ['nullable', 'boolean'],
             'has_policy_access' => ['nullable', 'boolean'],
+            'has_document_delete_access' => ['nullable', 'boolean'],
             'roles' => ['nullable', 'array'],
         ], [
             'manager_id.not_in' => 'Pegawai tidak dapat memilih dirinya sendiri sebagai Manager.',
@@ -219,6 +222,7 @@ class MasterUserController extends Controller
             'is_active' => $request->boolean('is_active', true),
             'has_hc_access' => $request->boolean('has_hc_access'),
             'has_policy_access' => $request->boolean('has_policy_access'),
+            'has_document_delete_access' => $request->boolean('has_document_delete_access'),
         ];
 
         if ($request->exists('manager_id')) {

@@ -525,13 +525,13 @@ class HppModuleTest extends TestCase
         $this->assertEquals(50.0, (float) $savedAlt->logistics_additional_cost_amount);
         $this->assertEquals(56050.0, (float) $savedAlt->total_hpp1);
 
-        // Create/Edit view has auto-thousand formatting, split additional cost inputs, and fullscreen/minimize toggle
+        // Create/Edit view has auto-thousand/comma formatting, unified additional cost & Round Up selector, and fullscreen/minimize toggle
         $this->actingAs($this->bisnisUser)
             ->get(route('hpp.edit', $doc->id))
             ->assertOk()
             ->assertSee('handleFormattedPriceInput')
-            ->assertSee('Biaya Tambahan Semen (%)')
-            ->assertSee('Biaya Tambahan Logistik (%)')
+            ->assertSee('Biaya Tambahan (%)')
+            ->assertSee('Round Up:')
             ->assertSee('toggleFullscreen()')
             ->assertSee('Fullscreen')
             ->assertSee('Minimize');
@@ -544,7 +544,7 @@ class HppModuleTest extends TestCase
             ->assertSee('min-h-[1120px]')
             ->assertSee('max-h-56');
 
-        // PDF preview endpoint returns binary PDF, and rendered HTML shows separate Semen & Logistik additional costs
+        // PDF preview endpoint returns binary PDF, and rendered HTML shows separate Semen & Logistik additional costs for legacy split revisions
         $pdfResp = $this->actingAs($this->bisnisUser)
             ->get(route('hpp.pdf.preview', $doc->id))
             ->assertOk();

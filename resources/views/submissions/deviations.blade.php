@@ -281,6 +281,18 @@
                                             <span>{{ $sub->isFullyApproved() ? 'PDF' : 'PDF Draft' }}</span>
                                         </a>
                                     @endif
+
+                                    @if($sub->canBeDeletedBy(auth()->user()))
+                                        <form action="{{ route('submissions.destroy', $sub->id) }}" method="POST" class="inline-block"
+                                              onsubmit="return confirm('Hapus permanen BA {{ $sub->document_number ?? 'DRAFT' }}? Tindakan ini tidak dapat dibatalkan.');">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit"
+                                                    class="inline-flex items-center px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold rounded-lg text-xs transition">
+                                                Hapus
+                                            </button>
+                                        </form>
+                                    @endif
                                 </td>
                             </tr>
                             @endforeach

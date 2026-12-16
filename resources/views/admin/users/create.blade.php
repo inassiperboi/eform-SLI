@@ -186,6 +186,14 @@
                         <span class="text-[11px] text-slate-500 block mt-0.5">Jika dicentang, akun ini akan menampilkan menu <strong>Manajemen Kebijakan</strong> (<em>Manajemen Cuti Tahunan</em>) di sidebar untuk mengatur kuota &amp; potongan cuti pegawai.</span>
                     </div>
                 </label>
+
+                <label class="flex items-start space-x-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/40 hover:bg-rose-50/80 cursor-pointer transition">
+                    <input type="checkbox" name="has_document_delete_access" value="1" {{ old('has_document_delete_access') ? 'checked' : '' }} class="mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-600">
+                    <div>
+                        <span class="font-bold text-slate-900 block">Akses Hapus Dokumen (FORM HPP 1 &amp; Berita Acara)</span>
+                        <span class="text-[11px] text-slate-500 block mt-0.5">Jika dicentang, akun ini berwenang menghapus dokumen <strong>HPP 1</strong> &amp; <strong>BA</strong> sesuai tahapan approval aktif (Membuat &rarr; Mengetahui &rarr; Menyetujui).</span>
+                    </div>
+                </label>
             </div>
 
             @include('admin.users._delegation_manager')

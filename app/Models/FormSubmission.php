@@ -144,12 +144,98 @@ class FormSubmission extends Model
     }
 
     /**
-     * Strict Deletion Rule:
-     * - Count of actual approvals == 0: Submitter (or Super Admin) can delete.
-     * - Count of actual approvals >= 1: STRICTLY locked from deletion!
+     * Deletion Rule:
+     * - For BA Penyimpangan (FBAP):
+     *   * User must hold `has_document_delete_access` (or Super Admin).
+     *   * Completed documents cannot be deleted.
+     *   * Stage 0 (0 approvals): Pembuat/Membuat (with delete permission) may delete.
+     *   * Stage 1 (initial/manager approved, awaiting Mengetahui): Mengetahui (with delete permission) may delete.
+     *   * Stage 2 (Mengetahui approved / at Menyetujui BOD stage): Menyetujui (with delete permission) may delete.
+     * - For other standard forms:
+     *   * Count of actual approvals == 0: Submitter (or Super Admin) can delete.
+     *   * Count of actual approvals >= 1: STRICTLY locked from deletion!
      */
     public function canBeDeletedBy(User $user): bool
     {
+        $isFbap = strtoupper((string) ($this->formType?->code ?? '')) === 'FBAP';
+
+        if ($isFbap) {
+            if (in_array($this->status, [self::STATUS_COMPLETED, self::STATUS_VOID, self::STATUS_REJECTED], true)) {
+                return false;
+            }
+
+            if (!$user->canDeleteRestrictedDocuments()) {
+                return false;
+            }
+
+            $approvals = $this->relationLoaded('approvals')
+                ? $this->approvals->sortBy('step_order')->values()
+                : $this->approvals()->orderBy('step_order')->get();
+
+            $isMenyetujuiStep = static function (FormApproval $appr): bool {
+                $text = strtolower((string) ($appr->step_name . ' ' . $appr->verifier_position . ' ' . $appr->verifier_division));
+
+                return str_contains($text, 'menyetujui')
+                    || str_contains($text, 'bod')
+                    || str_contains($text, 'direktur')
+                    || str_contains($text, 'komisaris')
+                    || str_contains($text, 'direksi')
+                    || str_contains($text, 'final approval')
+                    || str_contains($text, 'human capital')
+                    || str_contains($text, 'hr manager');
+            };
+
+            $menyetujuiSteps = $approvals->filter($isMenyetujuiStep)->values();
+            $preMenyetujuiSteps = $approvals->reject($isMenyetujuiStep)->values();
+
+            $mengetahuiSteps = $preMenyetujuiSteps->filter(function (FormApproval $appr): bool {
+                $text = strtolower((string) ($appr->step_name . ' ' . $appr->verifier_position));
+
+                return str_contains($text, 'mengetahui') || str_contains($text, 'general manager');
+            })->values();
+
+            if ($mengetahuiSteps->isEmpty() && $preMenyetujuiSteps->count() > 1) {
+                $mengetahuiSteps = $preMenyetujuiSteps->slice(1)->values();
+            }
+
+            $membuatSteps = $preMenyetujuiSteps->reject(
+                fn (FormApproval $a): bool => $mengetahuiSteps->contains('id', $a->id)
+            )->values();
+
+            $anyApproved = $approvals->where('status', FormApproval::STATUS_APPROVED)->isNotEmpty()
+                || (int) $this->approved_steps_count >= 1;
+            $mengetahuiApproved = $mengetahuiSteps->where('status', FormApproval::STATUS_APPROVED)->isNotEmpty();
+            $menyetujuiInReviewOrApproved = $menyetujuiSteps->whereIn('status', [
+                FormApproval::STATUS_IN_REVIEW,
+                FormApproval::STATUS_APPROVED,
+            ])->isNotEmpty();
+
+            if (!$anyApproved) {
+                if ($user->isSuperAdmin() || $user->isAdmin()) {
+                    return true;
+                }
+
+                return (int) $user->id === (int) $this->user_id
+                    || ($this->created_by_user_id !== null && (int) $user->id === (int) $this->created_by_user_id);
+            }
+
+            if ($mengetahuiApproved || $menyetujuiInReviewOrApproved || $mengetahuiSteps->isEmpty()) {
+                if ($user->isSuperAdmin()) {
+                    return true;
+                }
+
+                return $menyetujuiSteps->contains(fn (FormApproval $a): bool => (int) $a->user_id === (int) $user->id);
+            }
+
+            // Stage 1: Manager/initial membuat stage approved (or bypassed), awaiting Mengetahui
+            if ($user->isSuperAdmin()) {
+                return true;
+            }
+
+            return $mengetahuiSteps->contains(fn (FormApproval $a): bool => (int) $a->user_id === (int) $user->id)
+                || ($membuatSteps->isEmpty() && $menyetujuiSteps->contains(fn (FormApproval $a): bool => (int) $a->user_id === (int) $user->id));
+        }
+
         // If 1 or more verifiers have approved, deletion is strictly forbidden forever
         if ($this->approved_steps_count >= 1) {
             return false;

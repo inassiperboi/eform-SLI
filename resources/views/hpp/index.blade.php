@@ -142,10 +142,10 @@
                                    class="inline-flex px-3 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-lg text-[11px]">
                                     Buka Dokumen
                                 </a>
-                                @if($doc->isFinalCompleted())
+                                @if(!$doc->isCancelled())
                                     <a href="{{ route('hpp.pdf.download', $doc->id) }}"
-                                       class="inline-flex px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-[11px]">
-                                        Download PDF
+                                       class="inline-flex px-3 py-1.5 {{ $doc->isFinalCompleted() ? 'bg-slate-800 hover:bg-slate-900 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-900' }} font-bold rounded-lg text-[11px]">
+                                        {{ $doc->isFinalCompleted() ? 'Download PDF' : 'Download PDF (Draft)' }}
                                     </a>
                                 @endif
                                 @if($doc->canBeDeletedBy(auth()->user()))

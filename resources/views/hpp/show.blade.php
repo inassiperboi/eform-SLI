@@ -87,10 +87,22 @@
                 Riwayat Edit
             </button>
 
-            @if($document->isFinalCompleted() || ($revision->status === \App\Models\HppDocument::STATUS_APPROVED))
-                <a href="{{ route('hpp.pdf.download', [$document->id, 'revision_id' => $revision->id]) }}" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs">
-                    Download PDF
+            @if(!$document->isCancelled())
+                <a href="{{ route('hpp.pdf.download', [$document->id, 'revision_id' => $revision->id]) }}"
+                   class="px-4 py-2 {{ ($document->isFinalCompleted() || $revision->status === \App\Models\HppDocument::STATUS_APPROVED) ? 'bg-slate-900 hover:bg-slate-800 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-900' }} text-xs font-bold rounded-xl shadow-xs">
+                    {{ ($document->isFinalCompleted() || $revision->status === \App\Models\HppDocument::STATUS_APPROVED) ? 'Download PDF' : 'Download PDF (Draft)' }}
                 </a>
+            @endif
+
+            @if($document->canBeDeletedBy(auth()->user()))
+                <form method="POST" action="{{ route('hpp.destroy', $document->id) }}"
+                      onsubmit="return confirm('Hapus permanen dokumen HPP 1 {{ $revision->document_number }}? Tindakan ini tidak dapat dibatalkan.');">
+                    @csrf
+                    @method('DELETE')
+                    <button type="submit" class="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl">
+                        Hapus Dokumen
+                    </button>
+                </form>
             @endif
         </div>
     </div>

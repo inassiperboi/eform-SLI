@@ -20,7 +20,7 @@ class HppMasterDataController extends Controller
         abort_unless($user->canManageHppMasters(), 403, 'Anda tidak memiliki izin untuk mengelola Master Item HPP 1.');
 
         $search = trim((string) $request->query('q', ''));
-        $query = HppItem::with('defaultUnit')->orderByDesc('is_active')->orderBy('name');
+        $query = HppItem::with(['defaultUnit', 'units'])->orderByDesc('is_active')->orderBy('name');
 
         if ($search !== '') {
             $query->where(function ($q) use ($search): void {
@@ -47,6 +47,8 @@ class HppMasterDataController extends Controller
             'category' => ['nullable', 'string', 'max:80'],
             'description' => ['nullable', 'string', 'max:500'],
             'default_unit_id' => ['nullable', 'integer', 'exists:hpp_units,id'],
+            'unit_ids' => ['nullable', 'array'],
+            'unit_ids.*' => ['integer', 'exists:hpp_units,id'],
             'standard_unit' => ['nullable', 'string', 'max:40'],
         ], [
             'code.unique' => 'Kode item sudah terdaftar pada Master Item.',
@@ -77,6 +79,8 @@ class HppMasterDataController extends Controller
             'created_by' => $user->id,
         ]);
 
+        $this->syncItemUnits($item, $validated['unit_ids'] ?? [], $unitModel?->id);
+
         AuditLog::log(
             action: 'HPP1_CREATE_MASTER_ITEM',
             notes: "Menambahkan Master Item [{$item->code}] {$item->name}",
@@ -85,7 +89,7 @@ class HppMasterDataController extends Controller
 
         if ($request->expectsJson()) {
             return response()->json([
-                'item' => $item->load('defaultUnit'),
+                'item' => $item->load(['defaultUnit', 'units']),
                 'message' => 'Item baru berhasil ditambahkan ke Master Item.',
             ], 201);
         }
@@ -104,6 +108,8 @@ class HppMasterDataController extends Controller
             'category' => ['nullable', 'string', 'max:80'],
             'description' => ['nullable', 'string', 'max:500'],
             'default_unit_id' => ['nullable', 'integer', 'exists:hpp_units,id'],
+            'unit_ids' => ['nullable', 'array'],
+            'unit_ids.*' => ['integer', 'exists:hpp_units,id'],
             'standard_unit' => ['nullable', 'string', 'max:40'],
         ], [
             'code.required' => 'Kode item wajib diisi.',
@@ -123,6 +129,8 @@ class HppMasterDataController extends Controller
             'default_unit_id' => $unitModel?->id,
             'standard_unit' => strtoupper($standardUnit),
         ]);
+
+        $this->syncItemUnits($item, $validated['unit_ids'] ?? [], $unitModel?->id);
 
         AuditLog::log(
             action: 'HPP1_UPDATE_MASTER_ITEM',
@@ -258,5 +266,25 @@ class HppMasterDataController extends Controller
         );
 
         return back()->with('success', "Master Satuan '{$unit->code}' berhasil {$statusLabel}.");
+    }
+
+    /**
+     * Sync allowed units (one or many) for an HPP Master Item.
+     *
+     * @param array<int, int|string> $unitIds
+     */
+    protected function syncItemUnits(HppItem $item, array $unitIds, ?int $defaultUnitId): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $unitIds))));
+        if ($defaultUnitId && !in_array($defaultUnitId, $ids, true)) {
+            $ids[] = $defaultUnitId;
+        }
+
+        $syncPayload = [];
+        foreach ($ids as $uid) {
+            $syncPayload[$uid] = ['is_default' => $defaultUnitId !== null && $uid === $defaultUnitId];
+        }
+
+        $item->units()->sync($syncPayload);
     }
 }

@@ -445,26 +445,28 @@ class HppEnterpriseFeaturesTest extends TestCase
             'role' => 'editor',
         ])->assertRedirect();
 
-        // 1. Read-only Buka Dokumen TIDAK mengambil lock & tampilkan Layout Dokumen (PDF)
+        // 1. Read-only Buka Dokumen TIDAK mengambil lock & tampilkan Layout Dokumen (PDF) + tombol Download PDF (Draft)
         $this->actingAs($this->editorCollab)->get(route('hpp.show', $doc->id))
             ->assertOk()
             ->assertSee('Riwayat Edit')
             ->assertSee('Layout Dokumen (PDF)')
             ->assertSee('srcdoc=', false)
             ->assertSee('Catatan material')
-            ->assertDontSee('Download PDF');
+            ->assertSee('Download PDF (Draft)');
         $this->assertNull($doc->fresh()->getValidActiveLock());
 
-        // 2. Daftar HPP 1 pada Draft mengarahkan Buka Dokumen langsung ke halaman Edit PDF (tanpa Download PDF/Detail/badge V1)
+        // 2. Daftar HPP 1 pada Draft mengarahkan Buka Dokumen ke Edit PDF & menyediakan Download PDF (Draft)
         $indexRes = $this->actingAs($this->bisnisOwner)->get(route('hpp.index'))->assertOk();
         $indexRes->assertSee('Buka Dokumen')
             ->assertSee(route('hpp.edit', $doc->id), false)
             ->assertDontSee('>Detail<', false)
-            ->assertDontSee('>Download PDF<', false)
+            ->assertSee('Download PDF (Draft)')
             ->assertDontSee('>V1<', false);
 
-        // Download PDF langsung harus ditolak 403 saat belum Dokumen Selesai
-        $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id))->assertForbidden();
+        // Draft PDF dapat diunduh langsung dengan watermark DRAFT
+        $draftPdfRes = $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id));
+        $draftPdfRes->assertOk();
+        $this->assertStringStartsWith('%PDF-', $draftPdfRes->getContent());
 
         // 3. Inas masuk edit -> Kolaborasi & Kontributor (hanya Bisnis & BOD, + opsi Semua Bisnis & BOD) tampil di Edit Dokumen
         //    Tanpa dropdown Atas Nama dan tanpa tautan Keluar tanpa menyimpan
@@ -528,13 +530,25 @@ class HppEnterpriseFeaturesTest extends TestCase
         $this->actingAs($this->bisnisOwner)->get(route('hpp.edit', $doc->id))->assertRedirect(route('hpp.show', $doc->id));
         $this->actingAs($this->bisnisOwner)->get(route('hpp.pdf.download', $doc->id))->assertForbidden();
 
-        // 7. Dokumen Dibatalkan mengarahkan Buka Dokumen ke read-only (hpp.show) & menampilkan tombol Hapus
+        // 7. Dokumen Dibatalkan mengarahkan Buka Dokumen ke read-only (hpp.show); akses hapus mengikuti izin Master Pegawai
         $this->actingAs($this->bisnisOwner)
             ->get(route('hpp.index'))
             ->assertOk()
             ->assertSee('Dibatalkan')
             ->assertSee(route('hpp.show', $doc->id), false)
             ->assertDontSee(route('hpp.edit', $doc->id), false)
+            ->assertDontSee('>Hapus<', false);
+
+        // Tanpa akses hapus dokumen, hapus ditolak 403
+        $this->actingAs($this->bisnisOwner)
+            ->delete(route('hpp.destroy', $doc->id))
+            ->assertForbidden();
+
+        // Beri akses hapus dokumen di Master Pegawai -> pemilik (Membuat) sekarang dapat menghapus
+        $this->bisnisOwner->forceFill(['has_document_delete_access' => true])->save();
+        $this->actingAs($this->bisnisOwner)
+            ->get(route('hpp.index'))
+            ->assertOk()
             ->assertSee('Hapus');
 
         $this->actingAs($this->bisnisOwner)

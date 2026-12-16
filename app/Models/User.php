@@ -34,6 +34,7 @@ class User extends Authenticatable
         'is_active',
         'has_hc_access',
         'has_policy_access',
+        'has_document_delete_access',
     ];
 
     protected $hidden = [
@@ -47,6 +48,7 @@ class User extends Authenticatable
             'is_active' => 'boolean',
             'has_hc_access' => 'boolean',
             'has_policy_access' => 'boolean',
+            'has_document_delete_access' => 'boolean',
             'skip_level2_approval' => 'boolean',
             'skip_level3_approval' => 'boolean',
         ];
@@ -504,5 +506,15 @@ class User extends Authenticatable
             || $this->canManageAnnualLeave()
             || $this->canAccessHcDocumentConfirmation()
             || $this->can('documents.view_all');
+    }
+
+    /**
+     * Hak akses hapus dokumen (BA & HPP) yang diatur melalui Master Pegawai & Akun Pengguna.
+     */
+    public function canDeleteRestrictedDocuments(): bool
+    {
+        return $this->isSuperAdmin()
+            || (bool) $this->has_document_delete_access
+            || $this->can('documents.delete');
     }
 }

@@ -492,7 +492,7 @@ class HppDocumentController extends Controller
     }
 
     /**
-     * Download PDF final (strictly restricted to completed/approved documents).
+     * Download PDF (Draft/In-Progress downloads carry DRAFT watermark; Approved downloads official final archive).
      */
     public function downloadPdf(Request $request, HppDocument $document): Response
     {
@@ -500,19 +500,14 @@ class HppDocumentController extends Controller
         abort_unless($document->isAccessibleBy($user), 403, 'Akses ditolak.');
 
         $revision = $this->resolveRequestedRevision($document, $request);
-        $canDownloadFinal = !$document->isCancelled() && (
-            $revision->status === HppDocument::STATUS_APPROVED
-            || ($revision->archived_pdf_path !== null && $document->isFinalCompleted())
-        );
+        abort_if($document->isCancelled(), 403, 'Dokumen yang telah dibatalkan tidak dapat diunduh.');
 
-        abort_unless(
-            $canDownloadFinal,
-            403,
-            'Download PDF final hanya tersedia setelah seluruh tanda tangan wajib selesai (Dokumen Selesai).'
-        );
+        $isFinalApproved = $revision->status === HppDocument::STATUS_APPROVED
+            || ($revision->archived_pdf_path !== null && $document->isFinalCompleted());
 
-        $bytes = $this->pdfService->renderPdfBytes($revision, false);
-        $filename = preg_replace('/[^A-Za-z0-9\-_]/', '_', $revision->document_number) . '.pdf';
+        $bytes = $this->pdfService->renderPdfBytes($revision, !$isFinalApproved);
+        $suffix = $isFinalApproved ? '' : '-DRAFT';
+        $filename = preg_replace('/[^A-Za-z0-9\-_]/', '_', $revision->document_number) . "{$suffix}.pdf";
 
         return response($bytes, 200, [
             'Content-Type' => 'application/pdf',
@@ -944,16 +939,17 @@ class HppDocumentController extends Controller
     }
 
     /**
-     * Delete a Draft or Dibatalkan HPP 1 document.
+     * Delete an HPP 1 document according to delete access permission & approval stage rule
+     * (Membuat -> Mengetahui -> Menyetujui).
      */
     public function destroy(HppDocument $document): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($document->canManageContributors($user), 403, 'Akses ditolak.');
-
-        if ($document->isFinalCompleted() || in_array($document->status, [HppDocument::STATUS_WAITING_SIGNATURE, HppDocument::STATUS_PARTIALLY_APPROVED], true)) {
-            return back()->with('error', 'Dokumen yang sedang menunggu persetujuan atau sudah selesai tidak dapat dihapus.');
-        }
+        abort_unless(
+            $document->canBeDeletedBy($user),
+            403,
+            'Anda tidak memiliki hak akses hapus dokumen pada tahapan approval saat ini.'
+        );
 
         $number = $document->currentRevision?->document_number ?? $document->base_document_number;
         $statusLabel = $document->displayStatusLabel();
@@ -1019,7 +1015,7 @@ class HppDocumentController extends Controller
         $hasDelegationAccess = $selectableEmployees->count() > 1;
         $selectedRepresentedId = (int) ($revision?->represented_employee_id ?? $document?->represented_employee_id ?? $authUser->id);
 
-        $masterItemsQuery = HppItem::with('defaultUnit')->where('is_active', true);
+        $masterItemsQuery = HppItem::with(['defaultUnit', 'units'])->where('is_active', true);
         if ($revision?->hpp_item_id) {
             $masterItemsQuery->orWhere('id', $revision->hpp_item_id);
         }
@@ -1105,6 +1101,7 @@ class HppDocumentController extends Controller
             'logistics_additional_cost_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'additional_cost_label' => ['nullable', 'string', 'max:150'],
             'tax_note' => ['nullable', 'string', 'max:100'],
+            'roundup_digits' => ['nullable', 'integer', 'between:-3,4'],
             'valid_from' => ['nullable', 'date'],
             'valid_until' => ['nullable', 'date'],
             'validity_note' => ['nullable', 'string', 'max:200'],

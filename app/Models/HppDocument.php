@@ -289,7 +289,14 @@ class HppDocument extends Model
     }
 
     /**
-     * Determine whether this document may be permanently deleted by the user (only Draft or Dibatalkan).
+     * Determine whether this document may be permanently deleted by the user.
+     * Rules:
+     * - User must hold explicit delete permission (`has_document_delete_access` / Super Admin).
+     * - Completed/Approved final documents cannot be deleted.
+     * - Approval stage gating (Membuat -> Mengetahui -> Menyetujui):
+     *   * No approval yet: creator / Membuat signer with delete permission may delete.
+     *   * Membuat approved, Mengetahui pending: only Mengetahui signer with delete permission may delete.
+     *   * Mengetahui approved (or skipped directly to Menyetujui): only Menyetujui signer with delete permission may delete.
      */
     public function canBeDeletedBy(User $user): bool
     {
@@ -297,10 +304,57 @@ class HppDocument extends Model
             return false;
         }
 
-        if (in_array($this->status, [self::STATUS_WAITING_SIGNATURE, self::STATUS_PARTIALLY_APPROVED], true)) {
+        if (!$user->canDeleteRestrictedDocuments()) {
             return false;
         }
 
-        return $this->canManageContributors($user);
+        $revision = $this->relationLoaded('currentRevision')
+            ? $this->currentRevision
+            : $this->currentRevision()->with('signers')->first();
+
+        $signers = $revision
+            ? ($revision->relationLoaded('signers') ? $revision->signers : $revision->signers()->get())
+            : collect();
+
+        $membuatSigners = $signers->where('signer_group', HppSigner::GROUP_MEMBUAT);
+        $mengetahuiSigners = $signers->where('signer_group', HppSigner::GROUP_MENGETAHUI);
+        $menyetujuiSigners = $signers->where('signer_group', HppSigner::GROUP_MENYETUJUI);
+
+        $membuatApproved = $membuatSigners->where('status', HppSigner::STATUS_APPROVED)->isNotEmpty();
+        $mengetahuiApproved = $mengetahuiSigners->where('status', HppSigner::STATUS_APPROVED)->isNotEmpty();
+        $menyetujuiApproved = $menyetujuiSigners->where('status', HppSigner::STATUS_APPROVED)->isNotEmpty();
+
+        // Stage 2: Reached/passed Mengetahui -> only Menyetujui (with delete permission) may delete
+        if ($mengetahuiApproved || $menyetujuiApproved || ($membuatApproved && $mengetahuiSigners->isEmpty())) {
+            if ($user->isSuperAdmin()) {
+                return true;
+            }
+
+            return $menyetujuiSigners->contains(fn (HppSigner $s): bool => $s->matchesUser($user));
+        }
+
+        // Stage 1: Membuat approved, Mengetahui not yet approved -> only Mengetahui (with delete permission) may delete
+        if ($membuatApproved) {
+            if ($user->isSuperAdmin()) {
+                return true;
+            }
+
+            return $mengetahuiSigners->contains(fn (HppSigner $s): bool => $s->matchesUser($user));
+        }
+
+        // Stage 0: No approvals yet -> Pembuat / Membuat signer (or Admin/SuperAdmin with delete permission) may delete
+        if ($user->isSuperAdmin() || $user->isAdmin()) {
+            return true;
+        }
+
+        if (
+            (int) $this->created_by === (int) $user->id
+            || ($this->created_by_user_id !== null && (int) $this->created_by_user_id === (int) $user->id)
+            || ($this->represented_employee_id !== null && (int) $this->represented_employee_id === (int) $user->id)
+        ) {
+            return true;
+        }
+
+        return $membuatSigners->contains(fn (HppSigner $s): bool => $s->matchesUser($user));
     }
 }

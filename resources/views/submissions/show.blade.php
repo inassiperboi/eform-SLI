@@ -85,7 +85,7 @@
                         class="px-3.5 py-2 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-semibold transition">
                     Hapus Dokumen
                 </button>
-            @elseif($submission->approved_steps_count >= 1)
+            @elseif($submission->approved_steps_count >= 1 && strtoupper((string) ($submission->formType?->code ?? '')) !== 'FBAP')
                 <button disabled title="Dokumen ini telah disetujui minimal 1 verifier dan TERKUNCI PERMANEN dari penghapusan."
                         class="px-3 py-2 bg-slate-50 border border-slate-200 text-slate-400 rounded-xl text-xs font-semibold cursor-not-allowed">
                     Terkunci dari Penghapusan (Disetujui: {{ $submission->approved_steps_count }})

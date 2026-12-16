@@ -35,6 +35,7 @@ class HppShippingAlternative extends Model
         'tax_note',
         'marketing_note',
         'is_selected_for_final',
+        'is_manual_composition',
         'sort_order',
     ];
 
@@ -57,6 +58,7 @@ class HppShippingAlternative extends Model
             'raw_total_hpp1' => 'float',
             'total_hpp1' => 'float',
             'is_selected_for_final' => 'boolean',
+            'is_manual_composition' => 'boolean',
             'sort_order' => 'integer',
         ];
     }

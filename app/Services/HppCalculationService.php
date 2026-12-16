@@ -15,11 +15,21 @@ use Illuminate\Support\Facades\DB;
 class HppCalculationService
 {
     /**
-     * Round a numeric value up cleanly while avoiding floating-point precision artifacts.
+     * Round a numeric value up cleanly according to decimal/place digits (Excel ROUNDUP semantics).
+     * Examples: digits=0 -> integer ceil, digits=2 -> 2 decimal places up, digits=-2 -> hundreds up.
      */
-    public function roundUp(float $value): int
+    public function roundUp(float $value, int $digits = 0): float|int
     {
-        return (int) ceil(round($value, 6));
+        $clamped = max(-4, min(4, $digits));
+        if ($clamped === 0) {
+            return (int) ceil(round($value, 6));
+        }
+
+        $factor = 10 ** $clamped;
+        $scaled = round($value * $factor, 6);
+        $ceiled = ceil($scaled) / $factor;
+
+        return $clamped < 0 ? (int) round($ceiled) : round($ceiled, $clamped);
     }
 
     /**
@@ -72,7 +82,7 @@ class HppCalculationService
                 'offer_month' => trim((string) ($item['offer_month'] ?? '')),
                 'offer_date' => !empty($item['offer_date']) ? (string) $item['offer_date'] : null,
                 'price' => $price,
-                'price_unit' => trim((string) ($item['price_unit'] ?? 'CTN')) ?: 'CTN',
+                'price_unit' => trim((string) ($item['price_unit'] ?? '')) ?: (trim((string) ($payload['unit'] ?? '')) ?: 'SAK'),
                 'qty_factor' => $qtyFactor,
                 'conversion_quantity' => $conversionQuantity,
                 'hpp1_amount' => $hpp1Amount,
@@ -206,11 +216,12 @@ class HppCalculationService
         $headerLogPercent = $hasHeaderLogPct ? max(0.0, (float) $payload['logistics_additional_cost_percent']) : null;
 
         $additionalCostPercent = max(0.0, (float) ($payload['additional_cost_percent'] ?? 0));
+        $roundupDigits = max(-3, min(4, (int) ($payload['roundup_digits'] ?? 0)));
         $taxNote = trim((string) ($payload['tax_note'] ?? 'EXCLUDE PPN 11%')) ?: 'EXCLUDE PPN 11%';
         $rawAlternatives = $payload['alternatives'] ?? [];
 
-        // If user did not supply explicit alternatives yet, generate combinations from materials x shipping conditions.
-        if (empty($rawAlternatives) && count($materialItems) > 0 && count($shippingConditions) > 0) {
+        // Only auto-generate combinations when `alternatives` key was not explicitly sent (e.g. API/initial callers).
+        if (!array_key_exists('alternatives', $payload) && empty($rawAlternatives) && count($materialItems) > 0 && count($shippingConditions) > 0) {
             foreach ($materialItems as $mat) {
                 foreach ($shippingConditions as $cond) {
                     $rawAlternatives[] = [
@@ -218,6 +229,7 @@ class HppCalculationService
                         'condition_code_key' => $cond['code_key'],
                         'so_destination' => $mat['so_destination'],
                         'is_selected_for_final' => true,
+                        'is_manual_composition' => false,
                     ];
                 }
             }
@@ -225,25 +237,47 @@ class HppCalculationService
 
         $alternatives = [];
         foreach (array_values($rawAlternatives) as $index => $alt) {
-            $matOpt = isset($alt['material_option_number']) ? (int) $alt['material_option_number'] : null;
-            $condKey = isset($alt['condition_code_key']) ? trim((string) $alt['condition_code_key']) : null;
+            $matOpt = isset($alt['material_option_number']) && $alt['material_option_number'] !== '' ? (int) $alt['material_option_number'] : null;
+            $condKey = isset($alt['condition_code_key']) && trim((string) $alt['condition_code_key']) !== '' ? trim((string) $alt['condition_code_key']) : null;
+            $isManual = filter_var($alt['is_manual_composition'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
             $matchedMat = ($matOpt !== null && isset($materialByOption[$matOpt])) ? $materialByOption[$matOpt] : null;
             $matchedCond = ($condKey !== null && isset($conditionByKey[$condKey])) ? $conditionByKey[$condKey] : null;
 
-            $matName = $matchedMat['item_name'] ?? trim((string) ($alt['material_name'] ?? ''));
-            $condName = $matchedCond['name'] ?? trim((string) ($alt['shipping_condition_name'] ?? ''));
+            $manualMatName = trim((string) ($alt['material_name'] ?? ''));
+            $manualCondName = trim((string) ($alt['shipping_condition_name'] ?? ''));
 
-            if ($matName === '' || $condName === '') {
+            $matName = $manualMatName !== '' ? $manualMatName : ($matchedMat['item_name'] ?? '');
+            $condName = $manualCondName !== '' ? $manualCondName : ($matchedCond['name'] ?? '');
+
+            $hasManualMatPrice = array_key_exists('material_unit_price', $alt) && $alt['material_unit_price'] !== null && $alt['material_unit_price'] !== '';
+            $hasManualLogPrice = array_key_exists('logistics_unit_price', $alt) && $alt['logistics_unit_price'] !== null && $alt['logistics_unit_price'] !== '';
+
+            if ($matName === '' && $condName === '' && !$isManual) {
+                continue;
+            }
+            if ($isManual && $matName === '' && $condName === '' && (float) ($alt['material_unit_price'] ?? 0) <= 0 && (float) ($alt['logistics_unit_price'] ?? 0) <= 0) {
                 continue;
             }
 
-            $matPrice = $matchedMat !== null
-                ? (float) ($matchedMat['hpp1_price'] ?? $matchedMat['price'])
-                : max(0.0, (float) ($alt['material_unit_price'] ?? 0));
-            $logPrice = $matchedCond !== null
-                ? (float) $matchedCond['logistics_hpp1_per_unit']
-                : max(0.0, (float) ($alt['logistics_unit_price'] ?? 0));
+            $matName = $matName !== '' ? $matName : 'Komposisi Manual';
+            $condName = $condName !== '' ? $condName : '-';
+
+            if ($isManual) {
+                $matPrice = $hasManualMatPrice
+                    ? max(0.0, (float) $alt['material_unit_price'])
+                    : ($matchedMat !== null ? (float) ($matchedMat['hpp1_price'] ?? $matchedMat['price']) : 0.0);
+                $logPrice = $hasManualLogPrice
+                    ? max(0.0, (float) $alt['logistics_unit_price'])
+                    : ($matchedCond !== null ? (float) $matchedCond['logistics_hpp1_per_unit'] : 0.0);
+            } else {
+                $matPrice = $matchedMat !== null
+                    ? (float) ($matchedMat['hpp1_price'] ?? $matchedMat['price'])
+                    : max(0.0, (float) ($alt['material_unit_price'] ?? 0));
+                $logPrice = $matchedCond !== null
+                    ? (float) $matchedCond['logistics_hpp1_per_unit']
+                    : max(0.0, (float) ($alt['logistics_unit_price'] ?? 0));
+            }
 
             $subtotalHpp1 = round($matPrice + $logPrice, 4);
 
@@ -257,7 +291,10 @@ class HppCalculationService
                 && $alt['additional_cost_percent'] !== null
                 && $alt['additional_cost_percent'] !== '';
 
-            $useSplit = $hasAltMatPct || $hasAltLogPct || $hasHeaderMatPct || $hasHeaderLogPct;
+            // When unified header additional_cost_percent is used without split overrides, apply uniformly to Material + Logistik.
+            $useSplit = ($hasAltMatPct || $hasAltLogPct || $hasHeaderMatPct || $hasHeaderLogPct)
+                && ($additionalCostPercent === 0.0 || ($hasHeaderMatPct && $hasHeaderLogPct && abs((float) $headerMatPercent - (float) $headerLogPercent) > 0.0001) || ($hasAltMatPct && $hasAltLogPct && abs((float) $alt['material_additional_cost_percent'] - (float) $alt['logistics_additional_cost_percent']) > 0.0001));
+
             if ($useSplit) {
                 $matPct = $hasAltMatPct
                     ? max(0.0, (float) $alt['material_additional_cost_percent'])
@@ -273,9 +310,9 @@ class HppCalculationService
                     ? round(($additionalCostAmount / $subtotalHpp1) * 100.0, 4)
                     : ($matPct === $logPct ? $matPct : 0.0);
             } else {
-                $altPercent = $hasAltCombinedPct
-                    ? max(0.0, (float) $alt['additional_cost_percent'])
-                    : $additionalCostPercent;
+                $altPercent = $additionalCostPercent > 0
+                    ? $additionalCostPercent
+                    : ($hasAltCombinedPct ? max(0.0, (float) $alt['additional_cost_percent']) : ($headerMatPercent ?? $headerLogPercent ?? 0.0));
                 $matPct = $altPercent;
                 $logPct = $altPercent;
                 $matAddAmount = round($matPrice * ($matPct / 100.0), 4);
@@ -284,13 +321,13 @@ class HppCalculationService
             }
 
             $rawTotal = round($subtotalHpp1 + $additionalCostAmount, 6);
-            $roundedTotal = $this->roundUp($rawTotal);
+            $roundedTotal = $this->roundUp($rawTotal, $roundupDigits);
 
             $alternatives[] = [
                 'material_option_number' => $matOpt,
                 'condition_code_key' => $condKey,
                 'material_name' => $matName,
-                'material_price_condition' => $matchedMat['price_condition'] ?? trim((string) ($alt['material_price_condition'] ?? '')),
+                'material_price_condition' => trim((string) ($alt['material_price_condition'] ?? '')) ?: ($matchedMat['price_condition'] ?? ''),
                 'shipping_condition_name' => $condName,
                 'so_destination' => trim((string) ($alt['so_destination'] ?? ($matchedMat['so_destination'] ?? ''))),
                 'material_unit_price' => $matPrice,
@@ -304,10 +341,11 @@ class HppCalculationService
                 'additional_cost_amount' => $additionalCostAmount,
                 'raw_total_hpp1' => $rawTotal,
                 'total_hpp1' => $roundedTotal,
-                'unit' => $matchedMat['hpp1_unit'] ?? $matchedMat['unit'] ?? trim((string) ($alt['unit'] ?? ($payload['unit'] ?? 'sak'))) ?: 'sak',
+                'unit' => trim((string) ($alt['unit'] ?? '')) ?: ($matchedMat['hpp1_unit'] ?? $matchedMat['unit'] ?? ($payload['unit'] ?? 'sak')),
                 'tax_note' => trim((string) ($alt['tax_note'] ?? $taxNote)) ?: $taxNote,
                 'marketing_note' => trim((string) ($alt['marketing_note'] ?? '')),
                 'is_selected_for_final' => filter_var($alt['is_selected_for_final'] ?? true, FILTER_VALIDATE_BOOLEAN),
+                'is_manual_composition' => $isManual,
                 'sort_order' => $index + 1,
             ];
         }
@@ -321,6 +359,7 @@ class HppCalculationService
             'additional_cost_percent' => $additionalCostPercent,
             'material_additional_cost_percent' => $headerMatPercent,
             'logistics_additional_cost_percent' => $headerLogPercent,
+            'roundup_digits' => $roundupDigits,
         ];
     }
 
@@ -424,14 +463,14 @@ class HppCalculationService
 
             $notes = $payload['document_notes'] ?? [];
             foreach (array_values($notes) as $index => $noteContent) {
-                $clean = trim((string) $noteContent);
-                if ($clean === '') {
+                $sanitized = HppDocumentNote::sanitizeRichHtml((string) $noteContent);
+                if (!HppDocumentNote::hasPlainContent($sanitized)) {
                     continue;
                 }
 
                 HppDocumentNote::create([
                     'hpp_revision_id' => $revision->id,
-                    'content' => $clean,
+                    'content' => $sanitized,
                     'sort_order' => $index + 1,
                 ]);
             }

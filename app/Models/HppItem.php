@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class HppItem extends Model
 {
@@ -33,6 +34,39 @@ class HppItem extends Model
     public function defaultUnit(): BelongsTo
     {
         return $this->belongsTo(HppUnit::class, 'default_unit_id');
+    }
+
+    public function units(): BelongsToMany
+    {
+        return $this->belongsToMany(HppUnit::class, 'hpp_item_units', 'hpp_item_id', 'hpp_unit_id')
+            ->withPivot('is_default')
+            ->withTimestamps();
+    }
+
+    /**
+     * Collect distinct uppercase unit codes configured for this Master Item.
+     *
+     * @return array<int, string>
+     */
+    public function availableUnitCodes(): array
+    {
+        $codes = [];
+
+        if (!empty($this->standard_unit)) {
+            $codes[] = strtoupper(trim((string) $this->standard_unit));
+        }
+        if ($this->defaultUnit?->code) {
+            $codes[] = strtoupper(trim((string) $this->defaultUnit->code));
+        }
+
+        $units = $this->relationLoaded('units') ? $this->units : $this->units()->get();
+        foreach ($units as $u) {
+            if (!empty($u->code)) {
+                $codes[] = strtoupper(trim((string) $u->code));
+            }
+        }
+
+        return array_values(array_unique(array_filter($codes)));
     }
 
     public function creator(): BelongsTo

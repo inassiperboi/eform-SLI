@@ -104,6 +104,7 @@ class HppPdfService
             'additional_cost_percent' => (float) ($calculated['additional_cost_percent'] ?? 0),
             'additional_cost_label' => (string) ($payload['additional_cost_label'] ?? 'Biaya Tambahan'),
             'tax_note' => (string) ($payload['tax_note'] ?? 'EXCLUDE PPN 11%'),
+            'roundup_digits' => (int) ($calculated['roundup_digits'] ?? ($payload['roundup_digits'] ?? 0)),
             'valid_from' => !empty($payload['valid_from']) ? $payload['valid_from'] : null,
             'valid_until' => !empty($payload['valid_until']) ? $payload['valid_until'] : null,
             'validity_note' => (string) ($payload['validity_note'] ?? 'Harga dapat berubah sewaktu-waktu'),
@@ -115,9 +116,10 @@ class HppPdfService
         $revision->setRelation('shippingConditions', collect($calculated['shipping_conditions'])->map(fn (array $row): \App\Models\HppRevisionShippingCondition => new \App\Models\HppRevisionShippingCondition($row)));
         $revision->setRelation('shippingAlternatives', collect($calculated['alternatives'])->map(fn (array $row): \App\Models\HppShippingAlternative => new \App\Models\HppShippingAlternative($row)));
         $revision->setRelation('documentNotes', collect((array) ($payload['document_notes'] ?? []))
-            ->filter(fn ($n): bool => trim((string) $n) !== '')
+            ->map(fn ($n): string => \App\Models\HppDocumentNote::sanitizeRichHtml((string) $n))
+            ->filter(fn (string $n): bool => \App\Models\HppDocumentNote::hasPlainContent($n))
             ->values()
-            ->map(fn ($n): \App\Models\HppDocumentNote => new \App\Models\HppDocumentNote(['content' => trim((string) $n)])));
+            ->map(fn (string $n): \App\Models\HppDocumentNote => new \App\Models\HppDocumentNote(['content' => $n])));
 
         $signers = collect((array) ($payload['signers'] ?? []))
             ->filter(fn ($s): bool => trim((string) ($s['name'] ?? '')) !== '')

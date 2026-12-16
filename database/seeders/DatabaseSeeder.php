@@ -221,6 +221,7 @@ class DatabaseSeeder extends Seeder
             'is_active' => true,
             'has_hc_access' => true,
             'has_policy_access' => true,
+            'has_document_delete_access' => true,
         ]);
         $superadmin->assignRole('Super Administrator');
 

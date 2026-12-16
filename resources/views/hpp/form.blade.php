@@ -21,11 +21,14 @@
         'header_note' => $revision?->header_note ?? '',
         'logistics_section_label' => $revision?->logistics_section_label ?? 'OPSI 1',
         'material_section_title' => $revision?->material_section_title ?? 'B. DATA BARANG / MATERIAL',
-        'additional_cost_percent' => $revision?->additional_cost_percent ?? 0,
-        'material_additional_cost_percent' => $revision?->material_additional_cost_percent ?? ($revision?->additional_cost_percent ?? 0),
-        'logistics_additional_cost_percent' => $revision?->logistics_additional_cost_percent ?? ($revision?->additional_cost_percent ?? 0),
+        'additional_cost_percent' => ($revision && (float) $revision->additional_cost_percent > 0)
+            ? (float) $revision->additional_cost_percent
+            : (float) ($revision?->material_additional_cost_percent ?? 0),
+        'material_additional_cost_percent' => $revision?->material_additional_cost_percent,
+        'logistics_additional_cost_percent' => $revision?->logistics_additional_cost_percent,
         'additional_cost_label' => $revision?->additional_cost_label ?? 'Biaya Tambahan',
         'tax_note' => $revision?->tax_note ?? 'EXCLUDE PPN 11%',
+        'roundup_digits' => (int) ($revision?->roundup_digits ?? 0),
         'valid_from' => $revision?->valid_from?->format('Y-m-d') ?? now()->toDateString(),
         'valid_until' => $revision?->valid_until?->format('Y-m-d') ?? now()->addDays(30)->toDateString(),
         'validity_note' => $revision?->validity_note ?? 'Harga dapat berubah sewaktu-waktu',
@@ -39,7 +42,7 @@
                 'offer_month' => $i->offer_month ?: ($i->offer_date ? $i->offer_date->translatedFormat('F Y') : ''),
                 'offer_date' => $i->offer_date?->format('Y-m-d') ?? '',
                 'price' => (float) $i->price,
-                'price_unit' => $i->price_unit ?? 'CTN',
+                'price_unit' => $i->price_unit ?: ($revision->unit ?? 'SAK'),
                 'qty_factor' => (float) ($i->qty_factor ?: 1),
                 'conversion_quantity' => (float) ($i->conversion_quantity ?: 1),
                 'hpp1_unit' => $i->hpp1_unit ?? ($revision->unit ?? 'sak'),
@@ -78,17 +81,20 @@
             : [],
         'alternatives' => $revision
             ? $revision->shippingAlternatives->map(fn ($a) => [
-                'material_option_number' => $a->material_option_number,
-                'condition_code_key' => $a->condition_code_key,
+                'material_option_number' => $a->material_option_number ?? '',
+                'condition_code_key' => $a->condition_code_key ?? '',
                 'material_name' => $a->material_name,
                 'material_price_condition' => $a->material_price_condition ?? '',
                 'shipping_condition_name' => $a->shipping_condition_name,
                 'so_destination' => $a->so_destination ?? '',
+                'material_unit_price' => (float) $a->material_unit_price,
+                'logistics_unit_price' => (float) $a->logistics_unit_price,
                 'additional_cost_percent' => $a->additional_cost_percent,
                 'material_additional_cost_percent' => $a->material_additional_cost_percent ?? $a->additional_cost_percent,
                 'logistics_additional_cost_percent' => $a->logistics_additional_cost_percent ?? $a->additional_cost_percent,
                 'marketing_note' => $a->marketing_note ?? '',
                 'is_selected_for_final' => (bool) $a->is_selected_for_final,
+                'is_manual_composition' => (bool) $a->is_manual_composition,
             ])->values()->all()
             : [],
         'document_notes' => $revision && $revision->documentNotes->isNotEmpty()
@@ -126,6 +132,7 @@
         'category' => $item->category ?? '',
         'default_unit_id' => $item->default_unit_id,
         'standard_unit' => $item->standard_unit ?? ($item->defaultUnit?->code ?? 'sak'),
+        'unit_codes' => $item->availableUnitCodes(),
         'is_active' => (bool) $item->is_active,
     ])->values();
 
@@ -170,59 +177,64 @@
      :class="isFullscreen ? 'mx-auto space-y-4 pb-16' : 'max-w-[1220px] mx-auto space-y-4 pb-16'">
     <!-- Top Floating Action Bar -->
     <div :class="isFullscreen ? 'sticky top-0 z-30 shadow-md border-slate-300' : 'shadow-xs border-slate-200'"
-         class="bg-white rounded-2xl px-4 py-3 border space-y-2.5 transition">
-        <div class="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
-            <div class="flex flex-wrap lg:flex-nowrap items-center gap-2 text-xs min-w-0 flex-1">
-                <a href="{{ route('hpp.index') }}" @click.prevent="exitToIndex()" class="font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0">&larr; Daftar HPP 1</a>
-                <span class="text-slate-300 shrink-0">|</span>
-                <label class="font-bold text-slate-700 whitespace-nowrap shrink-0">Proyek Master (Sequence Nomor) <span class="text-rose-600">*</span></label>
+         class="bg-white rounded-2xl px-3.5 py-2.5 border space-y-2 transition">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <a href="{{ route('hpp.index') }}" @click.prevent="exitToIndex()" class="font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap">&larr; Daftar HPP 1</a>
+                <span class="text-slate-300">|</span>
+                <label class="font-bold text-slate-700 whitespace-nowrap">Proyek Master <span class="text-rose-600">*</span></label>
                 <select x-model="form.hpp_project_id" @change="onProjectChange()" :disabled="Boolean(documentId)"
-                        class="min-w-0 w-full sm:w-auto max-w-[260px] truncate px-2.5 py-1.5 border border-slate-300 rounded-xl bg-white disabled:bg-slate-100 font-bold text-slate-900 text-xs focus:ring-2 focus:ring-[#007c36]">
+                        class="w-auto max-w-[200px] truncate px-2 py-1 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 font-bold text-slate-900 text-[11px] focus:ring-2 focus:ring-[#007c36]">
                     <option value="">-- Pilih Proyek Master --</option>
                     <template x-for="p in projects" :key="p.id">
                         <option :value="p.id" x-text="p.code + ' - ' + p.name + ' (Seq #' + String(p.next_sequence || 1).padStart(3, '0') + ')'"></option>
                     </template>
                 </select>
                 <template x-if="!documentId">
-                    <button type="button" @click="showProjectModal = true" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl whitespace-nowrap shrink-0">
-                        + Proyek Baru
+                    <button type="button" @click="showProjectModal = true" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg whitespace-nowrap">
+                        + Proyek
                     </button>
                 </template>
             </div>
 
-            <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5">
                 <button type="button" @click="toggleFullscreen()"
                         :title="isFullscreen ? 'Minimize ke tampilan normal (Esc)' : 'Tampilkan halaman form secara fullscreen'"
                         :class="isFullscreen ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs font-bold rounded-xl transition whitespace-nowrap">
-                    <svg x-show="!isFullscreen" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        class="inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] font-bold rounded-lg transition whitespace-nowrap">
+                    <svg x-show="!isFullscreen" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path>
                     </svg>
-                    <svg x-show="isFullscreen" x-cloak class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg x-show="isFullscreen" x-cloak class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 9V4H4m0 0l5 5M15 9V4h5m0 0l-5 5M9 15v5H4m0 0l5-5m6 0l5 5m0-5v5h-5"></path>
                     </svg>
                     <span x-text="isFullscreen ? 'Minimize' : 'Fullscreen'"></span>
                 </button>
                 <button type="button" x-show="documentId" x-cloak @click="historyDrawerOpen = true"
-                        class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold rounded-xl transition whitespace-nowrap">
+                        class="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-[11px] font-bold rounded-lg transition whitespace-nowrap">
                     Riwayat Edit
                 </button>
                 <button type="button" @click="submitAction('draft')"
-                        class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition whitespace-nowrap">
+                        class="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold rounded-lg transition whitespace-nowrap">
                     Simpan Draft
                 </button>
                 <button type="button" @click="submitAction('draft_and_exit')"
-                        class="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold rounded-xl transition whitespace-nowrap">
+                        class="px-2.5 py-1 bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold rounded-lg transition whitespace-nowrap">
                     Simpan &amp; Selesai Edit
                 </button>
                 @if($document && $document->isFinalCompleted())
                     <a href="{{ route('hpp.pdf.download', $document->id) }}"
-                       class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold rounded-xl transition whitespace-nowrap">
+                       class="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-[11px] font-bold rounded-lg transition whitespace-nowrap">
                         Download PDF
                     </a>
+                @elseif(!$document || !$document->isCancelled())
+                    <button type="button" @click="downloadDraftPdf()"
+                            class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold rounded-lg transition whitespace-nowrap">
+                        Download PDF (Draft)
+                    </button>
                 @endif
                 <button type="button" @click="openSubmitConfirm()"
-                        class="px-3.5 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white text-xs font-bold rounded-xl shadow-sm transition whitespace-nowrap">
+                        class="px-3 py-1 bg-[#007c36] hover:bg-[#00632b] text-white text-[11px] font-bold rounded-lg shadow-sm transition whitespace-nowrap">
                     Ajukan Tanda Tangan &rarr;
                 </button>
             </div>
@@ -401,12 +413,28 @@
                                     </div>
                                     <span class="text-slate-500 font-semibold ml-1">QTY:</span>
                                     <input type="text" inputmode="decimal"
-                                           :value="formatEditableNumber(form.quantity)"
+                                           :value="formatInputNum($el, form.quantity)"
                                            @input="handleFormattedPriceInput(form, 'quantity', $event.target.value, $event)"
+                                           @blur="clearRawDraft($el, form.quantity)"
                                            placeholder="0"
                                            class="w-24 border-b border-dashed border-slate-300 text-right font-mono font-bold bg-transparent focus:outline-none focus:border-[#007c36]">
-                                    <input type="text" list="unitSuggestions" x-model="form.unit" @input="syncHeaderUnitId()" placeholder="sak"
-                                           class="w-16 border-b border-dashed border-slate-300 text-center font-bold bg-transparent focus:outline-none focus:border-[#007c36]">
+                                    <input type="text" list="headerUnitSuggestions" x-model="form.unit" @input="syncHeaderUnitId()" placeholder="sak"
+                                           class="w-16 border-b border-dashed border-slate-300 text-center font-bold uppercase bg-transparent focus:outline-none focus:border-[#007c36]">
+                                    <datalist id="headerUnitSuggestions">
+                                        <template x-for="uCode in itemUnitOptions(form.hpp_item_id, form.item_name)" :key="'hu_' + uCode">
+                                            <option :value="uCode"></option>
+                                        </template>
+                                    </datalist>
+                                    <template x-if="itemRegisteredUnits(form.hpp_item_id, form.item_name).length > 1">
+                                        <div class="flex items-center gap-1 ml-1">
+                                            <template x-for="uCode in itemRegisteredUnits(form.hpp_item_id, form.item_name)" :key="'hup_' + uCode">
+                                                <button type="button" @click="form.unit = uCode; syncHeaderUnitId()"
+                                                        :class="String(form.unit || '').toUpperCase() === uCode ? 'bg-[#007c36] text-white border-[#007c36]' : 'bg-slate-100 text-slate-600 border-slate-200'"
+                                                        class="px-1.5 py-0.5 border rounded text-[9px] font-bold leading-none"
+                                                        x-text="uCode"></button>
+                                            </template>
+                                        </div>
+                                    </template>
                                     @if(auth()->user()->canManageHppMasters())
                                         <button type="button" @click="showUnitModal = true" title="Tambah Master Satuan"
                                                 class="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded text-[10px] font-bold">+Sat</button>
@@ -496,27 +524,43 @@
                                 <td class="border border-slate-700 p-1">
                                     <div class="flex items-center justify-end gap-0.5">
                                         <input type="text" inputmode="decimal"
-                                               :value="formatEditableNumber(row.price)"
+                                               :value="formatInputNum($el, row.price)"
                                                @input="handleFormattedPriceInput(row, 'price', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, row.price)"
                                                placeholder="0"
                                                class="w-24 bg-transparent border-b border-dashed border-slate-300 text-right font-mono font-semibold focus:outline-none">
                                         <span class="text-slate-400">/</span>
-                                        <input type="text" list="unitSuggestions" x-model="row.price_unit" placeholder="ctn"
-                                               class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center uppercase text-[10px] focus:outline-none">
+                                        <input type="text" :list="'logPriceUnits_' + idx" x-model="row.price_unit"
+                                               @input="row._unitTouched = true"
+                                               placeholder="sak"
+                                               class="w-11 bg-transparent border-b border-dashed border-slate-300 text-center uppercase text-[10px] focus:outline-none">
+                                        <datalist :id="'logPriceUnits_' + idx">
+                                            <template x-for="uCode in itemUnitOptions(row.hpp_item_id, row.item_name)" :key="'lpu_' + idx + '_' + uCode">
+                                                <option :value="uCode"></option>
+                                            </template>
+                                        </datalist>
                                         <span class="text-slate-400">&times;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="row.qty_factor" title="Faktor Pengali"
-                                               class="w-9 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatInputNum($el, row.qty_factor)"
+                                               @input="handleFormattedPriceInput(row, 'qty_factor', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, row.qty_factor)"
+                                               title="Faktor Pengali"
+                                               class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
                                         <span class="text-slate-400">&divide;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="row.conversion_quantity" title="Konversi ke Satuan HPP 1"
-                                               class="w-9 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatInputNum($el, row.conversion_quantity)"
+                                               @input="handleFormattedPriceInput(row, 'conversion_quantity', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, row.conversion_quantity)"
+                                               title="Konversi ke Satuan HPP 1"
+                                               class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
                                     </div>
                                 </td>
                                 <td class="border border-slate-700 p-1 text-right">
                                     <div class="flex items-center justify-end gap-1">
                                         <span class="font-mono font-bold text-slate-900" x-text="formatNum(logisticsRowTotal(row))"></span>
                                         <span class="text-slate-400">/</span>
-                                        <input type="text" list="unitSuggestions" x-model="row.hpp1_unit" placeholder="sak"
-                                               class="w-10 bg-emerald-50/60 border-b border-dashed border-emerald-400 text-center uppercase font-bold text-emerald-950 text-[10px] focus:outline-none">
+                                        <input type="text" :list="'logPriceUnits_' + idx" x-model="row.hpp1_unit" placeholder="sak"
+                                               class="w-11 bg-emerald-50/60 border-b border-dashed border-emerald-400 text-center uppercase font-bold text-emerald-950 text-[10px] focus:outline-none">
                                     </div>
                                 </td>
                                 <td class="border border-slate-700 p-1">
@@ -565,20 +609,24 @@
                                         <div class="flex items-center gap-1 text-[10px]">
                                             <span class="text-slate-600 font-semibold">+Jasa:</span>
                                             <input type="text" inputmode="decimal"
-                                                   :value="formatEditableNumber(cond.extra_fee)"
+                                                   :value="formatInputNum($el, cond.extra_fee)"
                                                    @input="handleFormattedPriceInput(cond, 'extra_fee', $event.target.value, $event)"
+                                                   @blur="clearRawDraft($el, cond.extra_fee)"
                                                    placeholder="0"
                                                    class="w-20 bg-white border border-slate-300 rounded px-1 py-0.5 text-right font-mono">
                                             <span class="text-slate-500 font-bold">&divide;</span>
-                                            <input type="number" step="any" min="0.0001" x-model.number="cond.unit_divisor"
-                                                   class="w-12 bg-white border border-slate-300 rounded px-1 py-0.5 text-center font-mono">
+                                            <input type="text" inputmode="decimal"
+                                                   :value="formatInputNum($el, cond.unit_divisor)"
+                                                   @input="handleFormattedPriceInput(cond, 'unit_divisor', $event.target.value, $event)"
+                                                   @blur="clearRawDraft($el, cond.unit_divisor)"
+                                                   class="w-14 bg-white border border-slate-300 rounded px-1 py-0.5 text-center font-mono">
                                             <input type="text" list="unitSuggestions" x-model="cond.unit_label"
                                                    class="w-11 bg-white border border-slate-300 rounded px-1 py-0.5 text-center uppercase font-bold">
                                         </div>
                                     </div>
                                 </td>
                                 <td class="border border-slate-700 px-2 py-1 text-right font-mono font-bold text-emerald-950"
-                                    x-text="formatNum(Math.ceil(Number(conditionPerUnit(cond).toFixed(6))))"></td>
+                                    x-text="formatNum(roundUpValue(conditionPerUnit(cond)))"></td>
                                 <td colspan="2" class="border border-slate-700 p-1">
                                     <input type="text" list="shippingConditionSuggestions" x-model="cond.name"
                                            placeholder="Nama kondisi pengiriman..."
@@ -654,27 +702,49 @@
                                 <td class="border border-slate-700 p-1">
                                     <div class="flex items-center justify-end gap-0.5">
                                         <input type="text" inputmode="decimal"
-                                               :value="formatEditableNumber(mat.price)"
+                                               :value="formatInputNum($el, mat.price)"
                                                @input="handleFormattedPriceInput(mat, 'price', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, mat.price)"
                                                placeholder="0"
                                                class="w-24 bg-transparent border-b border-dashed border-slate-300 text-right font-mono font-bold focus:outline-none">
                                         <span class="text-slate-400">/</span>
-                                        <input type="text" list="unitSuggestions" x-model="mat.unit" placeholder="sak"
-                                               class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center uppercase text-[10px] focus:outline-none">
+                                        <input type="text" :list="'matUnits_' + mIdx" x-model="mat.unit" placeholder="sak"
+                                               class="w-11 bg-transparent border-b border-dashed border-slate-300 text-center uppercase text-[10px] focus:outline-none">
+                                        <datalist :id="'matUnits_' + mIdx">
+                                            <template x-for="uCode in itemUnitOptions(mat.hpp_item_id, mat.item_name)" :key="'mu_' + mIdx + '_' + uCode">
+                                                <option :value="uCode"></option>
+                                            </template>
+                                        </datalist>
                                         <span class="text-slate-400">&times;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_factor"
-                                               class="w-9 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatInputNum($el, mat.conversion_factor)"
+                                               @input="handleFormattedPriceInput(mat, 'conversion_factor', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, mat.conversion_factor)"
+                                               class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
                                         <span class="text-slate-400">&divide;</span>
-                                        <input type="number" step="any" min="0.0001" x-model.number="mat.conversion_quantity"
-                                               class="w-9 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatInputNum($el, mat.conversion_quantity)"
+                                               @input="handleFormattedPriceInput(mat, 'conversion_quantity', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, mat.conversion_quantity)"
+                                               class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center font-mono text-[10px] focus:outline-none">
                                     </div>
+                                    <template x-if="itemRegisteredUnits(mat.hpp_item_id, mat.item_name).length > 1">
+                                        <div class="flex flex-wrap justify-end gap-1 mt-1">
+                                            <template x-for="uCode in itemRegisteredUnits(mat.hpp_item_id, mat.item_name)" :key="'mup_' + mIdx + '_' + uCode">
+                                                <button type="button" @click="mat.unit = uCode"
+                                                        :class="String(mat.unit || '').toUpperCase() === uCode ? 'bg-slate-800 text-white border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'"
+                                                        class="px-1 py-0.2 border rounded text-[8.5px] font-bold leading-none"
+                                                        x-text="uCode"></button>
+                                            </template>
+                                        </div>
+                                    </template>
                                 </td>
                                 <td class="border border-slate-700 p-1 text-right">
                                     <div class="flex items-center justify-end gap-1">
                                         <span class="font-mono font-bold text-slate-900" x-text="formatNum(materialHpp1Price(mat))"></span>
                                         <span class="text-slate-400">/</span>
-                                        <input type="text" list="unitSuggestions" x-model="mat.hpp1_unit" placeholder="sak"
-                                               class="w-10 bg-emerald-50/60 border-b border-dashed border-emerald-400 text-center uppercase font-bold text-emerald-950 text-[10px] focus:outline-none">
+                                        <input type="text" :list="'matUnits_' + mIdx" x-model="mat.hpp1_unit" placeholder="sak"
+                                               class="w-11 bg-emerald-50/60 border-b border-dashed border-emerald-400 text-center uppercase font-bold text-emerald-950 text-[10px] focus:outline-none">
                                     </div>
                                 </td>
                                 <td class="border border-slate-700 p-1">
@@ -703,15 +773,14 @@
             <div class="bg-slate-50 border border-slate-300 rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
                 <div class="flex flex-wrap items-center gap-2.5">
                     <span class="font-black text-slate-900">Alternatif Kondisi Pengiriman</span>
-                    <div class="flex items-center gap-1">
-                        <span class="text-slate-600">Biaya Tambahan Semen (%):</span>
-                        <input type="number" step="0.01" min="0" max="100" x-model.number="form.material_additional_cost_percent"
-                               class="w-14 bg-white border border-slate-300 rounded px-1.5 py-0.5 text-center font-mono font-bold">
-                    </div>
-                    <div class="flex items-center gap-1">
-                        <span class="text-slate-600">Biaya Tambahan Logistik (%):</span>
-                        <input type="number" step="0.01" min="0" max="100" x-model.number="form.logistics_additional_cost_percent"
-                               class="w-14 bg-white border border-slate-300 rounded px-1.5 py-0.5 text-center font-mono font-bold">
+                    <div class="flex items-center gap-1" title="Berlaku untuk Barang + Logistik">
+                        <span class="text-slate-600">Biaya Tambahan (%):</span>
+                        <input type="text" inputmode="decimal"
+                               :value="formatInputNum($el, form.additional_cost_percent)"
+                               @input="handleFormattedPriceInput(form, 'additional_cost_percent', $event.target.value, $event); syncUnifiedAdditionalCostPercent()"
+                               @blur="clearRawDraft($el, form.additional_cost_percent)"
+                               placeholder="0"
+                               class="w-16 bg-white border border-slate-300 rounded px-1.5 py-0.5 text-center font-mono font-bold">
                     </div>
                     <div class="flex items-center gap-1">
                         <span class="text-slate-600">Label:</span>
@@ -722,6 +791,18 @@
                         <span class="text-slate-600">Pajak:</span>
                         <input type="text" x-model="form.tax_note"
                                class="w-32 bg-white border border-slate-300 rounded px-1.5 py-0.5 font-semibold">
+                    </div>
+                    <div class="flex items-center gap-1">
+                        <span class="text-slate-600">Round Up:</span>
+                        <select x-model.number="form.roundup_digits"
+                                class="bg-white border border-slate-300 rounded px-1.5 py-0.5 font-bold text-slate-900">
+                            <option value="0">Satuan (0 desimal)</option>
+                            <option value="1">1 Desimal (0,1)</option>
+                            <option value="2">2 Desimal (0,01)</option>
+                            <option value="-1">Puluhan (10)</option>
+                            <option value="-2">Ratusan (100)</option>
+                            <option value="-3">Ribuan (1.000)</option>
+                        </select>
                     </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -740,74 +821,131 @@
                 <template x-for="(alt, aIdx) in form.alternatives" :key="aIdx">
                     <table class="w-full border border-slate-900 border-collapse text-[10.5px]">
                         <tr class="bg-[#f3f4f6] font-bold">
-                            <td class="border border-slate-800 px-2 py-1 w-[18%]">HPP 1 (#<span x-text="aIdx + 1"></span>)</td>
-                            <td class="border border-slate-800 p-1 w-[20%]">
-                                <select x-model.number="alt.material_option_number" @change="syncAltMaterial(alt)"
+                            <td class="border border-slate-800 px-2 py-1 w-[20%]">
+                                <div class="flex items-center justify-between gap-1">
+                                    <span>HPP 1 (#<span x-text="aIdx + 1"></span>)</span>
+                                    <button type="button" @click="toggleAltManualMode(alt)"
+                                            :style="alt.is_manual_composition ? 'background-color: #0284c7; color: #ffffff;' : 'background-color: #e2e8f0; color: #334155;'"
+                                            class="px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap"
+                                            title="Aktifkan/matikan input harga manual / komposisi campuran">
+                                        <span x-text="alt.is_manual_composition ? 'Manual/Campuran' : 'Auto'"></span>
+                                    </button>
+                                </div>
+                            </td>
+                            <td class="border border-slate-800 p-1 w-[24%]">
+                                <select x-model="alt.material_option_number" @change="syncAltMaterial(alt)"
                                         class="w-full bg-white border border-slate-300 rounded px-1.5 py-0.5 font-semibold">
-                                    <option value="">-- Pilih Material --</option>
+                                    <option value="">-- Pilih Item / Input Manual --</option>
                                     <template x-for="m in form.material_items" :key="m.option_number">
                                         <option :value="m.option_number" x-text="'Op.' + m.option_number + ' - ' + (m.item_name || 'Material')"></option>
                                     </template>
                                 </select>
                             </td>
-                            <td class="border border-slate-800 bg-[#e9d5ff] p-1 w-[36%]">
-                                <select x-model="alt.condition_code_key" @change="syncAltCondition(alt)"
-                                        class="w-full bg-transparent border-0 font-bold text-purple-950 text-center focus:outline-none">
-                                    <option value="">-- Pilih Kondisi Pengiriman --</option>
-                                    <template x-for="c in form.shipping_conditions" :key="c.code_key">
-                                        <option :value="c.code_key" x-text="c.name"></option>
-                                    </template>
-                                </select>
-                            </td>
-                            <td class="border border-slate-800 bg-[#86efac] p-1 w-[26%]">
-                                <div class="flex items-center justify-between gap-1">
-                                    <input type="text" x-model="alt.so_destination" placeholder="SO Tujuan / Rekomendasi"
-                                           class="flex-1 bg-transparent border-0 text-center font-bold text-emerald-950 placeholder-emerald-800/60 focus:outline-none">
-                                    <label class="inline-flex items-center gap-1 text-[9.5px] font-semibold cursor-pointer whitespace-nowrap" title="Tampilkan sebagai Rekomendasi Final di PDF">
-                                        <input type="checkbox" x-model="alt.is_selected_for_final" class="rounded text-[#007c36]">
-                                        <span>PDF</span>
-                                    </label>
-                                    <button type="button" @click="removeAlternative(aIdx)" class="text-rose-700 font-bold px-1">&times;</button>
+                            <td class="border border-slate-800 p-0 w-[56%]">
+                                <div class="flex flex-wrap sm:flex-nowrap items-stretch w-full">
+                                    <div class="bg-[#e9d5ff] p-1 flex-1 min-w-[160px] border-r border-slate-800">
+                                        <select x-model="alt.condition_code_key" @change="syncAltCondition(alt)"
+                                                class="w-full bg-transparent border-0 font-bold text-purple-950 text-center focus:outline-none">
+                                            <option value="">-- Pilih Kondisi Pengiriman --</option>
+                                            <template x-for="c in form.shipping_conditions" :key="c.code_key">
+                                                <option :value="c.code_key" x-text="c.name"></option>
+                                            </template>
+                                        </select>
+                                    </div>
+                                    <div class="bg-[#86efac] p-1 flex-1 min-w-[170px] flex items-center justify-between gap-1">
+                                        <div class="flex-1 flex items-center gap-1 min-w-0">
+                                            <select :value="isKnownSoDestination(alt.so_destination) ? alt.so_destination : '__custom__'"
+                                                    @change="onSelectAltSoDestination(alt, $event.target.value)"
+                                                    class="bg-white/75 border border-emerald-500/50 rounded px-1 py-0.5 text-[10px] font-bold text-emerald-950 max-w-[130px] truncate">
+                                                <option value="">-- Pilih SO Tujuan --</option>
+                                                <template x-for="so in distinctSoDestinations()" :key="'so_' + aIdx + '_' + so">
+                                                    <option :value="so" x-text="so"></option>
+                                                </template>
+                                                <option value="__custom__">Ketik Manual...</option>
+                                            </select>
+                                            <input type="text" x-model="alt.so_destination"
+                                                   placeholder="SO Tujuan..."
+                                                   class="flex-1 min-w-[70px] bg-white/60 border-b border-dashed border-emerald-700/50 px-1 py-0.5 text-[10px] font-bold text-emerald-950 placeholder-emerald-900/50 focus:outline-none">
+                                        </div>
+                                        <label class="inline-flex items-center gap-0.5 text-[9.5px] font-semibold cursor-pointer whitespace-nowrap" title="Sorot Biru / Rekomendasi Marketing di PDF">
+                                            <input type="checkbox" x-model="alt.is_selected_for_final" class="rounded text-[#007c36]">
+                                            <span>Biru</span>
+                                        </label>
+                                        <button type="button" @click="removeAlternative(aIdx)" class="text-rose-700 font-bold px-1">&times;</button>
+                                    </div>
                                 </div>
                             </td>
                         </tr>
                         <tr :class="alt.is_selected_for_final ? 'bg-[#bae6fd]' : 'bg-[#fef08a]'">
-                            <td class="border border-slate-800 px-2 py-1">: <span x-text="alt.material_name || '-'"></span></td>
-                            <td class="border border-slate-800 px-2 py-1 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></td>
-                            <td rowspan="3" class="border border-slate-800 px-2.5 py-1.5 align-middle space-y-1 bg-white/60">
+                            <td class="border border-slate-800 px-2 py-1">
+                                <template x-if="alt.is_manual_composition || !alt.material_option_number">
+                                    <input type="text" x-model="alt.material_name" placeholder="Nama barang / komposisi..."
+                                           class="w-full bg-white/80 border-b border-dashed border-slate-400 px-1 py-0.5 font-semibold focus:outline-none">
+                                </template>
+                                <template x-if="!alt.is_manual_composition && alt.material_option_number">
+                                    <span>: <span x-text="alt.material_name || '-'"></span></span>
+                                </template>
+                            </td>
+                            <td class="border border-slate-800 px-2 py-1 text-right font-mono">
+                                <template x-if="alt.is_manual_composition || !alt.material_option_number">
+                                    <div class="flex items-center justify-end gap-1">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatInputNum($el, alt.material_unit_price)"
+                                               @input="handleFormattedPriceInput(alt, 'material_unit_price', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, alt.material_unit_price)"
+                                               placeholder="0"
+                                               class="w-24 bg-white/85 border-b border-dashed border-slate-500 px-1 py-0.5 text-right font-mono font-semibold focus:outline-none">
+                                        <span>/<span x-text="altUnit(alt)"></span></span>
+                                    </div>
+                                </template>
+                                <template x-if="!alt.is_manual_composition && alt.material_option_number">
+                                    <span x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></span>
+                                </template>
+                            </td>
+                            <td rowspan="3" :class="alt.is_selected_for_final ? 'bg-[#e0f2fe]' : 'bg-[#fef9c3]'" class="border border-slate-800 px-3 py-2 align-middle space-y-1.5">
                                 <div>Subtotal HPP 1: <strong class="font-mono" x-text="formatRp(altSubtotal(alt))"></strong></div>
-                                <div class="flex flex-wrap items-center gap-1 text-[10px]">
-                                    <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' Semen (%):'"></span>
-                                    <input type="number" step="0.01" min="0" x-model.number="alt.material_additional_cost_percent" :placeholder="form.material_additional_cost_percent"
-                                           class="w-12 bg-white border border-slate-300 rounded px-1 py-0 text-center font-mono">
-                                    <strong class="font-mono" x-text="formatRp(altMaterialAdditionalAmount(alt))"></strong>
+                                <div class="flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-800">
+                                    <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (' + formatNum(altEffectivePercent(alt)) + '%):'"></span>
+                                    <strong class="font-mono text-slate-950" x-text="formatRp(altAdditionalAmount(alt))"></strong>
+                                    <span class="text-[9.5px] text-slate-500 italic">(Barang + Logistik)</span>
                                 </div>
-                                <div class="flex flex-wrap items-center gap-1 text-[10px]">
-                                    <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' Logistik (%):'"></span>
-                                    <input type="number" step="0.01" min="0" x-model.number="alt.logistics_additional_cost_percent" :placeholder="form.logistics_additional_cost_percent"
-                                           class="w-12 bg-white border border-slate-300 rounded px-1 py-0 text-center font-mono">
-                                    <strong class="font-mono" x-text="formatRp(altLogisticsAdditionalAmount(alt))"></strong>
-                                </div>
-                                <div class="text-[10px] text-slate-600">
-                                    Total Biaya Tambahan: <strong class="font-mono text-slate-900" x-text="formatRp(altAdditionalAmount(alt))"></strong>
-                                </div>
-                                <input type="text" x-model="alt.marketing_note" placeholder="Catatan marketing / alternatif..."
+                                <input type="text" x-model="alt.marketing_note" placeholder="Catatan marketing / komposisi campuran..."
                                        class="w-full bg-white/80 border-b border-dashed border-slate-400 px-1 py-0.5 text-[10px] focus:outline-none">
                             </td>
-                            <td rowspan="3" class="border border-slate-800 px-2 py-1.5 text-center align-middle"
-                                :class="alt.is_selected_for_final ? 'bg-[#e0f2fe]' : 'bg-[#fef9c3]'">
-                                <div class="text-[9.5px] text-slate-600 font-semibold">TOTAL HPP1 (Round Up)</div>
-                                <div class="text-sm font-black font-mono text-[#064e3b]" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
-                                <div class="text-[9.5px] font-bold text-slate-800" x-text="form.tax_note"></div>
+                        </tr>
+                        <tr :class="alt.is_selected_for_final ? 'bg-[#bae6fd]' : 'bg-[#fef08a]'">
+                            <td class="border border-slate-800 px-2 py-1">
+                                <template x-if="alt.is_manual_composition || !alt.condition_code_key">
+                                    <input type="text" x-model="alt.shipping_condition_name" placeholder="Biaya Logistik / Kondisi..."
+                                           class="w-full bg-white/80 border-b border-dashed border-slate-400 px-1 py-0.5 focus:outline-none">
+                                </template>
+                                <template x-if="!alt.is_manual_composition && alt.condition_code_key">
+                                    <span>Biaya Logistik</span>
+                                </template>
+                            </td>
+                            <td class="border border-slate-800 px-2 py-1 text-right font-mono">
+                                <template x-if="alt.is_manual_composition || !alt.condition_code_key">
+                                    <div class="flex items-center justify-end gap-1">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatInputNum($el, alt.logistics_unit_price)"
+                                               @input="handleFormattedPriceInput(alt, 'logistics_unit_price', $event.target.value, $event)"
+                                               @blur="clearRawDraft($el, alt.logistics_unit_price)"
+                                               placeholder="0"
+                                               class="w-24 bg-white/85 border-b border-dashed border-slate-500 px-1 py-0.5 text-right font-mono font-semibold focus:outline-none">
+                                        <span>/<span x-text="altUnit(alt)"></span></span>
+                                    </div>
+                                </template>
+                                <template x-if="!alt.is_manual_composition && alt.condition_code_key">
+                                    <span x-text="formatNum(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></span>
+                                </template>
                             </td>
                         </tr>
                         <tr :class="alt.is_selected_for_final ? 'bg-[#bae6fd]' : 'bg-[#fef08a]'">
-                            <td class="border border-slate-800 px-2 py-1">Biaya Logistik</td>
-                            <td class="border border-slate-800 px-2 py-1 text-right font-mono" x-text="formatNum(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></td>
-                        </tr>
-                        <tr :class="alt.is_selected_for_final ? 'bg-[#bae6fd]' : 'bg-[#fef08a]'">
-                            <td class="border border-slate-800 px-2 py-1 font-bold">TOTAL HPP1</td>
-                            <td class="border border-slate-800 px-2 py-1 text-right font-mono font-bold" x-text="formatNum(altFinalTotal(alt)) + ' /' + altUnit(alt)"></td>
+                            <td class="border border-slate-800 px-2 py-1.5 font-black text-[11.5px] text-slate-900">TOTAL HPP1</td>
+                            <td class="border border-slate-800 px-2 py-1.5 text-right">
+                                <div class="text-sm sm:text-base font-black font-mono text-[#064e3b]" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
+                                <div class="text-[9px] font-bold text-slate-700" x-text="form.tax_note"></div>
+                            </td>
                         </tr>
                     </table>
                 </template>
@@ -823,15 +961,47 @@
                                     class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold rounded text-[10px]">
                                 + Tambah Note
                             </button>
+                            <div class="text-[9.5px] text-slate-500 mt-1.5 leading-snug">
+                                Blok teks di note lalu klik <strong>B / I / U / Stabilo</strong>.
+                            </div>
                         </td>
-                        <td class="border border-slate-900 p-2 w-[80%] align-top space-y-1">
-                            <template x-for="(noteText, nIdx) in form.document_notes" :key="nIdx">
-                                <div class="flex items-center gap-1.5">
-                                    <span class="font-bold text-slate-600">*</span>
-                                    <input type="text" x-model="form.document_notes[nIdx]" placeholder="Ketik ketentuan / catatan..."
-                                           class="flex-1 bg-transparent border-0 border-b border-dashed border-slate-300 py-0.5 focus:outline-none focus:border-[#007c36]">
-                                    <button type="button" @click="form.document_notes.splice(nIdx, 1)" x-show="form.document_notes.length > 1"
-                                            class="text-rose-600 font-bold px-1">&times;</button>
+                        <td class="border border-slate-900 p-2 w-[80%] align-top space-y-2">
+                            <template x-for="(noteText, nIdx) in form.document_notes" :key="'note_' + nIdx">
+                                <div class="border border-slate-200 rounded-lg p-1.5 bg-slate-50/60 space-y-1">
+                                    <div class="flex flex-wrap items-center justify-between gap-1 pb-1 border-b border-slate-200">
+                                        <div class="flex flex-wrap items-center gap-1">
+                                            <button type="button" @mousedown.prevent="applyNoteFormat($event, 'bold')" title="Tebal (Bold)"
+                                                    class="px-1.5 py-0.5 bg-white hover:bg-slate-200 border border-slate-300 rounded font-black text-[10px]">B</button>
+                                            <button type="button" @mousedown.prevent="applyNoteFormat($event, 'italic')" title="Miring (Italic)"
+                                                    class="px-1.5 py-0.5 bg-white hover:bg-slate-200 border border-slate-300 rounded italic font-serif font-bold text-[10px]">I</button>
+                                            <button type="button" @mousedown.prevent="applyNoteFormat($event, 'underline')" title="Garis Bawah"
+                                                    class="px-1.5 py-0.5 bg-white hover:bg-slate-200 border border-slate-300 rounded underline font-bold text-[10px]">U</button>
+                                            <span class="text-slate-300 mx-0.5">|</span>
+                                            <span class="text-[9.5px] font-semibold text-slate-500">Stabilo:</span>
+                                            <button type="button" @mousedown.prevent="applyNoteHighlight($event, '#fef08a')" title="Stabilo Kuning"
+                                                    class="w-4 h-4 rounded border border-amber-400 bg-[#fef08a]"></button>
+                                            <button type="button" @mousedown.prevent="applyNoteHighlight($event, '#bbf7d0')" title="Stabilo Hijau"
+                                                    class="w-4 h-4 rounded border border-emerald-400 bg-[#bbf7d0]"></button>
+                                            <button type="button" @mousedown.prevent="applyNoteHighlight($event, '#bae6fd')" title="Stabilo Biru"
+                                                    class="w-4 h-4 rounded border border-sky-400 bg-[#bae6fd]"></button>
+                                            <button type="button" @mousedown.prevent="applyNoteHighlight($event, '#fecdd3')" title="Stabilo Pink"
+                                                    class="w-4 h-4 rounded border border-rose-400 bg-[#fecdd3]"></button>
+                                            <button type="button" @mousedown.prevent="applyNoteHighlight($event, 'transparent')" title="Hapus Stabilo"
+                                                    class="px-1.5 py-0.5 bg-white hover:bg-slate-200 border border-slate-300 rounded text-[9px] text-slate-600">No Stabilo</button>
+                                            <button type="button" @mousedown.prevent="applyNoteFormat($event, 'removeFormat')" title="Bersihkan Format"
+                                                    class="px-1.5 py-0.5 bg-white hover:bg-slate-200 border border-slate-300 rounded text-[9px] text-slate-600">Reset</button>
+                                        </div>
+                                        <button type="button" @click="form.document_notes.splice(nIdx, 1)" x-show="form.document_notes.length > 1"
+                                                class="text-rose-600 font-bold px-1.5 text-xs">&times;</button>
+                                    </div>
+                                    <div class="flex items-start gap-1.5">
+                                        <span class="font-bold text-slate-600 pt-0.5">*</span>
+                                        <div contenteditable="true"
+                                             data-note-editor
+                                             x-init="$el.innerHTML = form.document_notes[nIdx] || ''"
+                                             @input="form.document_notes[nIdx] = $el.innerHTML"
+                                             class="flex-1 min-h-[24px] bg-white border border-slate-200 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[#007c36] text-[11px] leading-relaxed"></div>
+                                    </div>
                                 </div>
                             </template>
                         </td>
@@ -1028,8 +1198,19 @@
                     <input type="text" x-model="newItem.category" placeholder="Material / Logistik / dll" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
                 </div>
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1">Satuan Standar</label>
+                    <label class="block font-bold text-slate-700 mb-1">Satuan Standar (Default)</label>
                     <input type="text" list="unitSuggestions" x-model="newItem.standard_unit" placeholder="SAK / TON / CTN" class="w-full px-3 py-2 border border-slate-300 rounded-xl uppercase">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Satuan Tambahan Item (Bisa Pilih Beberapa)</label>
+                    <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1 border border-slate-200 rounded-xl bg-slate-50">
+                        <template x-for="u in masterUnits" :key="'nmu_' + u.id">
+                            <label class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] cursor-pointer">
+                                <input type="checkbox" :value="u.id" x-model="newItem.unit_ids" class="rounded text-[#007c36]">
+                                <span class="font-mono font-bold" x-text="u.code"></span>
+                            </label>
+                        </template>
+                    </div>
                 </div>
                 <div x-show="itemModalError" x-text="itemModalError" class="text-rose-600 font-semibold"></div>
             </div>
@@ -1100,10 +1281,11 @@ function hppStructuredForm() {
         showHeaderItemDropdown: false,
         showItemModal: false,
         itemModalError: '',
-        newItem: { name: '', code: '', category: '', standard_unit: 'SAK' },
+        newItem: { name: '', code: '', category: '', standard_unit: 'SAK', unit_ids: [] },
         showUnitModal: false,
         unitModalError: '',
         newUnit: { code: '', name: '' },
+        rawInputDrafts: new WeakMap(),
         storageKey: 'hpp1_form_{{ $isEdit ? "doc_" . $document->id . "_rev_" . $revision->id : "new" }}',
         offlineSyncKey: 'hpp1_offline_pending_{{ $isEdit ? "doc_" . $document->id : "new" }}',
 
@@ -1334,24 +1516,72 @@ function hppStructuredForm() {
             this.form.hpp_unit_id = found ? found.id : '';
         },
 
+        itemRegisteredUnits(itemId, itemName) {
+            const nameLower = String(itemName || '').trim().toLowerCase();
+            const found = this.masterItems.find(i =>
+                (itemId && String(i.id) === String(itemId))
+                || (nameLower !== '' && String(i.name || '').trim().toLowerCase() === nameLower)
+            );
+            if (!found) return [];
+            const codes = Array.isArray(found.unit_codes) ? [...found.unit_codes] : [];
+            if (found.standard_unit && !codes.includes(String(found.standard_unit).toUpperCase())) {
+                codes.unshift(String(found.standard_unit).toUpperCase());
+            }
+            return codes;
+        },
+
+        itemUnitOptions(itemId, itemName) {
+            const registered = this.itemRegisteredUnits(itemId, itemName);
+            const all = [...registered];
+            this.masterUnits.forEach(u => {
+                const c = String(u.code || '').toUpperCase().trim();
+                if (c && !all.includes(c)) all.push(c);
+            });
+            return all;
+        },
+
+        inferUnitFromText(text) {
+            const match = String(text || '').match(/\(([A-Za-z0-9]{1,12})\)\s*$/);
+            if (!match) return '';
+            const candidate = match[1].toUpperCase();
+            const exists = this.masterUnits.some(u => String(u.code || '').toUpperCase() === candidate);
+            return exists ? candidate : candidate;
+        },
+
         matchLogisticsMasterItem(row) {
             const q = String(row.item_name || '').trim().toLowerCase();
             const found = this.masterItems.find(i => String(i.name).toLowerCase() === q);
             row.hpp_item_id = found ? found.id : '';
+            const inferredUnit = (found && found.standard_unit) ? String(found.standard_unit).toUpperCase() : this.inferUnitFromText(row.item_name);
+            if (inferredUnit && !row._unitTouched) {
+                row.price_unit = inferredUnit;
+            }
+            if ((!row.hpp1_unit || row.hpp1_unit === '') && (this.form.unit || inferredUnit)) {
+                row.hpp1_unit = this.form.unit || inferredUnit;
+            }
         },
 
         matchMaterialMasterItem(mat) {
             const q = String(mat.item_name || '').trim().toLowerCase();
             const found = this.masterItems.find(i => String(i.name).toLowerCase() === q);
             mat.hpp_item_id = found ? found.id : '';
-            if (found && found.standard_unit && !mat.hpp1_unit) {
-                mat.hpp1_unit = found.standard_unit;
+            const inferredUnit = (found && found.standard_unit) ? String(found.standard_unit).toUpperCase() : this.inferUnitFromText(mat.item_name);
+            if (inferredUnit) {
+                if (!mat.unit) mat.unit = inferredUnit;
+                if (!mat.hpp1_unit) mat.hpp1_unit = inferredUnit;
             }
         },
 
         openQuickItemModal() {
             this.itemModalError = '';
-            this.newItem = { name: this.form.item_name || '', code: '', category: '', standard_unit: this.form.unit || 'SAK' };
+            const defaultUnitObj = this.masterUnits.find(u => String(u.code).toUpperCase() === String(this.form.unit || 'SAK').toUpperCase());
+            this.newItem = {
+                name: this.form.item_name || '',
+                code: '',
+                category: '',
+                standard_unit: this.form.unit || 'SAK',
+                unit_ids: defaultUnitObj ? [defaultUnitObj.id] : [],
+            };
             this.showItemModal = true;
         },
 
@@ -1483,10 +1713,11 @@ function hppStructuredForm() {
                 offer_month: '',
                 offer_date: '',
                 price: 0,
-                price_unit: 'CTN',
+                price_unit: this.form.unit || 'SAK',
+                _unitTouched: false,
                 qty_factor: 1,
                 conversion_quantity: 1,
-                hpp1_unit: this.form.unit || 'sak',
+                hpp1_unit: this.form.unit || 'SAK',
                 price_condition: '',
                 tax_inclusion: '',
                 additional_note: '',
@@ -1625,11 +1856,14 @@ function hppStructuredForm() {
                         material_price_condition: mat.price_condition || '',
                         shipping_condition_name: cond.name,
                         so_destination: mat.so_destination || '',
+                        material_unit_price: this.materialHpp1Price(mat),
+                        logistics_unit_price: this.conditionPerUnit(cond),
                         additional_cost_percent: null,
                         material_additional_cost_percent: null,
                         logistics_additional_cost_percent: null,
                         marketing_note: '',
                         is_selected_for_final: true,
+                        is_manual_composition: false,
                     });
                 });
             });
@@ -1637,21 +1871,57 @@ function hppStructuredForm() {
         },
 
         addManualAlternative() {
-            const firstMat = this.form.material_items[0] || null;
-            const firstCond = this.form.shipping_conditions[0] || null;
             this.form.alternatives.push({
-                material_option_number: firstMat ? Number(firstMat.option_number) : '',
-                condition_code_key: firstCond ? firstCond.code_key : '',
-                material_name: firstMat ? firstMat.item_name : '',
-                material_price_condition: firstMat ? firstMat.price_condition : '',
-                shipping_condition_name: firstCond ? firstCond.name : '',
-                so_destination: firstMat ? (firstMat.so_destination || '') : '',
+                material_option_number: '',
+                condition_code_key: '',
+                material_name: '',
+                material_price_condition: '',
+                shipping_condition_name: '',
+                so_destination: '',
+                material_unit_price: 0,
+                logistics_unit_price: 0,
                 additional_cost_percent: null,
                 material_additional_cost_percent: null,
                 logistics_additional_cost_percent: null,
                 marketing_note: '',
                 is_selected_for_final: true,
+                is_manual_composition: true,
             });
+        },
+
+        toggleAltManualMode(alt) {
+            alt.is_manual_composition = !alt.is_manual_composition;
+            if (alt.is_manual_composition) {
+                alt.material_unit_price = this.altMaterialPrice(alt);
+                alt.logistics_unit_price = this.altLogisticsPrice(alt);
+            } else {
+                this.syncAltMaterial(alt);
+                this.syncAltCondition(alt);
+            }
+        },
+
+        distinctSoDestinations() {
+            const list = [];
+            this.form.material_items.forEach(m => {
+                const so = String(m.so_destination || '').trim();
+                if (so !== '' && !list.includes(so)) {
+                    list.push(so);
+                }
+            });
+            return list;
+        },
+
+        isKnownSoDestination(val) {
+            const v = String(val || '').trim();
+            if (v === '') return true;
+            return this.distinctSoDestinations().includes(v);
+        },
+
+        onSelectAltSoDestination(alt, selectedVal) {
+            if (selectedVal === '__custom__') {
+                return;
+            }
+            alt.so_destination = selectedVal;
         },
 
         removeAlternative(idx) {
@@ -1660,24 +1930,36 @@ function hppStructuredForm() {
         },
 
         syncAltMaterial(alt) {
+            if (!alt.material_option_number) {
+                alt.is_manual_composition = true;
+                return;
+            }
             const mat = this.form.material_items.find(m => Number(m.option_number) === Number(alt.material_option_number));
             if (mat) {
                 alt.material_name = mat.item_name;
                 alt.material_price_condition = mat.price_condition || '';
+                alt.material_unit_price = this.materialHpp1Price(mat);
                 if (!alt.so_destination) alt.so_destination = mat.so_destination || '';
             }
         },
 
         syncAltCondition(alt) {
+            if (!alt.condition_code_key) {
+                return;
+            }
             const cond = this.form.shipping_conditions.find(c => c.code_key === alt.condition_code_key);
             if (cond) {
                 alt.shipping_condition_name = cond.name;
+                alt.logistics_unit_price = this.conditionPerUnit(cond);
             }
         },
 
         altMaterialPrice(alt) {
+            if (alt.is_manual_composition || !alt.material_option_number) {
+                return Math.max(0, Number(alt.material_unit_price) || 0);
+            }
             const mat = this.form.material_items.find(m => Number(m.option_number) === Number(alt.material_option_number));
-            return mat ? this.materialHpp1Price(mat) : 0;
+            return mat ? this.materialHpp1Price(mat) : Math.max(0, Number(alt.material_unit_price) || 0);
         },
 
         altUnit(alt) {
@@ -1686,39 +1968,50 @@ function hppStructuredForm() {
         },
 
         altLogisticsPrice(alt) {
+            if (alt.is_manual_composition || !alt.condition_code_key) {
+                return Math.max(0, Number(alt.logistics_unit_price) || 0);
+            }
             const cond = this.form.shipping_conditions.find(c => c.code_key === alt.condition_code_key);
-            return cond ? this.conditionPerUnit(cond) : 0;
+            return cond ? this.conditionPerUnit(cond) : Math.max(0, Number(alt.logistics_unit_price) || 0);
         },
 
         altSubtotal(alt) {
             return this.altMaterialPrice(alt) + this.altLogisticsPrice(alt);
         },
 
-        altPercent(alt) {
-            if (alt.additional_cost_percent !== null && alt.additional_cost_percent !== '' && alt.additional_cost_percent !== undefined) {
+        syncUnifiedAdditionalCostPercent() {
+            const pct = Math.max(0, Number(this.form.additional_cost_percent) || 0);
+            this.form.material_additional_cost_percent = null;
+            this.form.logistics_additional_cost_percent = null;
+            this.form.alternatives.forEach(a => {
+                a.additional_cost_percent = null;
+                a.material_additional_cost_percent = null;
+                a.logistics_additional_cost_percent = null;
+            });
+            return pct;
+        },
+
+        altEffectivePercent(alt) {
+            const headerPct = Math.max(0, Number(this.form.additional_cost_percent) || 0);
+            if (headerPct > 0 || (this.form.material_additional_cost_percent === null && this.form.logistics_additional_cost_percent === null)) {
+                return headerPct;
+            }
+            if (alt && alt.additional_cost_percent !== null && alt.additional_cost_percent !== '' && alt.additional_cost_percent !== undefined) {
                 return Math.max(0, Number(alt.additional_cost_percent) || 0);
             }
-            return Math.max(0, Number(this.form.additional_cost_percent) || 0);
+            return headerPct;
+        },
+
+        altPercent(alt) {
+            return this.altEffectivePercent(alt);
         },
 
         altMaterialPercent(alt) {
-            if (alt.material_additional_cost_percent !== null && alt.material_additional_cost_percent !== '' && alt.material_additional_cost_percent !== undefined) {
-                return Math.max(0, Number(alt.material_additional_cost_percent) || 0);
-            }
-            if (this.form.material_additional_cost_percent !== null && this.form.material_additional_cost_percent !== '' && this.form.material_additional_cost_percent !== undefined) {
-                return Math.max(0, Number(this.form.material_additional_cost_percent) || 0);
-            }
-            return this.altPercent(alt);
+            return this.altEffectivePercent(alt);
         },
 
         altLogisticsPercent(alt) {
-            if (alt.logistics_additional_cost_percent !== null && alt.logistics_additional_cost_percent !== '' && alt.logistics_additional_cost_percent !== undefined) {
-                return Math.max(0, Number(alt.logistics_additional_cost_percent) || 0);
-            }
-            if (this.form.logistics_additional_cost_percent !== null && this.form.logistics_additional_cost_percent !== '' && this.form.logistics_additional_cost_percent !== undefined) {
-                return Math.max(0, Number(this.form.logistics_additional_cost_percent) || 0);
-            }
-            return this.altPercent(alt);
+            return this.altEffectivePercent(alt);
         },
 
         altMaterialAdditionalAmount(alt) {
@@ -1730,12 +2023,24 @@ function hppStructuredForm() {
         },
 
         altAdditionalAmount(alt) {
-            return this.altMaterialAdditionalAmount(alt) + this.altLogisticsAdditionalAmount(alt);
+            return this.altSubtotal(alt) * (this.altEffectivePercent(alt) / 100);
+        },
+
+        roundUpValue(val) {
+            const d = Math.max(-4, Math.min(4, Number(this.form.roundup_digits) || 0));
+            const num = Number(val) || 0;
+            if (d === 0) {
+                return Math.ceil(Number(num.toFixed(6)));
+            }
+            const factor = Math.pow(10, d);
+            const scaled = Number((num * factor).toFixed(6));
+            const ceiled = Math.ceil(scaled) / factor;
+            return d < 0 ? Math.round(ceiled) : Number(ceiled.toFixed(d));
         },
 
         altFinalTotal(alt) {
             const raw = this.altSubtotal(alt) + this.altAdditionalAmount(alt);
-            return Math.ceil(Number(raw.toFixed(6)));
+            return this.roundUpValue(raw);
         },
 
         signersInGroup(groupKey) {
@@ -1795,11 +2100,25 @@ function hppStructuredForm() {
             }
         },
 
-        formatEditableNumber(val) {
+        formatEditableNumber(val, maxDec = 4) {
             if (val === null || val === undefined || val === '') return '';
             const num = Number(val);
             if (!Number.isFinite(num)) return '';
-            return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 }).format(num);
+            return new Intl.NumberFormat('id-ID', { maximumFractionDigits: maxDec }).format(num);
+        },
+
+        formatInputNum(el, val, maxDec = 4) {
+            if (el && document.activeElement === el && this.rawInputDrafts && this.rawInputDrafts.has(el)) {
+                return this.rawInputDrafts.get(el);
+            }
+            return this.formatEditableNumber(val, maxDec);
+        },
+
+        clearRawDraft(el, val, maxDec = 4) {
+            if (el && this.rawInputDrafts) {
+                this.rawInputDrafts.delete(el);
+                el.value = this.formatEditableNumber(val, maxDec);
+            }
         },
 
         handleFormattedPriceInput(targetObj, fieldName, rawInput, event) {
@@ -1814,18 +2133,66 @@ function hppStructuredForm() {
 
             const intFormatted = intPart === '' ? '' : intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
             const display = hasComma ? ((intFormatted || '0') + ',' + decPart) : intFormatted;
-            if (event && event.target && event.target.value !== display) {
-                event.target.value = display;
+            if (event && event.target) {
+                if (this.rawInputDrafts) {
+                    this.rawInputDrafts.set(event.target, display);
+                }
+                if (event.target.value !== display) {
+                    event.target.value = display;
+                }
             }
         },
 
         formatNum(num) {
             const val = Number(num) || 0;
-            return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(val);
+            const minMax = Math.max(2, Math.min(4, Number(this.form.roundup_digits) || 0));
+            return new Intl.NumberFormat('id-ID', { maximumFractionDigits: minMax }).format(val);
         },
 
         formatRp(num) {
             return 'Rp ' + this.formatNum(num);
+        },
+
+        applyNoteFormat(event, command) {
+            const card = event.target.closest('div.border');
+            const editor = card ? card.querySelector('[data-note-editor]') : null;
+            if (!editor) return;
+            editor.focus();
+            document.execCommand(command, false, null);
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+        },
+
+        applyNoteHighlight(event, color) {
+            const card = event.target.closest('div.border');
+            const editor = card ? card.querySelector('[data-note-editor]') : null;
+            if (!editor) return;
+            editor.focus();
+            if (!document.execCommand('hiliteColor', false, color)) {
+                document.execCommand('backColor', false, color);
+            }
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+        },
+
+        downloadDraftPdf() {
+            this.prepareSubmit();
+            const f = document.createElement('form');
+            f.method = 'POST';
+            f.action = '{{ route('hpp.live-pdf') }}';
+            f.target = '_blank';
+            const addField = (k, v) => {
+                const inp = document.createElement('input');
+                inp.type = 'hidden';
+                inp.name = k;
+                inp.value = v;
+                f.appendChild(inp);
+            };
+            addField('_token', '{{ csrf_token() }}');
+            addField('payload_json', this.serializedPayload);
+            addField('preview_document_number', this.previewDocNumber());
+            addField('preview_revision_number', '{{ $isEdit ? (int) $revision->revision_number : 0 }}');
+            document.body.appendChild(f);
+            f.submit();
+            f.remove();
         },
 
         openSubmitConfirm() {

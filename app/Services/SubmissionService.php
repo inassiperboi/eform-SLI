@@ -801,7 +801,11 @@ class SubmissionService
     public function deleteDocument(FormSubmission $submission, User $user): bool
     {
         if (!$submission->canBeDeletedBy($user)) {
-            throw new Exception("DOKUMEN TERKUNCI: Pengajuan yang telah mendapatkan minimal satu persetujuan tidak dapat dihapus oleh siapapun sesuai kebijakan kepatuhan SLI.");
+            $isFbap = strtoupper((string) ($submission->formType?->code ?? '')) === 'FBAP';
+            $message = $isFbap
+                ? 'DOKUMEN TERKUNCI: Anda tidak memiliki hak akses hapus dokumen atau tahapan persetujuan saat ini tidak mengizinkan penghapusan.'
+                : 'DOKUMEN TERKUNCI: Pengajuan yang telah mendapatkan minimal satu persetujuan tidak dapat dihapus oleh siapapun sesuai kebijakan kepatuhan SLI.';
+            throw new Exception($message);
         }
 
         return DB::transaction(function () use ($submission, $user) {

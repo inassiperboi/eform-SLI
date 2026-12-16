@@ -51,6 +51,18 @@
                 </button>
             </div>
             <div class="sm:col-span-12">
+                <label class="block font-bold text-slate-700 mb-1.5">Satuan Tersedia untuk Item Ini (Bisa Pilih Beberapa Satuan)</label>
+                <div class="flex flex-wrap gap-2">
+                    @foreach($units as $u)
+                        <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 cursor-pointer">
+                            <input type="checkbox" name="unit_ids[]" value="{{ $u->id }}" class="rounded border-slate-300 text-[#007c36]">
+                            <span class="font-mono font-bold text-slate-800">{{ $u->code }}</span>
+                            <span class="text-slate-500">({{ $u->name }})</span>
+                        </label>
+                    @endforeach
+                </div>
+            </div>
+            <div class="sm:col-span-12">
                 <input type="text" name="description" value="{{ old('description') }}" placeholder="Deskripsi singkat barang (opsional)..."
                        class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-slate-50">
             </div>
@@ -91,15 +103,33 @@
                                 @endif
                             </td>
                             <td class="px-4 py-3 text-slate-700">{{ $item->category }}</td>
-                            <td class="px-4 py-3 font-mono font-bold text-[#007c36]">{{ $item->standard_unit }}</td>
+                            <td class="px-4 py-3">
+                                <div class="font-mono font-bold text-[#007c36]">{{ $item->standard_unit }} <span class="text-[9px] font-normal text-slate-400">(Default)</span></div>
+                                @php
+                                    $extraUnitCodes = $item->units->pluck('code')->map(fn ($c) => strtoupper((string) $c))->reject(fn ($c) => $c === strtoupper((string) $item->standard_unit))->values();
+                                @endphp
+                                @if($extraUnitCodes->isNotEmpty())
+                                    <div class="flex flex-wrap gap-1 mt-1">
+                                        @foreach($extraUnitCodes as $eCode)
+                                            <span class="px-1.5 py-0.2 rounded bg-slate-100 border border-slate-200 text-[9px] font-mono font-bold text-slate-700">{{ $eCode }}</span>
+                                        @endforeach
+                                    </div>
+                                @endif
+                            </td>
                             <td class="px-4 py-3">
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {{ $item->is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500' }}">
                                     {{ $item->is_active ? 'Aktif' : 'Nonaktif' }}
                                 </span>
                             </td>
                             <td class="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                                @php
+                                    $editUnitIds = $item->units->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+                                    if ($item->default_unit_id && !in_array((int) $item->default_unit_id, $editUnitIds, true)) {
+                                        $editUnitIds[] = (int) $item->default_unit_id;
+                                    }
+                                @endphp
                                 <button type="button"
-                                        @click="editingItem = {{ json_encode(['id' => $item->id, 'code' => $item->code, 'name' => $item->name, 'category' => $item->category, 'description' => $item->description, 'default_unit_id' => $item->default_unit_id, 'standard_unit' => $item->standard_unit]) }}"
+                                        @click="editingItem = {{ json_encode(['id' => $item->id, 'code' => $item->code, 'name' => $item->name, 'category' => $item->category, 'description' => $item->description, 'default_unit_id' => $item->default_unit_id, 'standard_unit' => $item->standard_unit, 'unit_ids' => $editUnitIds]) }}"
                                         class="text-blue-600 hover:underline font-bold">Edit</button>
                                 <form method="POST" action="{{ route('hpp.master.items.toggle', $item->id) }}" class="inline">
                                     @csrf
@@ -141,12 +171,26 @@
                     <input type="text" name="name" required x-model="editingItem.name" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
                 </div>
                 <div class="col-span-2">
-                    <label class="block font-bold text-slate-700 mb-1">Satuan Standar</label>
+                    <label class="block font-bold text-slate-700 mb-1">Satuan Standar (Default)</label>
                     <select name="default_unit_id" x-model="editingItem.default_unit_id" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
                         @foreach($units as $u)
                             <option value="{{ $u->id }}">{{ $u->code }} &mdash; {{ $u->name }}</option>
                         @endforeach
                     </select>
+                </div>
+                <div class="col-span-2">
+                    <label class="block font-bold text-slate-700 mb-1.5">Satuan Tersedia (Bisa Pilih Beberapa Satuan)</label>
+                    <div class="flex flex-wrap gap-2">
+                        @foreach($units as $u)
+                            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 cursor-pointer">
+                                <input type="checkbox" name="unit_ids[]" value="{{ $u->id }}"
+                                       :checked="(editingItem?.unit_ids || []).map(Number).includes({{ (int) $u->id }})"
+                                       class="rounded border-slate-300 text-[#007c36]">
+                                <span class="font-mono font-bold text-slate-800">{{ $u->code }}</span>
+                                <span class="text-slate-500">({{ $u->name }})</span>
+                            </label>
+                        @endforeach
+                    </div>
                 </div>
                 <div class="col-span-2">
                     <label class="block font-bold text-slate-700 mb-1">Deskripsi</label>
