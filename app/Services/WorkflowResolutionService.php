@@ -200,21 +200,47 @@ class WorkflowResolutionService
             }
         }
 
-        // 3. Menyetujui BOD (Final Approval)
-        $bod = $this->findBodApprover($submitter);
-        if (!$bod) {
+        // 3. Menyetujui BOD (masuk ke seluruh BOD sekaligus, cukup 1 BOD ACC)
+        $bodApprovers = $this->findAllBodApprovers($submitter);
+        if ($bodApprovers->isEmpty()) {
+            $fallbackBod = $this->findBodApprover($submitter);
+            if ($fallbackBod) {
+                $bodApprovers = collect([$fallbackBod]);
+            }
+        }
+
+        if ($bodApprovers->isEmpty()) {
             throw new Exception("Pejabat berwenang untuk tahapan 'Menyetujui BOD (Final Approval)' belum ditentukan atau tidak aktif dalam sistem.");
         }
 
-        $alreadyBodIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $bod->id);
-        if (!$alreadyBodIncluded) {
+        foreach ($bodApprovers as $bod) {
+            $alreadyBodIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $bod->id);
+            if ($alreadyBodIncluded) {
+                continue;
+            }
+
             $steps[] = $this->formatFprdStep(
                 $order++,
-                'Menyetujui BOD (Final Approval)',
+                'Menyetujui BOD',
                 $bod,
                 $bod->position?->name ?? 'Direksi',
                 $bod->division?->name ?? 'Direksi & Dewan Komisaris'
             );
+        }
+
+        // 4. Final Approval HR (Human Capital Manager) setelah BOD menyetujui
+        $hcm = $this->findHumanCapitalManager();
+        if ($hcm && (int) $hcm->id !== (int) $submitter->id) {
+            $alreadyHcmIncluded = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $hcm->id);
+            if (!$alreadyHcmIncluded) {
+                $steps[] = $this->formatFprdStep(
+                    $order++,
+                    'Final Approval Human Capital Manager',
+                    $hcm,
+                    $hcm->position?->name ?? 'Human Capital Manager',
+                    $hcm->division?->name ?? 'Divisi Human Capital & Umum'
+                );
+            }
         }
 
         return $steps;
@@ -639,6 +665,36 @@ class WorkflowResolutionService
         }
 
         return $this->findHumanCapitalManager();
+    }
+
+    /**
+     * Find all active Board of Directors (BOD) approvers (Antoni David, Wiwien Indarto, Endang Hartanti, etc.).
+     *
+     * @return \Illuminate\Support\Collection<int, User>
+     */
+    public function findAllBodApprovers(?User $excludeUser = null): \Illuminate\Support\Collection
+    {
+        $query = User::with(['position', 'division'])
+            ->where('is_active', true);
+
+        if ($excludeUser) {
+            $query->where('id', '!=', $excludeUser->id);
+        }
+
+        $priorityOrder = [
+            'antonidavid' => 1,
+            'wiwienindarto' => 2,
+            'lieyin' => 3,
+        ];
+
+        return $query->get()
+            ->filter(fn (User $candidate): bool => $candidate->isBod())
+            ->sortBy(function (User $candidate) use ($priorityOrder): string {
+                $rank = $priorityOrder[strtolower((string) $candidate->username)] ?? 99;
+
+                return sprintf('%02d-%s', $rank, strtolower((string) $candidate->name));
+            })
+            ->values();
     }
 
     /**

@@ -74,30 +74,28 @@ class SubmissionController extends Controller
 
     /**
      * Dedicated Berita Acara Penyimpangan (FBAP) menu for all employees.
-     * Each employee sees submitted FBAP documents from their own division (plus their own drafts),
-     * while Admin and BOD can view across divisions.
+     * Regular employees see submitted FBAP documents from their own division (plus their own drafts).
+     * HR, BOD, and Admin see all FBAP documents across divisions grouped into Division/Department folders.
      */
     public function deviations(Request $request): View
     {
         $user = Auth::user()->loadMissing('division');
         $status = $request->query('status');
-        $search = $request->query('search');
-        $divisionId = $request->query('division_id');
+        $search = trim((string) $request->query('search', ''));
+        $rawDivisionId = $request->query('division_id');
+        $selectedDivisionId = ($rawDivisionId !== null && $rawDivisionId !== '') ? (string) $rawDivisionId : null;
         $fbapForm = FormType::where('code', 'FBAP')->first();
+        $canViewAllDivisions = $user->isAdmin() || $user->isBod() || $user->isHr();
 
-        $query = FormSubmission::with(['formType', 'currentApproval', 'user.division', 'representedEmployee'])
+        $query = FormSubmission::with(['formType', 'currentApproval', 'user.division', 'user.department', 'representedEmployee'])
             ->whereHas('formType', fn ($ft) => $ft->where('code', 'FBAP'));
 
-        if ($user->isAdmin() || $user->isBod()) {
+        if ($canViewAllDivisions) {
             $query->where(function ($q) use ($user): void {
                 $q->where('status', '!=', FormSubmission::STATUS_DRAFT)
                     ->orWhere('user_id', $user->id)
                     ->orWhere('created_by_user_id', $user->id);
             });
-
-            if (!empty($divisionId)) {
-                $query->whereHas('user', fn ($uq) => $uq->where('division_id', (int) $divisionId));
-            }
         } else {
             $query->where(function ($q) use ($user): void {
                 $q->where('user_id', $user->id)
@@ -129,7 +127,7 @@ class SubmissionController extends Controller
             $query->where('status', FormSubmission::STATUS_VOID);
         }
 
-        if ($search) {
+        if ($search !== '') {
             $query->where(function ($q) use ($search): void {
                 $q->where('document_number', 'like', "%{$search}%")
                     ->orWhere('title', 'like', "%{$search}%")
@@ -137,18 +135,63 @@ class SubmissionController extends Controller
             });
         }
 
+        $divisionFolders = collect();
+        if ($canViewAllDivisions) {
+            $allForFolders = (clone $query)
+                ->with(['user.division', 'user.department'])
+                ->get(['id', 'status', 'user_id']);
+
+            $divisionFolders = $allForFolders
+                ->groupBy(fn (FormSubmission $sub): string => $sub->user?->division_id ? (string) $sub->user->division_id : 'unassigned')
+                ->map(function ($items, string $key): array {
+                    $firstDiv = $items->first()?->user?->division;
+                    $departments = $items
+                        ->map(fn (FormSubmission $s): ?string => $s->user?->department?->name)
+                        ->filter()
+                        ->unique()
+                        ->sort()
+                        ->values()
+                        ->implode(', ');
+
+                    $waitingCount = $items->whereIn('status', [
+                        FormSubmission::STATUS_SUBMITTED,
+                        FormSubmission::STATUS_WAITING_APPROVAL,
+                        FormSubmission::STATUS_IN_REVIEW,
+                    ])->count();
+
+                    return [
+                        'division_id' => $key,
+                        'code' => $firstDiv?->code ?? 'UMUM',
+                        'name' => $firstDiv?->name ?? 'Divisi Belum Diatur',
+                        'departments' => $departments,
+                        'count' => $items->count(),
+                        'waiting_count' => $waitingCount,
+                    ];
+                })
+                ->sortBy(fn (array $f): string => ($f['division_id'] === 'unassigned' ? 'zzz' : 'aaa') . $f['name'])
+                ->values();
+
+            if ($selectedDivisionId !== null) {
+                if ($selectedDivisionId === 'unassigned') {
+                    $query->whereHas('user', fn ($uq) => $uq->whereNull('division_id'));
+                } else {
+                    $query->whereHas('user', fn ($uq) => $uq->where('division_id', (int) $selectedDivisionId));
+                }
+            }
+        }
+
         $submissions = $query->latest()->paginate(12)->withQueryString();
-        $divisions = ($user->isAdmin() || $user->isBod())
-            ? Division::where('is_active', true)->orderBy('name')->get()
-            : collect();
+        $showTable = !$canViewAllDivisions || $selectedDivisionId !== null || $search !== '' || !empty($status);
 
         return view('submissions.deviations', compact(
             'submissions',
             'fbapForm',
             'status',
             'search',
-            'divisions',
-            'divisionId',
+            'divisionFolders',
+            'selectedDivisionId',
+            'canViewAllDivisions',
+            'showTable',
             'user'
         ));
     }
@@ -623,7 +666,7 @@ class SubmissionController extends Controller
         }
 
         if (strtoupper((string) ($submission->formType?->code ?? '')) === 'FBAP' && $submission->status !== FormSubmission::STATUS_DRAFT) {
-            if ($user->isBod()) {
+            if ($user->isBod() || $user->isHr()) {
                 return true;
             }
 

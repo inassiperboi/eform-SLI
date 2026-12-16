@@ -88,6 +88,15 @@ class FormApproval extends Model
                             $sub->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
                                 ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
                         });
+                })->orWhere(function (Builder $fbapParallelBod): void {
+                    $fbapParallelBod->where('status', self::STATUS_IN_REVIEW)
+                        ->where('step_name', 'like', '%BOD%')
+                        ->whereHas('submission', function (Builder $sub): void {
+                            $sub->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
+                                ->whereHas('formType', function (Builder $ft): void {
+                                    $ft->where('code', 'FBAP');
+                                });
+                        });
                 })->orWhere(function (Builder $fbapGm): void {
                     $fbapGm->where('step_order', 2)
                         ->where('status', self::STATUS_PENDING)
@@ -111,6 +120,34 @@ class FormApproval extends Model
                         });
                 });
             });
+    }
+
+    /**
+     * Return the active parallel BOD approval step assigned to the given user on FBAP when the submission
+     * has reached the BOD stage, or null if not applicable.
+     */
+    public static function canUserActOnFbapBodStage(FormSubmission $submission, User $user): ?self
+    {
+        $submission->loadMissing(['formType', 'approvals']);
+
+        if (strtoupper((string) ($submission->formType?->code ?? '')) !== 'FBAP') {
+            return null;
+        }
+
+        if (!in_array($submission->status, [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW], true)) {
+            return null;
+        }
+
+        $currentStep = $submission->approvals->firstWhere('step_order', (int) $submission->current_step_order);
+        if (!$currentStep || !str_contains(strtolower((string) $currentStep->step_name), 'bod')) {
+            return null;
+        }
+
+        return $submission->approvals->first(function (self $appr) use ($user): bool {
+            return (int) $appr->user_id === (int) $user->id
+                && $appr->status === self::STATUS_IN_REVIEW
+                && str_contains(strtolower((string) $appr->step_name), 'bod');
+        });
     }
 
     /**

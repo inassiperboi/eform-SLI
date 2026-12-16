@@ -104,7 +104,7 @@
                             </span>
                         </td>
                         <td class="py-3 px-4 whitespace-nowrap">
-                            @if($sub->canDownloadPdf())
+                            @if($sub->canSendToHc())
                                 @if($sub->hcConfirmation)
                                     <button type="button" disabled
                                             class="inline-flex items-center px-3 py-1.5 bg-slate-100 text-slate-500 border border-slate-200 font-bold rounded-lg text-[11px] cursor-not-allowed opacity-80">

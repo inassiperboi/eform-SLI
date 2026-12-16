@@ -222,9 +222,27 @@ class FormSubmission extends Model
         return in_array($this->status, [self::STATUS_APPROVED, self::STATUS_COMPLETED]);
     }
 
+    /**
+     * Determine whether a submission can be confirmed/sent to Human Capital (HC).
+     * FBAP (Berita Acara Penyimpangan) never uses Send-to-HC, and incomplete/void/rejected documents cannot be sent.
+     */
+    public function canSendToHc(): bool
+    {
+        $this->loadMissing('formType');
+        if (strtoupper((string) ($this->formType?->code ?? '')) === 'FBAP') {
+            return false;
+        }
+
+        return $this->isFullyApproved();
+    }
+
     public function canDownloadPdf(?User $user = null): bool
     {
         if ($this->isFullyApproved()) {
+            return true;
+        }
+
+        if (strtoupper((string) ($this->formType?->code ?? '')) === 'FBAP') {
             return true;
         }
 

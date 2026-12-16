@@ -53,18 +53,18 @@
                 </a>
             @endif
 
-            <!-- PDF Download Button (Fully approved OR HR who already approved) -->
+            <!-- PDF Download Button (Fully approved, HR who already approved, OR FBAP with DRAFT watermark) -->
             @if($submission->canDownloadPdf(auth()->user()))
                 <a href="{{ route('submissions.pdf', $submission->id) }}" 
-                   class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition flex items-center space-x-1.5">
+                   class="px-4 py-2 {{ $submission->isFullyApproved() ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-900' }} rounded-xl text-xs font-bold shadow-md transition flex items-center space-x-1.5">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                    <span>Unduh PDF Resmi</span>
+                    <span>{{ $submission->isFullyApproved() ? 'Unduh PDF Resmi' : 'Download PDF (Draft)' }}</span>
                 </a>
                 <a href="{{ route('submissions.pdf-stream', $submission->id) }}" target="_blank"
                    class="px-3 py-2 bg-[#f7f5ef] hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition">
                     Preview PDF
                 </a>
-                @if($submission->isFullyApproved() && !$submission->hcConfirmation && ((int) $submission->user_id === (int) auth()->id() || (int) $submission->created_by_user_id === (int) auth()->id() || auth()->user()->isHr() || auth()->user()->isAdmin()))
+                @if($submission->canSendToHc() && !$submission->hcConfirmation && ((int) $submission->user_id === (int) auth()->id() || (int) $submission->created_by_user_id === (int) auth()->id() || auth()->user()->isHr() || auth()->user()->isAdmin()))
                     <button type="button" @click="hcModalOpen = true"
                             class="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold rounded-xl text-xs shadow-xs transition flex items-center space-x-1.5">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
@@ -181,8 +181,8 @@
         </div>
     </div>
 
-    <!-- Section: Konfirmasi Dokumen ke HC -->
-    @if($submission->canDownloadPdf())
+    <!-- Section: Konfirmasi Dokumen ke HC (Hanya untuk dokumen non-FBAP yang sudah selesai penuh) -->
+    @if($submission->canSendToHc())
         @php
             $hcConf = $submission->hcConfirmation;
             $attCount = $submission->attachments->count();
@@ -855,6 +855,7 @@
         </div>
     </div>
 
+    @if($submission->canSendToHc())
     <!-- Modal: Kirim Konfirmasi ke HC -->
     <div x-show="hcModalOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
         <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
@@ -918,6 +919,7 @@
             </div>
         </div>
     </div>
+    @endif
 
     @if(session('fprd_submitted_notice') && strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD')
     <!-- MODAL: FPRD Submit Reminder Popup -->

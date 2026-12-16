@@ -30,11 +30,16 @@ class HcDocumentConfirmationController extends Controller
             abort(403, 'Anda tidak memiliki hak untuk mengonfirmasikan dokumen ini.');
         }
 
-        // Must be fully approved
-        if (!$submission->canDownloadPdf()) {
+        // Must be completed & eligible for Send-to-HC (FBAP & non-completed/void documents cannot be sent to HC)
+        $submission->loadMissing('formType');
+        if (!$submission->canSendToHc()) {
+            $errMsg = strtoupper((string) ($submission->formType?->code ?? '')) === 'FBAP'
+                ? 'Dokumen Berita Acara Penyimpangan (BAP) tidak menggunakan fitur kirim konfirmasi ke HC.'
+                : 'Dokumen belum selesai disetujui secara keseluruhan oleh para pejabat verifier.';
+
             return redirect()
                 ->route('submissions.show', $submission->id)
-                ->with('error', 'Dokumen belum selesai disetujui secara keseluruhan oleh para pejabat verifier.');
+                ->with('error', $errMsg);
         }
 
         $validated = $request->validate([

@@ -219,15 +219,28 @@ class NewFormsFprdFbapFprTest extends TestCase
             'cc_pic' => 'P. Yosi, P. Firman, B. Nicole, B. Sherly, B. Hetty',
         ], null, 'Berita Acara Penyimpangan Wika Serpan');
 
-        // Must route ONLY Mengetahui Atasan (GM Bisnis) -> Menyetujui BOD (Endang), WITHOUT adding HCM
+        $bodAntoni = User::where('username', 'antonidavid')->firstOrFail();
+        $bodWiwien = User::where('username', 'wiwienindarto')->firstOrFail();
+
+        // Must route Mengetahui Atasan (GM Bisnis) -> ALL active BODs (Antoni David, Wiwien Indarto, Endang Hartanti) -> HR Manager (Imelda)
         $approvals = $submission->approvals()->orderBy('step_order')->get();
-        $this->assertCount(2, $approvals);
+        $this->assertCount(5, $approvals);
         $this->assertEquals($this->gmBisnis->id, $approvals[0]->user_id);
-        $this->assertEquals($this->bodEndang->id, $approvals[1]->user_id);
+        $this->assertEquals([
+            $bodAntoni->id,
+            $bodWiwien->id,
+            $this->bodEndang->id,
+            $this->hcm->id,
+        ], $approvals->slice(1)->pluck('user_id')->values()->all());
 
         $approvalService = app(ApprovalService::class);
         $approvalService->approve($submission->fresh(), $this->gmBisnis, 'Mengetahui.');
         $approvalService->approve($submission->fresh(), $this->bodEndang, 'Disetujui BOD.');
+
+        // After BOD approves, waits for HR final approval
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_IN_REVIEW, $submission->status);
+        $approvalService->approve($submission->fresh(), $this->hcm, 'Mengetahui HR.');
 
         $submission->refresh();
         $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
@@ -240,12 +253,13 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertStringContainsString('Antoni David', $html);
         $this->assertStringContainsString('Wiwien Indarto', $html);
         $this->assertStringContainsString('Endang Hartanti', $html);
+        $this->assertStringContainsString($this->hcm->name, $html);
         $this->assertStringContainsString('[VERIFIKASI VALID]', $html);
 
         $pdfBytes = Pdf::loadHTML($html)->output();
         $this->assertNotEmpty($pdfBytes);
 
-        // Staff (non-Manager, non-GM) submits FBAP -> Manager -> GM -> BOD
+        // Staff (non-Manager, non-GM) submits FBAP -> Manager -> GM -> All 3 BODs -> HR Manager
         $staffFbap = $submissionService->submit($this->employee, $fbap, [
             'tanggal_berita_acara' => '16/12/2026',
             'penyimpangan_berupa' => 'Pengajuan deviasi pengiriman oleh staf',
@@ -257,7 +271,10 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertEquals([
             $this->rahendra->id,
             $this->gmBisnis->id,
+            $bodAntoni->id,
+            $bodWiwien->id,
             $this->bodEndang->id,
+            $this->hcm->id,
         ], $staffFbap->approvals()->orderBy('step_order')->pluck('user_id')->all());
 
         $staffFbapHtml = app(PdfService::class)->renderHtml($staffFbap);
@@ -278,7 +295,10 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertEquals([
             $logistikMgr->id,
             $this->gmBisnis->id,
+            $bodAntoni->id,
+            $bodWiwien->id,
             $this->bodEndang->id,
+            $this->hcm->id,
         ], $logistikFbap->approvals()->orderBy('step_order')->pluck('user_id')->all());
 
         $logistikFbapHtml = app(PdfService::class)->renderHtml($logistikFbap);
@@ -1035,10 +1055,16 @@ class NewFormsFprdFbapFprTest extends TestCase
             'solusi' => 'Koordinasi Manager',
         ], null, 'FBAP Pakai Manager Standby');
 
+        $bodAntoni = User::where('username', 'antonidavid')->firstOrFail();
+        $bodWiwien = User::where('username', 'wiwienindarto')->firstOrFail();
+
         $this->assertEquals([
             $yanuar->id,
             $this->gmBisnis->id,
+            $bodAntoni->id,
+            $bodWiwien->id,
             $this->bodEndang->id,
+            $this->hcm->id,
         ], $fbapSub->approvals()->orderBy('step_order')->pluck('user_id')->all());
     }
 
@@ -1417,5 +1443,409 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->actingAs($fatStaff2)
             ->get(route('submissions.pdf-stream', $busSubmitted->id))
             ->assertStatus(403);
+
+        // HR sees ALL FBAP across divisions grouped into Division/Department folders
+        $busDiv = \App\Models\Division::where('code', 'DIV-BUS')->firstOrFail();
+        $hrDiv = \App\Models\Division::where('code', 'DIV-HC')->firstOrFail();
+        $hrStaff = User::create([
+            'employee_id' => 'HC-STAFF-01',
+            'name' => 'Staf HR Uji',
+            'username' => 'staf.hr.uji',
+            'email' => 'hrstaff.uji@sli.test',
+            'password' => 'password123',
+            'division_id' => $hrDiv->id,
+            'position_id' => $this->employee->position_id,
+            'has_hc_access' => true,
+            'is_active' => true,
+        ]);
+        $hrStaff->assignRole('Employee');
+
+        $this->actingAs($hrStaff)
+            ->get(route('submissions.deviations'))
+            ->assertOk()
+            ->assertSee('Folder Divisi / Departemen BA Penyimpangan (2 Divisi)')
+            ->assertSee($busDiv->name)
+            ->assertSee($fatDiv->name)
+            ->assertDontSee($busSubmitted->document_number)
+            ->assertDontSee($fatSubmitted->document_number);
+
+        $this->actingAs($hrStaff)
+            ->get(route('submissions.deviations', ['division_id' => $fatDiv->id]))
+            ->assertOk()
+            ->assertSee('Isi Folder: ' . $fatDiv->name)
+            ->assertSee($fatSubmitted->document_number)
+            ->assertDontSee($busSubmitted->document_number);
+
+        $this->actingAs($hrStaff)
+            ->get(route('submissions.show', $busSubmitted->id))
+            ->assertOk()
+            ->assertSee($busSubmitted->document_number);
+
+        $this->actingAs($this->hcm)
+            ->get(route('submissions.deviations', ['division_id' => $busDiv->id]))
+            ->assertOk()
+            ->assertSee($busSubmitted->document_number)
+            ->assertDontSee($fatSubmitted->document_number);
+    }
+
+    public function test_fbap_allows_pdf_download_before_approval_with_draft_watermark_and_routes_to_all_bods(): void
+    {
+        $fbap = FormType::where('code', 'FBAP')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+        $bodAntoni = User::where('username', 'antonidavid')->firstOrFail();
+        $bodWiwien = User::where('username', 'wiwienindarto')->firstOrFail();
+
+        $submission = $submissionService->submit($this->employee, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Deviasi uji download PDF draft',
+            'penyimpangan_karena' => 'Masih menunggu approval BOD',
+            'seharusnya_sop' => 'Menunggu ACC final',
+            'solusi' => 'Unduh draft terlebih dahulu dengan watermark DRAFT',
+        ], null, 'FBAP Uji PDF Draft & All BOD');
+
+        // 1. Before approval: Download PDF (Draft) available on show & deviations with DRAFT watermark,
+        //    but Send-to-HC MUST NOT be available or allowed yet while not completed
+        $this->actingAs($this->employee)
+            ->get(route('submissions.show', $submission->id))
+            ->assertOk()
+            ->assertSee('Download PDF (Draft)')
+            ->assertDontSee('Kirim Konfirmasi ke HC');
+
+        $this->actingAs($this->employee)
+            ->post(route('submissions.send-to-hc', $submission->id), ['sender_notes' => 'Tidak boleh sebelum selesai'])
+            ->assertRedirect(route('submissions.show', $submission->id))
+            ->assertSessionHas('error');
+        $this->assertNull($submission->fresh()->hcConfirmation);
+
+        $this->actingAs($this->employee)
+            ->get(route('submissions.deviations'))
+            ->assertOk()
+            ->assertSee('PDF Draft');
+
+        $draftHtml = app(PdfService::class)->renderHtml($submission->fresh());
+        $this->assertStringContainsString('fbap-draft-watermark', $draftHtml);
+        $this->assertStringContainsString('>DRAFT</div>', $draftHtml);
+        $this->assertEquals(3, $this->countBodMenungguInFbapHtml($draftHtml));
+
+        $draftPdfResp = $this->actingAs($this->employee)
+            ->get(route('submissions.pdf', $submission->id))
+            ->assertOk();
+        $this->assertStringStartsWith('%PDF-', $draftPdfResp->getContent());
+
+        // HR can already view FBAP before BOD approves, but MUST NOT get Approve button until BOD approves
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $submission->id))
+            ->assertOk()
+            ->assertDontSee('Setujui Dokumen');
+
+        // 2. GM approves (bypassing Manager) -> enters ALL 3 BOD queues simultaneously (still NOT HR's turn to approve)
+        app(ApprovalService::class)->approve($submission->fresh(), $this->gmBisnis, 'GM menyetujui');
+
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertDontSee($submission->document_number);
+
+        foreach ([$bodAntoni, $bodWiwien, $this->bodEndang] as $bod) {
+            $this->actingAs($bod)
+                ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+                ->assertOk()
+                ->assertSee($submission->document_number);
+        }
+
+        // 3. Any ONE BOD (Wiwien Indarto, NOT only Endang Hartanti) approves -> moves to HR final approval
+        $this->actingAs($bodWiwien)
+            ->get(route('verifier.review', $submission->id))
+            ->assertOk()
+            ->assertSee('Setujui Dokumen');
+
+        $this->actingAs($bodWiwien)
+            ->post(route('verifier.approve', $submission->id), ['notes' => 'Disetujui oleh Komisaris (Wiwien)'])
+            ->assertRedirect();
+
+        // Consume flash alert on the redirect target before checking other actors' queues
+        $this->actingAs($bodWiwien)->get(route('verifier.index'))->assertOk();
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_IN_REVIEW, $submission->status);
+
+        // Other BOD queues no longer show document, and now HR has Approve option
+        $this->actingAs($bodAntoni)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertDontSee($submission->document_number);
+
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $submission->id))
+            ->assertOk()
+            ->assertSee('Setujui Dokumen');
+
+        $this->actingAs($this->hcm)
+            ->post(route('verifier.approve', $submission->id), ['notes' => 'Final HR ACC'])
+            ->assertRedirect();
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+
+        // 4. After completion: DRAFT watermark disappears, HR & BOD stamps appear, and official PDF appears,
+        //    but FBAP NEVER uses Send-to-HC even when completed (nor when void)
+        $finalHtml = app(PdfService::class)->renderHtml($submission->fresh());
+        $this->assertStringNotContainsString('fbap-draft-watermark', $finalHtml);
+        $this->assertStringContainsString('[VERIFIKASI VALID]', $finalHtml);
+        $this->assertStringContainsString($this->hcm->name, $finalHtml);
+        $this->assertStringContainsString('Mengetahui,<br>HR', $finalHtml);
+        $this->assertStringContainsString('fbap-hr-separate-box', $finalHtml);
+        $this->assertStringNotContainsString('colspan="4"', $finalHtml);
+
+        $this->actingAs($this->employee)
+            ->get(route('submissions.show', $submission->id))
+            ->assertOk()
+            ->assertSee('Unduh PDF Resmi')
+            ->assertDontSee('Kirim Konfirmasi ke HC');
+
+        $this->actingAs($this->employee)
+            ->post(route('submissions.send-to-hc', $submission->id), ['sender_notes' => 'BAP tidak ke HC'])
+            ->assertRedirect(route('submissions.show', $submission->id))
+            ->assertSessionHas('error');
+        $this->assertNull($submission->fresh()->hcConfirmation);
+
+        // Admin monitoring never shows "Kirim ke HC" for FBAP or void/in_review submissions
+        $admin = User::role('Super Administrator')->firstOrFail();
+        $voidFpi = $submissionService->submit($this->employee, FormType::where('code', 'FPI')->firstOrFail(), [
+            'jenis_izin' => 'Keperluan Pribadi',
+            'tanggal_mulai' => '16/12/2026',
+            'tanggal_selesai' => '16/12/2026',
+            'jumlah_hari' => '1',
+            'pegawai_pengganti' => User::where('username', 'diah.ks')->firstOrFail()->id,
+            'alasan_izin' => 'Uji void tidak ke HC',
+        ], null, 'FPI Uji Void Tidak Ke HC');
+        $voidFpi->update(['status' => FormSubmission::STATUS_VOID]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.monitoring.submissions'))
+            ->assertOk()
+            ->assertSee($submission->document_number)
+            ->assertSee($voidFpi->document_number)
+            ->assertDontSee('Kirim ke HC');
+
+        $this->actingAs($this->employee)
+            ->post(route('submissions.send-to-hc', $voidFpi->id), ['sender_notes' => 'Void tidak boleh ke HC'])
+            ->assertRedirect(route('submissions.show', $voidFpi->id))
+            ->assertSessionHas('error');
+        $this->assertNull($voidFpi->fresh()->hcConfirmation);
+    }
+
+    public function test_fprd_hr_realisasi_can_optionally_route_to_chosen_bod_before_finance_when_nominal_exceeds_pengajuan(): void
+    {
+        $fprd = FormType::where('code', 'FPRD')->firstOrFail();
+        $bodAntoni = User::where('username', 'antonidavid')->firstOrFail();
+
+        $submission = app(SubmissionService::class)->submit($this->employee, $fprd, [
+            'departemen' => 'BIS',
+            'jenis_pengeluaran' => 'LAIN-LAIN',
+            'kategori_biaya' => 'PROJECT',
+            'tahap_dana' => ['PENGAJUAN'],
+            'project_nomor_so' => 'SO-REAL-BOD-01',
+            'project_nama' => 'Proyek Uji Realisasi Lebih Besar',
+            'project_keperluan' => 'Biaya tak terduga pelabuhan',
+            'project_lokasi' => 'Merauke',
+            'project_nominal' => '500000',
+            'pengajuan_tanggal' => '16/12/2026',
+            'pengajuan_nominal' => '500000',
+            'pengajuan_rincian' => 'Pengajuan awal 500rb',
+            'fprd_use_bod' => 'tidak',
+        ], null, 'FPRD Uji Realisasi Optional BOD');
+
+        $approvalService = app(ApprovalService::class);
+        $approvalService->approve($submission->fresh(), $this->rahendra, 'Manager ok');
+        $approvalService->approve($submission->fresh(), $this->gmBisnis, 'GM ok');
+        $approvalService->approve($submission->fresh(), $this->hcm, 'HR Pengajuan ok');
+        $approvalService->approve($submission->fresh(), $this->financeManager, 'Finance Pengajuan ok');
+
+        $submission->refresh();
+        $this->assertTrue($submission->isFprdAwaitingHrRealisasi());
+
+        // HR opens review & sees comparison Pengajuan vs Realisasi + optional BOD chooser
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $submission->id))
+            ->assertOk()
+            ->assertSee('Persetujuan BOD atas Realisasi (Opsional)')
+            ->assertSee($bodAntoni->name);
+
+        // Attempting to bypass BOD when Realisasi (900.000) > Pengajuan (500.000) fails cleanly
+        $this->actingAs($this->hcm)
+            ->from(route('verifier.review', $submission->id))
+            ->post(route('verifier.fprd-realisasi.update', $submission->id), [
+                'action_mode' => 'send_to_finance',
+                'realisasi_tanggal' => '2026-12-16',
+                'realisasi_nominal' => '900000',
+                'realisasi_rincian' => 'Penambahan biaya sandar kapal menjadi 900rb',
+                'realisasi_use_bod' => 'tidak',
+            ])
+            ->assertSessionHasErrors('realisasi_use_bod');
+
+        // Choosing BOD without filling Alasan Penyerahan ke BOD also fails cleanly
+        $this->actingAs($this->hcm)
+            ->from(route('verifier.review', $submission->id))
+            ->post(route('verifier.fprd-realisasi.update', $submission->id), [
+                'action_mode' => 'send_to_finance',
+                'realisasi_tanggal' => '2026-12-16',
+                'realisasi_nominal' => '900000',
+                'realisasi_rincian' => 'Penambahan biaya sandar kapal menjadi 900rb',
+                'realisasi_use_bod' => 'ya',
+                'realisasi_bod_user_ids' => [$bodAntoni->id],
+                'realisasi_bod_reason' => '',
+            ])
+            ->assertSessionHasErrors('realisasi_bod_reason');
+
+        // HR fills Realisasi (900.000 > Pengajuan 500.000), selects Antoni David & fills Alasan -> submits to BOD
+        $this->actingAs($this->hcm)
+            ->post(route('verifier.fprd-realisasi.update', $submission->id), [
+                'action_mode' => 'send_to_finance',
+                'realisasi_tanggal' => '2026-12-16',
+                'realisasi_nominal' => '900000',
+                'realisasi_rincian' => 'Penambahan biaya sandar kapal menjadi 900rb',
+                'realisasi_use_bod' => 'ya',
+                'realisasi_bod_user_ids' => [$bodAntoni->id],
+                'realisasi_bod_reason' => 'Tambahan biaya demurrage kapal akibat cuaca',
+                'hr_realisasi_notes' => 'Mohon ACC BOD dulu',
+            ])
+            ->assertRedirect(route('verifier.index'));
+
+        // Consume flash alert on the redirect target before checking Finance Manager queue
+        $this->actingAs($this->hcm)->get(route('verifier.index'))->assertOk();
+
+        $submission->refresh();
+        // Next turn MUST be Antoni David (BOD), NOT Finance Manager yet!
+        $current = $submission->currentApproval;
+        $this->assertNotNull($current);
+        $this->assertEquals($bodAntoni->id, $current->user_id);
+        $this->assertStringContainsString('BOD', $current->step_name);
+
+        // Finance Manager does NOT see it in queue yet
+        $this->actingAs($this->financeManager)
+            ->get(route('verifier.index', ['form_type_id' => $fprd->id]))
+            ->assertOk()
+            ->assertDontSee($submission->document_number);
+
+        // Antoni David approves -> routes to Finance Manager -> Finance approves -> Completed
+        $approvalService->approve($submission->fresh(), $bodAntoni, 'BOD setuju kenaikan realisasi');
+
+        $submission = $submission->fresh();
+        $this->assertEquals($this->financeManager->id, $submission->currentApproval?->user_id);
+
+        $approvalService->approve($submission->fresh(), $this->financeManager, 'Finance Realisasi Final OK');
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+
+        // PDF shows 3-column Realisasi signature box: HC Manager | BOD (Direksi) | Finance Manager + reason
+        $pdfHtml = app(PdfService::class)->renderHtml($submission);
+        $this->assertStringContainsString('BOD (Direksi)', $pdfHtml);
+        $this->assertStringContainsString('HC Manager', $pdfHtml);
+        $this->assertStringContainsString('Finance Manager', $pdfHtml);
+        $this->assertStringContainsString($bodAntoni->name, $pdfHtml);
+        $this->assertStringContainsString('Tambahan biaya demurrage kapal akibat cuaca', $pdfHtml);
+    }
+
+    public function test_fbap_backfill_migration_expands_legacy_single_bod_and_renders_all_menunggu(): void
+    {
+        $fbap = FormType::where('code', 'FBAP')->firstOrFail();
+        $bodAntoni = User::where('username', 'antonidavid')->firstOrFail();
+        $bodWiwien = User::where('username', 'wiwienindarto')->firstOrFail();
+
+        $submission = app(SubmissionService::class)->submit($this->employee, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Legacy single-BOD FBAP',
+            'penyimpangan_karena' => 'Dibuat sebelum update all-BOD',
+            'seharusnya_sop' => 'Backfill menambahkan Antoni, Wiwien, dan HR',
+            'solusi' => 'Semua 3 BOD menunggu dan salah 1 acc lanjut HR',
+        ], null, 'FBAP Legacy Backfill');
+
+        // Simulate legacy approval rows: Manager (approved), GM (approved), Endang ONLY (in_review), no Antoni/Wiwien/HR
+        $submission->approvals()->delete();
+        $submission->approvals()->create([
+            'step_order' => 1,
+            'step_name' => 'Persetujuan Manager',
+            'user_id' => $this->rahendra->id,
+            'verifier_name' => $this->rahendra->name,
+            'verifier_employee_id' => $this->rahendra->employee_id ?? 'N/A',
+            'verifier_position' => $this->rahendra->position?->name ?? 'Manager',
+            'verifier_division' => $this->rahendra->division?->name ?? 'Bisnis',
+            'status' => 'approved',
+            'acted_at' => now()->subHour(),
+        ]);
+        $submission->approvals()->create([
+            'step_order' => 2,
+            'step_name' => 'Persetujuan GM',
+            'user_id' => $this->gmBisnis->id,
+            'verifier_name' => $this->gmBisnis->name,
+            'verifier_employee_id' => $this->gmBisnis->employee_id ?? 'N/A',
+            'verifier_position' => $this->gmBisnis->position?->name ?? 'General Manager',
+            'verifier_division' => $this->gmBisnis->division?->name ?? 'Bisnis',
+            'status' => 'approved',
+            'acted_at' => now()->subMinutes(30),
+        ]);
+        $submission->approvals()->create([
+            'step_order' => 3,
+            'step_name' => 'Menyetujui BOD',
+            'user_id' => $this->bodEndang->id,
+            'verifier_name' => $this->bodEndang->name,
+            'verifier_employee_id' => $this->bodEndang->employee_id ?? 'N/A',
+            'verifier_position' => $this->bodEndang->position?->name ?? 'Direktur',
+            'verifier_division' => $this->bodEndang->division?->name ?? 'Direksi & Dewan Komisaris',
+            'status' => 'in_review',
+        ]);
+        $submission->update([
+            'status' => FormSubmission::STATUS_IN_REVIEW,
+            'current_step_order' => 3,
+            'total_steps' => 3,
+        ]);
+
+        // Even before backfill runs, PDF shows [Menunggu] across all 3 BOD slots (no blank Antoni/Wiwien)
+        $legacyHtml = app(PdfService::class)->renderHtml($submission->fresh());
+        $this->assertEquals(3, $this->countBodMenungguInFbapHtml($legacyHtml));
+
+        // Run backfill migration
+        $migration = require base_path('database/migrations/2026_12_16_160000_backfill_fbap_all_bod_and_hr_steps.php');
+        $migration->up();
+
+        $submission->refresh();
+        $bodSteps = $submission->approvals()->whereIn('user_id', [$bodAntoni->id, $bodWiwien->id, $this->bodEndang->id])->get();
+        $this->assertCount(3, $bodSteps);
+        $this->assertTrue($bodSteps->every(fn ($step) => $step->status === 'in_review'));
+        $this->assertNotNull($submission->approvals()->where('user_id', $this->hcm->id)->first());
+
+        // Antoni, Wiwien, and Endang all see it in their pending queues
+        foreach ([$bodAntoni, $bodWiwien, $this->bodEndang] as $bod) {
+            $this->actingAs($bod)
+                ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+                ->assertOk()
+                ->assertSee($submission->document_number);
+        }
+
+        // Antoni approves -> Wiwien & Endang skipped, immediately advances to HR Manager
+        app(ApprovalService::class)->approve($submission->fresh(), $bodAntoni, 'ACC Antoni');
+
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_IN_REVIEW, $submission->status);
+        $this->assertEquals($this->hcm->id, $submission->currentApproval?->user_id);
+
+        app(ApprovalService::class)->approve($submission->fresh(), $this->hcm, 'ACC HR Final');
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->fresh()->status);
+    }
+
+    private function countBodMenungguInFbapHtml(string $html): int
+    {
+        if (preg_match('/\( Antoni David \).*?\( Endang Hartanti \)/s', $html, $matches) !== 1) {
+            return 0;
+        }
+
+        // Match the enclosing nested BOD table around the three BOD name blocks
+        $pos = strpos($html, '( Antoni David )');
+        $tableStart = strrpos(substr($html, 0, $pos), '<table');
+        $tableEnd = strpos($html, '</table>', $pos);
+        $bodTable = substr($html, $tableStart, $tableEnd - $tableStart + 8);
+
+        return substr_count($bodTable, '[Menunggu]');
     }
 }

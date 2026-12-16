@@ -302,8 +302,15 @@ class SubmissionService
             // Create approval records
             $firstVerifierUser = null;
             $firstStepName = '';
+            $isFbapDirectBodStage = strtoupper((string) $formType->code) === 'FBAP'
+                && !empty($steps)
+                && str_contains(strtolower((string) ($steps[0]['step_name'] ?? '')), 'bod');
+            $additionalInitialVerifiers = [];
 
             foreach ($steps as $index => $stepData) {
+                $isActiveAtSubmit = $index === 0
+                    || ($isFbapDirectBodStage && str_contains(strtolower((string) ($stepData['step_name'] ?? '')), 'bod'));
+
                 $approval = FormApproval::create([
                     'form_submission_id' => $submission->id,
                     'step_order' => $stepData['step_order'],
@@ -313,13 +320,18 @@ class SubmissionService
                     'verifier_employee_id' => $stepData['verifier_employee_id'],
                     'verifier_position' => $stepData['verifier_position'],
                     'verifier_division' => $stepData['verifier_division'],
-                    'status' => $index === 0 ? FormApproval::STATUS_IN_REVIEW : FormApproval::STATUS_PENDING,
-                    'received_at' => $index === 0 ? now() : null,
+                    'status' => $isActiveAtSubmit ? FormApproval::STATUS_IN_REVIEW : FormApproval::STATUS_PENDING,
+                    'received_at' => $isActiveAtSubmit ? now() : null,
                 ]);
 
                 if ($index === 0) {
                     $firstVerifierUser = User::find($stepData['user_id']);
                     $firstStepName = $stepData['step_name'];
+                } elseif ($isActiveAtSubmit) {
+                    $additionalInitialVerifiers[] = [
+                        'user' => User::find($stepData['user_id']),
+                        'step_name' => $stepData['step_name'],
+                    ];
                 }
             }
 
@@ -341,6 +353,11 @@ class SubmissionService
             NotificationService::notifySubmissionCreated($submission);
             if ($firstVerifierUser) {
                 NotificationService::notifyVerifierAssigned($submission, $firstVerifierUser, $firstStepName);
+            }
+            foreach ($additionalInitialVerifiers as $extra) {
+                if ($extra['user']) {
+                    NotificationService::notifyVerifierAssigned($submission, $extra['user'], (string) $extra['step_name']);
+                }
             }
 
             // For FBAP with Manager (Step 1) + GM (Step 2), also notify GM so GM can bypass if Manager is unavailable

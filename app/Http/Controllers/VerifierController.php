@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\FormApproval;
 use App\Models\FormSubmission;
 use App\Models\FormSubmissionValue;
+use App\Models\User;
 use App\Services\ApprovalService;
 use App\Services\PdfService;
 use App\Services\SubmissionService;
@@ -229,8 +230,14 @@ class VerifierController extends Controller
             && strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD'
             && str_contains(strtolower((string) $currentApproval->step_name), 'pengisian realisasi');
         $isFbapGmBypass = FormApproval::canUserBypassStep1AsFbapGm($submission, $user);
+        $parallelFbapBod = FormApproval::canUserActOnFbapBodStage($submission, $user);
+        if ($parallelFbapBod) {
+            $currentApproval = $parallelFbapBod;
+        }
+
         $isCurrentVerifier = ($currentApproval && ($currentApproval->user_id === $user->id || ($isHrRealisasiStep && $user->isHr())))
-            || $isFbapGmBypass;
+            || $isFbapGmBypass
+            || $parallelFbapBod !== null;
         $isSuperAdmin = $user->hasRole('Super Administrator');
 
         // Strictly verify that it is the user's turn to decide (or FBAP GM bypass)
@@ -358,6 +365,10 @@ class VerifierController extends Controller
             'realisasi_nominal' => [$sendToFinance ? 'required' : 'nullable', 'string', 'max:50'],
             'realisasi_rincian' => [$sendToFinance ? 'required' : 'nullable', 'string', 'max:2000'],
             'hr_realisasi_notes' => ['nullable', 'string', 'max:1000'],
+            'realisasi_use_bod' => ['nullable', 'in:ya,tidak'],
+            'realisasi_bod_user_ids' => ['nullable', 'array'],
+            'realisasi_bod_user_ids.*' => ['integer', 'exists:users,id'],
+            'realisasi_bod_reason' => ['nullable', 'string', 'max:1000'],
             'lampiran' => ['nullable'],
             'lampiran.*' => ['nullable', 'file', 'max:2048', 'mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png'],
         ], [
@@ -368,6 +379,50 @@ class VerifierController extends Controller
             'lampiran.*.mimes' => 'Format berkas lampiran harus berupa PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, atau PNG.',
         ]);
 
+        $rawNominalInput = trim((string) ($validated['realisasi_nominal'] ?? ''));
+        $parsedNominal = $rawNominalInput !== '' ? FormSubmission::parseNumericValue($rawNominalInput) : null;
+        $pengajuanNominal = (float) FormSubmission::parseNumericValue($submission->getValue('pengajuan_nominal') ?? 0);
+        $isExcessRealisasi = $parsedNominal !== null && $pengajuanNominal > 0 && $parsedNominal > $pengajuanNominal;
+
+        $useRealisasiBod = strtolower(trim((string) ($validated['realisasi_use_bod'] ?? 'tidak'))) === 'ya';
+        $realisasiBodReason = trim((string) ($validated['realisasi_bod_reason'] ?? ''));
+        $validRealisasiBodIds = collect($validated['realisasi_bod_user_ids'] ?? [])
+            ->map(fn ($id): int => (int) $id)
+            ->filter(fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values();
+
+        if ($sendToFinance && $isExcessRealisasi && !$useRealisasiBod) {
+            return back()->withInput()->withErrors([
+                'realisasi_use_bod' => 'Nominal Realisasi melebihi Nominal Pengajuan. Wajib serahkan ke BOD yang dipilih beserta alasannya terlebih dahulu sebelum ke Finance.',
+            ]);
+        }
+
+        if ($useRealisasiBod) {
+            $validRealisasiBodIds = User::with(['position', 'division'])
+                ->whereIn('id', $validRealisasiBodIds->all())
+                ->where('is_active', true)
+                ->get()
+                ->filter(fn (User $candidate): bool => $candidate->isBod())
+                ->pluck('id')
+                ->values();
+
+            if ($sendToFinance && $validRealisasiBodIds->isEmpty()) {
+                return back()->withInput()->withErrors([
+                    'realisasi_bod_user_ids' => 'Pilih minimal satu BOD (Direksi) jika memerlukan persetujuan BOD atas Realisasi Dana.',
+                ]);
+            }
+
+            if ($sendToFinance && $realisasiBodReason === '') {
+                return back()->withInput()->withErrors([
+                    'realisasi_bod_reason' => 'Alasan penyerahan Realisasi Dana ke BOD wajib diisi.',
+                ]);
+            }
+        } else {
+            $validRealisasiBodIds = collect();
+            $realisasiBodReason = '';
+        }
+
         $rawTanggal = trim((string) ($validated['realisasi_tanggal'] ?? ''));
         $isoTanggal = $rawTanggal !== '' ? FormSubmission::normalizeDateIso($rawTanggal) : null;
         if ($rawTanggal !== '' && $isoTanggal === null) {
@@ -376,8 +431,6 @@ class VerifierController extends Controller
             ]);
         }
 
-        $rawNominalInput = trim((string) ($validated['realisasi_nominal'] ?? ''));
-        $parsedNominal = $rawNominalInput !== '' ? FormSubmission::parseNumericValue($rawNominalInput) : null;
         if ($sendToFinance && ($parsedNominal === null || $parsedNominal <= 0)) {
             return back()->withInput()->withErrors([
                 'realisasi_nominal' => 'Nominal Realisasi harus lebih besar dari 0.',
@@ -448,6 +501,40 @@ class VerifierController extends Controller
             );
         }
 
+        FormSubmissionValue::updateOrCreate(
+            [
+                'form_submission_id' => $submission->id,
+                'field_name' => 'realisasi_use_bod',
+            ],
+            [
+                'form_field_id' => null,
+                'field_label' => 'Persetujuan BOD pada Realisasi',
+                'value' => $useRealisasiBod ? 'ya' : 'tidak',
+            ]
+        );
+        FormSubmissionValue::updateOrCreate(
+            [
+                'form_submission_id' => $submission->id,
+                'field_name' => 'realisasi_bod_user_ids',
+            ],
+            [
+                'form_field_id' => null,
+                'field_label' => 'BOD Penyetuju Realisasi',
+                'value' => json_encode($validRealisasiBodIds->all()),
+            ]
+        );
+        FormSubmissionValue::updateOrCreate(
+            [
+                'form_submission_id' => $submission->id,
+                'field_name' => 'realisasi_bod_reason',
+            ],
+            [
+                'form_field_id' => null,
+                'field_label' => 'Alasan Penyerahan ke BOD (Realisasi)',
+                'value' => $realisasiBodReason,
+            ]
+        );
+
         $uploadedFiles = $request->file('lampiran');
         if ($uploadedFiles && !is_array($uploadedFiles)) {
             $uploadedFiles = [$uploadedFiles];
@@ -487,11 +574,18 @@ class VerifierController extends Controller
             }
 
             try {
-                $notes = trim((string) ($validated['hr_realisasi_notes'] ?? '')) ?: 'Realisasi Dana telah diisi oleh HR dan dikirim ke Finance.';
+                $extraHrNote = trim((string) ($validated['hr_realisasi_notes'] ?? ''));
+                if ($useRealisasiBod) {
+                    $notes = "Realisasi Dana diserahkan ke BOD. Alasan: {$realisasiBodReason}"
+                        . ($extraHrNote !== '' ? " ({$extraHrNote})" : '');
+                } else {
+                    $notes = $extraHrNote !== '' ? $extraHrNote : 'Realisasi Dana telah diisi oleh HR dan dikirim ke Finance.';
+                }
                 $this->approvalService->approve($submission->fresh(), $user, $notes);
 
+                $successTarget = $useRealisasiBod ? 'BOD (Direksi) terlebih dahulu sebelum Finance Manager' : 'Finance Manager';
                 return redirect()->route('verifier.index')
-                    ->with('success', "Realisasi Dana untuk dokumen #{$submission->document_number} berhasil disimpan dan dikirim ke Finance Manager.");
+                    ->with('success', "Realisasi Dana untuk dokumen #{$submission->document_number} berhasil disimpan dan dikirim ke {$successTarget}.");
             } catch (Exception $e) {
                 return back()->withInput()->with('error', $e->getMessage());
             }
@@ -515,9 +609,10 @@ class VerifierController extends Controller
             ->first();
 
         $isFbapGmBypass = FormApproval::canUserBypassStep1AsFbapGm($submission, $user);
+        $parallelFbapBod = FormApproval::canUserActOnFbapBodStage($submission, $user);
 
-        // Enforce sequential check: cannot approve if assigned to a future step (unless FBAP GM bypass)
-        if ($userApproval && $userApproval->step_order > $submission->current_step_order && !$isFbapGmBypass) {
+        // Enforce sequential check: cannot approve if assigned to a future step (unless FBAP GM bypass or FBAP parallel BOD)
+        if ($userApproval && $userApproval->step_order > $submission->current_step_order && !$isFbapGmBypass && !$parallelFbapBod) {
             return back()->with('error', "Dokumen #{$submission->document_number} belum dapat diproses oleh Anda. Saat ini dokumen masih menunggu persetujuan pada Tahap {$submission->current_step_order}: {$currentApproval?->step_name} ({$currentApproval?->verifier_name}).");
         }
 
@@ -527,7 +622,7 @@ class VerifierController extends Controller
 
         if (
             !$currentApproval
-            || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !($isHrRealisasiStep && $user->isHr()) && !$isFbapGmBypass)
+            || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !($isHrRealisasiStep && $user->isHr()) && !$isFbapGmBypass && !$parallelFbapBod)
         ) {
             return back()->with('error', "Anda tidak memiliki kewenangan untuk melakukan persetujuan pada tahapan ini.");
         }
@@ -567,13 +662,14 @@ class VerifierController extends Controller
             ->first();
 
         $isFbapGmBypass = FormApproval::canUserBypassStep1AsFbapGm($submission, $user);
+        $parallelFbapBod = FormApproval::canUserActOnFbapBodStage($submission, $user);
 
-        // Enforce sequential check: cannot reject if assigned to a future step (unless FBAP GM bypass)
-        if ($userApproval && $userApproval->step_order > $submission->current_step_order && !$isFbapGmBypass) {
+        // Enforce sequential check: cannot reject if assigned to a future step (unless FBAP GM bypass or FBAP parallel BOD)
+        if ($userApproval && $userApproval->step_order > $submission->current_step_order && !$isFbapGmBypass && !$parallelFbapBod) {
             return back()->with('error', "Dokumen #{$submission->document_number} belum dapat ditolak oleh Anda karena saat ini masih berada pada Tahap {$submission->current_step_order}: {$currentApproval?->step_name}.");
         }
 
-        if (!$currentApproval || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !$isFbapGmBypass)) {
+        if (!$currentApproval || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !$isFbapGmBypass && !$parallelFbapBod)) {
             return back()->with('error', "Anda tidak memiliki kewenangan untuk memproses penolakan pada tahapan ini.");
         }
 

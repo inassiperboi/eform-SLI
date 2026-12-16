@@ -169,11 +169,11 @@
                                     </a>
                                 @endif
 
-                                @if($sub->canDownloadPdf())
+                                @if($sub->canDownloadPdf(auth()->user()))
                                     <a href="{{ route('submissions.pdf', $sub->id) }}" 
-                                       class="inline-flex items-center px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition">
+                                       class="inline-flex items-center px-2.5 py-1 {{ $sub->isFullyApproved() ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-500 hover:bg-amber-600 text-slate-900' }} font-semibold rounded-lg text-xs shadow-xs transition">
                                         <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                                        <span>PDF</span>
+                                        <span>{{ $sub->isFullyApproved() ? 'PDF' : 'PDF Draft' }}</span>
                                     </a>
                                 @endif
                             </td>

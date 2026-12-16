@@ -59,20 +59,24 @@ class ApprovalService
                 ]);
             }
 
-            // Find current approval step
-            $currentApproval = FormApproval::where('form_submission_id', $submission->id)
-                ->where('step_order', $submission->current_step_order)
-                ->lockForUpdate()
-                ->firstOrFail();
+            // Find current approval step (or parallel FBAP BOD step belonging to verifier)
+            $parallelFbapBod = FormApproval::canUserActOnFbapBodStage($submission, $verifier);
+            $currentApproval = $parallelFbapBod
+                ? FormApproval::where('id', $parallelFbapBod->id)->lockForUpdate()->firstOrFail()
+                : FormApproval::where('form_submission_id', $submission->id)
+                    ->where('step_order', $submission->current_step_order)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
             $isHrRealisasiStep = strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD'
                 && str_contains(strtolower((string) $currentApproval->step_name), 'pengisian realisasi');
 
-            // Validate that the acting user is the assigned verifier (or HR on Realisasi step, or Super Administrator)
+            // Validate that the acting user is the assigned verifier (or parallel FBAP BOD, HR on Realisasi step, or Super Administrator)
             if (
                 $currentApproval->user_id !== $verifier->id
                 && !$verifier->hasRole('Super Administrator')
                 && !($isHrRealisasiStep && $verifier->isHr())
+                && !$parallelFbapBod
             ) {
                 throw new Exception("Anda tidak memiliki kewenangan untuk melakukan persetujuan pada tahapan ini (verifier terdaftar: {$currentApproval->verifier_name}).");
             }
@@ -110,23 +114,87 @@ class ApprovalService
             // Increment approved steps counter (Critical for locking formula!)
             $submission->approved_steps_count += 1;
 
-            // Check if there are subsequent steps
-            $nextApproval = FormApproval::where('form_submission_id', $submission->id)
-                ->where('step_order', $submission->current_step_order + 1)
-                ->lockForUpdate()
-                ->first();
+            $isFbapForm = strtoupper((string) ($submission->formType?->code ?? '')) === 'FBAP';
+            $isFbapBodStep = $isFbapForm && str_contains(strtolower((string) $currentApproval->step_name), 'bod');
+
+            if ($isFbapBodStep) {
+                // First BOD approval skips sibling BOD steps and advances to HR final approval step (if any)
+                FormApproval::where('form_submission_id', $submission->id)
+                    ->where('id', '!=', $currentApproval->id)
+                    ->where('step_name', 'like', '%BOD%')
+                    ->whereIn('status', [FormApproval::STATUS_PENDING, FormApproval::STATUS_IN_REVIEW])
+                    ->update([
+                        'status' => FormApproval::STATUS_SKIPPED,
+                        'decided_at' => now(),
+                        'notes' => "Diselesaikan melalui persetujuan {$verifier->name} (perwakilan BOD).",
+                    ]);
+
+                $nextApproval = FormApproval::where('form_submission_id', $submission->id)
+                    ->where('id', '!=', $currentApproval->id)
+                    ->where('step_order', '>', $currentApproval->step_order)
+                    ->where('status', FormApproval::STATUS_PENDING)
+                    ->orderBy('step_order')
+                    ->lockForUpdate()
+                    ->first();
+            } else {
+                // Check if there are subsequent steps
+                $nextApproval = FormApproval::where('form_submission_id', $submission->id)
+                    ->where('step_order', $submission->current_step_order + 1)
+                    ->lockForUpdate()
+                    ->first();
+            }
 
             $previousStatus = $submission->status;
 
             if (!$nextApproval && $isHrRealisasiStep) {
-                // HR completed Realisasi and clicked Kirim ke Finance -> create final Finance Realisasi step
+                // HR completed Realisasi: route to optional chosen BOD(s) first (e.g., if realisasi > pengajuan), then Finance Manager
                 $financeManager = app(WorkflowResolutionService::class)->findFinanceManager();
                 if (!$financeManager) {
                     throw new Exception("Pejabat Finance Manager belum ditentukan dalam sistem untuk menerima Realisasi Dana.");
                 }
 
                 $nextOrder = $currentApproval->step_order + 1;
-                $nextApproval = FormApproval::create([
+                $createdNextSteps = [];
+
+                $realisasiUseBod = strtolower(trim((string) ($submission->getValue('realisasi_use_bod') ?? 'tidak'))) === 'ya';
+                if ($realisasiUseBod) {
+                    $rawBodIds = $submission->getValue('realisasi_bod_user_ids');
+                    $decodedBodIds = is_string($rawBodIds) ? json_decode($rawBodIds, true) : $rawBodIds;
+                    $bodIds = collect(is_array($decodedBodIds) ? $decodedBodIds : [])
+                        ->map(fn ($id): int => (int) $id)
+                        ->filter(fn (int $id): bool => $id > 0)
+                        ->unique()
+                        ->values();
+
+                    if ($bodIds->isNotEmpty()) {
+                        $bodUsersById = User::with(['position', 'division'])
+                            ->whereIn('id', $bodIds->all())
+                            ->where('is_active', true)
+                            ->get()
+                            ->keyBy('id');
+
+                        foreach ($bodIds as $bodId) {
+                            $bodUser = $bodUsersById->get($bodId);
+                            if (!$bodUser || !$bodUser->isBod()) {
+                                continue;
+                            }
+
+                            $createdNextSteps[] = FormApproval::create([
+                                'form_submission_id' => $submission->id,
+                                'step_order' => $nextOrder++,
+                                'step_name' => 'Persetujuan Realisasi - BOD (' . $bodUser->name . ')',
+                                'user_id' => $bodUser->id,
+                                'verifier_name' => $bodUser->name,
+                                'verifier_employee_id' => $bodUser->employee_id ?? 'N/A',
+                                'verifier_position' => $bodUser->position?->name ?? 'Direksi',
+                                'verifier_division' => $bodUser->division?->name ?? 'Direksi & Dewan Komisaris',
+                                'status' => FormApproval::STATUS_PENDING,
+                            ]);
+                        }
+                    }
+                }
+
+                $createdNextSteps[] = FormApproval::create([
                     'form_submission_id' => $submission->id,
                     'step_order' => $nextOrder,
                     'step_name' => 'Persetujuan Realisasi - Finance Manager',
@@ -137,6 +205,8 @@ class ApprovalService
                     'verifier_division' => $financeManager->division?->name ?? 'Divisi Keuangan & Akuntansi (FAT)',
                     'status' => FormApproval::STATUS_PENDING,
                 ]);
+
+                $nextApproval = $createdNextSteps[0];
                 $submission->total_steps = max((int) $submission->total_steps, $nextOrder);
             } elseif (!$nextApproval && $this->shouldTriggerFprdHrRealisasiPhase($submission, $currentApproval)) {
                 // Finance approved Pengajuan-only FPRD -> return document to HR for Realisasi entry
@@ -160,11 +230,11 @@ class ApprovalService
 
             if ($nextApproval) {
                 // Advance to next step
-                $submission->current_step_order += 1;
+                $submission->current_step_order = (int) $nextApproval->step_order;
                 $submission->status = FormSubmission::STATUS_IN_REVIEW;
                 $submission->save();
 
-                // Activate next step
+                // Activate next step (and for FBAP entering BOD stage, activate ALL BOD steps simultaneously)
                 $nextApproval->status = FormApproval::STATUS_IN_REVIEW;
                 $nextApproval->received_at = now();
                 $nextApproval->save();
@@ -175,6 +245,26 @@ class ApprovalService
                 NotificationService::notifyStepApproved($submission, $verifier->name, $currentApproval->step_name, $nextVerifier);
                 if ($nextVerifier) {
                     NotificationService::notifyVerifierAssigned($submission, $nextVerifier, $nextApproval->step_name);
+                }
+
+                if ($isFbapForm && str_contains(strtolower((string) $nextApproval->step_name), 'bod')) {
+                    $siblingBodSteps = FormApproval::where('form_submission_id', $submission->id)
+                        ->where('id', '!=', $nextApproval->id)
+                        ->where('step_name', 'like', '%BOD%')
+                        ->where('status', FormApproval::STATUS_PENDING)
+                        ->lockForUpdate()
+                        ->get();
+
+                    foreach ($siblingBodSteps as $bodStep) {
+                        $bodStep->status = FormApproval::STATUS_IN_REVIEW;
+                        $bodStep->received_at = now();
+                        $bodStep->save();
+
+                        $bodUser = User::find($bodStep->user_id);
+                        if ($bodUser) {
+                            NotificationService::notifyVerifierAssigned($submission, $bodUser, $bodStep->step_name);
+                        }
+                    }
                 }
 
                 $newStatus = FormSubmission::STATUS_IN_REVIEW;
@@ -248,12 +338,15 @@ class ApprovalService
                 $submission->save();
             }
 
-            $currentApproval = FormApproval::where('form_submission_id', $submission->id)
-                ->where('step_order', $submission->current_step_order)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $parallelFbapBod = FormApproval::canUserActOnFbapBodStage($submission, $verifier);
+            $currentApproval = $parallelFbapBod
+                ? FormApproval::where('id', $parallelFbapBod->id)->lockForUpdate()->firstOrFail()
+                : FormApproval::where('form_submission_id', $submission->id)
+                    ->where('step_order', $submission->current_step_order)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-            if ($currentApproval->user_id !== $verifier->id && !$verifier->hasRole('Super Administrator')) {
+            if ($currentApproval->user_id !== $verifier->id && !$verifier->hasRole('Super Administrator') && !$parallelFbapBod) {
                 throw new Exception("Anda tidak memiliki kewenangan untuk menolak dokumen pada tahapan ini.");
             }
 
@@ -266,9 +359,10 @@ class ApprovalService
             $currentApproval->ip_address = request()->ip();
             $currentApproval->save();
 
-            // Set subsequent steps to skipped
+            // Set all other pending/in-review steps (subsequent or parallel BOD siblings) to skipped
             FormApproval::where('form_submission_id', $submission->id)
-                ->where('step_order', '>', $submission->current_step_order)
+                ->where('id', '!=', $currentApproval->id)
+                ->whereIn('status', [FormApproval::STATUS_PENDING, FormApproval::STATUS_IN_REVIEW])
                 ->update(['status' => FormApproval::STATUS_SKIPPED]);
 
             // Set document status to rejected
