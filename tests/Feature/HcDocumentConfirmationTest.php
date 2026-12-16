@@ -172,7 +172,18 @@ class HcDocumentConfirmationTest extends TestCase
         ]);
         $sendResponse->assertRedirect(route('submissions.show', $submission->id));
 
-        $indexResponse = $this->actingAs($this->hcStaff)->get(route('hc.confirmations.index'));
+        // Landing page shows folder with blinking pending counter without dumping rows beneath
+        $folderLanding = $this->actingAs($this->hcStaff)->get(route('hc.confirmations.index'));
+        $folderLanding->assertStatus(200)
+            ->assertSee('Folder Dokumen Masuk HC')
+            ->assertSee('FPC')
+            ->assertSee('1 belum diperiksa')
+            ->assertSee('animate-pulse')
+            ->assertDontSee('SLI/FPC/202612/0099');
+
+        $indexResponse = $this->actingAs($this->hcStaff)->get(route('hc.confirmations.index', [
+            'form_type_id' => $formType->id,
+        ]));
         $indexResponse->assertStatus(200);
         $indexResponse->assertSee('SLI/FPC/202612/0099');
         $indexResponse->assertSee($this->employee->name);
@@ -245,14 +256,17 @@ class HcDocumentConfirmationTest extends TestCase
         $this->actingAs($this->employee)->post(route('submissions.send-to-hc', $cutiSub->id));
         $this->actingAs($this->employee)->post(route('submissions.send-to-hc', $perdinSub->id));
 
-        $indexResponse = $this->actingAs($this->hcStaff)->get(route('hc.confirmations.index'));
-        $indexResponse->assertOk();
-        $indexResponse->assertSee('Tanggal Permintaan');
-        $indexResponse->assertSee('Periode Cuti');
-        $indexResponse->assertSee('14/12/2026 s/d 16/12/2026');
-        $indexResponse->assertSee('3 Hari');
-        $indexResponse->assertSee('Tanggal Dinas');
-        $indexResponse->assertSee('20/12/2026 s/d 22/12/2026');
+        $cutiFolderResponse = $this->actingAs($this->hcStaff)->get(route('hc.confirmations.index', ['form_type_id' => $fpc->id]));
+        $cutiFolderResponse->assertOk()
+            ->assertSee('Tanggal Permintaan')
+            ->assertSee('Periode Cuti')
+            ->assertSee('14/12/2026 s/d 16/12/2026')
+            ->assertSee('3 Hari');
+
+        $perdinFolderResponse = $this->actingAs($this->hcStaff)->get(route('hc.confirmations.index', ['form_type_id' => $fpd->id]));
+        $perdinFolderResponse->assertOk()
+            ->assertSee('Tanggal Dinas')
+            ->assertSee('20/12/2026 s/d 22/12/2026');
     }
 
     public function test_has_hc_access_checkbox_strictly_controls_hc_checking_menu_and_route_access(): void

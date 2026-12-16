@@ -176,12 +176,50 @@ class HcDocumentConfirmationController extends Controller
             $query->where('status', (string) $request->input('status'));
         }
 
+        // Group matching confirmations into non-empty FormType folders (prioritizing pending/unchecked counts)
+        $allMatchedForFolders = (clone $query)->get();
+        $folderGroups = $allMatchedForFolders
+            ->groupBy(fn (HcDocumentConfirmation $conf): int => (int) ($conf->submission?->form_type_id ?? 0))
+            ->filter(fn ($items, int $formTypeId): bool => $formTypeId > 0 && $items->isNotEmpty())
+            ->map(function ($items, int $formTypeId): array {
+                $formType = $items->first()?->submission?->formType;
+                $pendingCount = $items->where('status', HcDocumentConfirmation::STATUS_PENDING)->count();
+                $verifiedCount = $items->where('status', HcDocumentConfirmation::STATUS_VERIFIED)->count();
+
+                return [
+                    'form_type_id' => $formTypeId,
+                    'code' => (string) ($formType?->code ?? 'DOC'),
+                    'name' => (string) ($formType?->name ?? 'Dokumen'),
+                    'total_count' => $items->count(),
+                    'pending_count' => $pendingCount,
+                    'verified_count' => $verifiedCount,
+                ];
+            })
+            ->sortBy([
+                ['pending_count', 'desc'],
+                ['total_count', 'desc'],
+            ])
+            ->values();
+
+        $selectedFormTypeId = $request->filled('form_type_id') ? (int) $request->input('form_type_id') : null;
+        if ($selectedFormTypeId !== null && !$folderGroups->contains(fn (array $f): bool => $f['form_type_id'] === $selectedFormTypeId)) {
+            $selectedFormTypeId = null;
+        }
+
         // Form Type filter
-        if ($request->filled('form_type_id')) {
-            $query->whereHas('submission', function ($sq) use ($request) {
-                $sq->where('form_type_id', (int) $request->input('form_type_id'));
+        if ($selectedFormTypeId !== null) {
+            $query->whereHas('submission', function ($sq) use ($selectedFormTypeId) {
+                $sq->where('form_type_id', $selectedFormTypeId);
             });
         }
+
+        $showTable = $selectedFormTypeId !== null
+            || $request->filled('search')
+            || $request->filled('status')
+            || $request->filled('start_date')
+            || $request->filled('end_date')
+            || $request->filled('month')
+            || $request->filled('year');
 
         // Quick statistics
         $stats = [
@@ -194,7 +232,16 @@ class HcDocumentConfirmationController extends Controller
         $confirmations = $query->latest('sent_at')->paginate(15)->withQueryString();
         $formTypes = FormType::where('is_active', true)->orderBy('name')->get();
 
-        return view('hc.confirmations.index', compact('confirmations', 'stats', 'formTypes', 'startDate', 'endDate'));
+        return view('hc.confirmations.index', compact(
+            'confirmations',
+            'stats',
+            'formTypes',
+            'startDate',
+            'endDate',
+            'folderGroups',
+            'selectedFormTypeId',
+            'showTable'
+        ));
     }
 
     /**

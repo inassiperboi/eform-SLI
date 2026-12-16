@@ -140,7 +140,7 @@
                         <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                             <tr>
                                 <th class="py-3.5 px-4">No. Dokumen &amp; Judul</th>
-                                <th class="py-3.5 px-4">Tahapan Approval</th>
+                                <th class="py-3.5 px-4">Pengaju (NIP / Divisi)</th>
                                 <th class="py-3.5 px-4">Keputusan Anda</th>
                                 <th class="py-3.5 px-4">Waktu Keputusan (WIB)</th>
                                 <th class="py-3.5 px-4">Catatan / Alasan</th>
@@ -157,8 +157,10 @@
                                     <div class="text-[11px] text-slate-500 truncate max-w-sm">{{ $ra->submission->title }}</div>
                                 </td>
                                 <td class="py-3 px-4">
-                                    <div class="font-semibold text-slate-700">{{ $ra->step_name }}</div>
-                                    <div class="text-[10px] text-slate-400">Tahap {{ $ra->step_order }}/{{ $ra->submission->total_steps }}</div>
+                                    <div class="font-bold text-slate-800">{{ $ra->submission->submitter_name ?: ($ra->submission->user?->name ?? '-') }}</div>
+                                    <div class="text-[10px] text-slate-500 font-mono">
+                                        {{ $ra->submission->submitter_employee_id ?: ($ra->submission->user?->employee_id ?? '-') }} &bull; {{ $ra->submission->submitter_division_name ?: ($ra->submission->user?->division?->name ?? '-') }}
+                                    </div>
                                 </td>
                                 <td class="py-3 px-4">
                                     @if($ra->status === 'approved')

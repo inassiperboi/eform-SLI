@@ -82,7 +82,7 @@ class VerifierController extends Controller
         $selectedFormTypeId = $request->filled('form_type_id') ? (int) $request->query('form_type_id') : null;
 
         // History of verifications decided by current user
-        $baseQuery = FormApproval::with(['submission.formType', 'submission.user'])
+        $baseQuery = FormApproval::with(['submission.formType', 'submission.user.division'])
             ->where('user_id', $user->id)
             ->whereIn('status', [FormApproval::STATUS_APPROVED, FormApproval::STATUS_REJECTED]);
 

@@ -900,6 +900,9 @@ class NewFormsFprdFbapFprTest extends TestCase
         $hrHistoryOpened->assertOk()
             ->assertSee('Isi Folder Riwayat:')
             ->assertSee('Waktu Keputusan (WIB)')
+            ->assertSee('Pengaju (NIP / Divisi)')
+            ->assertDontSee('Tahapan Approval')
+            ->assertSee($submission->submitter_name)
             ->assertSee($submission->document_number);
 
         // Setelah berkas tersimpan, membuka halaman review kembali harus me-render link preview tanpa route error
