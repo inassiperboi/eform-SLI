@@ -70,6 +70,9 @@
                         <label class="block text-slate-600 mb-1">Kata Sandi Saat Ini</label>
                         <input type="password" name="current_password" placeholder="••••••••"
                                class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
+                        @error('current_password')
+                            <p class="mt-1 text-[11px] font-semibold text-rose-600">{{ $message }}</p>
+                        @enderror
                     </div>
 
                     <div class="grid grid-cols-2 gap-3">
@@ -77,6 +80,9 @@
                             <label class="block text-slate-600 mb-1">Kata Sandi Baru</label>
                             <input type="password" name="new_password" placeholder="Minimal 6 karakter"
                                    class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
+                            @error('new_password')
+                                <p class="mt-1 text-[11px] font-semibold text-rose-600">{{ $message }}</p>
+                            @enderror
                         </div>
                         <div>
                             <label class="block text-slate-600 mb-1">Konfirmasi Kata Sandi Baru</label>
