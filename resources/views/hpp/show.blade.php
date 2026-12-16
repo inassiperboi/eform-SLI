@@ -242,10 +242,11 @@
                 <span class="text-[11px] font-semibold text-slate-500">Mode Read-Only &bull; Pratinjau layout resmi PDF HPP 1</span>
             </div>
 
-            <div x-show="viewMode === 'pdf'" class="p-4 sm:p-6 bg-slate-100/80">
-                <div class="mx-auto bg-white shadow-md rounded-sm border border-slate-300 overflow-hidden">
+            <div x-show="viewMode === 'pdf'" class="p-2 sm:p-4 bg-slate-100/80">
+                <div class="max-w-[1120px] mx-auto bg-white shadow-lg rounded-sm border border-slate-300 overflow-hidden">
                     <iframe srcdoc="{{ $pdfPreviewHtml }}"
-                            class="w-full min-h-[780px] border-0 bg-white"
+                            class="w-full min-h-[1120px] border-0 bg-white block"
+                            onload="try { const h = this.contentWindow.document.documentElement.scrollHeight; if (h > 400) { this.style.height = Math.max(h + 36, 1120) + 'px'; } } catch (e) {}"
                             sandbox="allow-same-origin"
                             title="Preview Layout Dokumen PDF FORM HPP 1"></iframe>
                 </div>
@@ -336,9 +337,17 @@
 
     <!-- Alternatives & Final HPP 1 Summary -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
-        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h2 class="text-sm font-bold text-slate-900">Ringkasan Alternatif &amp; Hasil Perhitungan HPP 1</h2>
-            <span class="text-xs text-slate-500">Biaya Tambahan: <strong>{{ rtrim(rtrim(number_format((float) $revision->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%</strong> ({{ $revision->additional_cost_label }})</span>
+            <span class="text-xs text-slate-500">
+                {{ $revision->additional_cost_label ?: 'Biaya Tambahan' }}:
+                @if($revision->material_additional_cost_percent !== null || $revision->logistics_additional_cost_percent !== null)
+                    Semen <strong>{{ rtrim(rtrim(number_format((float) ($revision->material_additional_cost_percent ?? $revision->additional_cost_percent), 2, ',', '.'), '0'), ',') }}%</strong>
+                    &bull; Logistik <strong>{{ rtrim(rtrim(number_format((float) ($revision->logistics_additional_cost_percent ?? $revision->additional_cost_percent), 2, ',', '.'), '0'), ',') }}%</strong>
+                @else
+                    <strong>{{ rtrim(rtrim(number_format((float) $revision->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%</strong>
+                @endif
+            </span>
         </div>
 
         <div class="overflow-x-auto">
@@ -369,8 +378,14 @@
                             <td class="p-2.5 text-right font-mono">Rp {{ number_format((float) $alt->logistics_unit_price, 2, ',', '.') }}</td>
                             <td class="p-2.5 text-right font-mono font-semibold">Rp {{ number_format((float) $alt->subtotal_hpp1, 2, ',', '.') }}</td>
                             <td class="p-2.5 text-right font-mono text-amber-700">
-                                Rp {{ number_format((float) $alt->additional_cost_amount, 2, ',', '.') }}
-                                <span class="text-[10px] text-slate-400">({{ rtrim(rtrim(number_format((float) $alt->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%)</span>
+                                <div>Rp {{ number_format((float) $alt->additional_cost_amount, 2, ',', '.') }}</div>
+                                @if($alt->material_additional_cost_percent !== null && $alt->logistics_additional_cost_percent !== null && abs((float) $alt->material_additional_cost_percent - (float) $alt->logistics_additional_cost_percent) > 0.0001)
+                                    <div class="text-[9.5px] text-slate-500">
+                                        Semen {{ rtrim(rtrim(number_format((float) $alt->material_additional_cost_percent, 2, ',', '.'), '0'), ',') }}% &bull; Log {{ rtrim(rtrim(number_format((float) $alt->logistics_additional_cost_percent, 2, ',', '.'), '0'), ',') }}%
+                                    </div>
+                                @else
+                                    <span class="text-[10px] text-slate-400">({{ rtrim(rtrim(number_format((float) $alt->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%)</span>
+                                @endif
                             </td>
                             <td class="p-2.5 text-right font-mono font-extrabold text-emerald-900 bg-emerald-50">
                                 Rp {{ number_format((float) $alt->total_hpp1, 0, ',', '.') }} /{{ $alt->unit }}
@@ -392,33 +407,33 @@
     </div>
     </div> <!-- End viewMode data -->
 
-    <!-- Signers & Approval Timeline -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-3 text-xs">
+    <!-- Signers & Approval Timeline (Compact below large PDF layout) -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-2xs space-y-2.5 text-[11px]">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                <h2 class="text-sm font-bold text-slate-900">Status Penandatangan ({{ $revision->approval_mode === 'parallel' ? 'Paralel' : 'Berurutan' }})</h2>
-                <div class="flex flex-wrap gap-1.5 text-[10px]">
+                <h2 class="text-xs font-bold text-slate-900">Status Penandatangan ({{ $revision->approval_mode === 'parallel' ? 'Paralel' : 'Berurutan' }})</h2>
+                <div class="flex flex-wrap gap-1 text-[9.5px]">
                     @foreach($groupProgress as $gp)
                         <span class="px-2 py-0.5 rounded-full font-bold {{ $gp['total'] > 0 && $gp['done'] === $gp['total'] ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700' }}">
-                            {{ $gp['label'] }}: {{ $gp['done'] }}/{{ $gp['total'] }} selesai
+                            {{ $gp['label'] }}: {{ $gp['done'] }}/{{ $gp['total'] }}
                         </span>
                     @endforeach
                 </div>
             </div>
-            <div class="space-y-2.5">
+            <div class="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                 @foreach($revision->signers as $signer)
-                    <div class="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
-                        <div>
-                            <div class="flex items-center gap-2">
-                                <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">{{ $signer->groupLabel() }} #{{ $signer->order_index }}</span>
-                                <span class="font-bold text-slate-900">{{ $signer->name }}</span>
+                    <div class="p-2 rounded-lg border border-slate-200 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-1.5">
+                                <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-bold uppercase">{{ $signer->groupLabel() }} #{{ $signer->order_index }}</span>
+                                <span class="font-bold text-slate-900 truncate">{{ $signer->name }}</span>
                             </div>
-                            <div class="text-[11px] text-slate-500 mt-0.5">{{ $signer->position }} @if($signer->email) &bull; {{ $signer->email }} @endif</div>
+                            <div class="text-[10px] text-slate-500 truncate mt-0.5">{{ $signer->position }} @if($signer->email) &bull; {{ $signer->email }} @endif</div>
                             @if($signer->decision_notes)
-                                <div class="text-[11px] text-slate-600 mt-1 italic">"{{ $signer->decision_notes }}"</div>
+                                <div class="text-[10px] text-slate-600 mt-0.5 italic">"{{ $signer->decision_notes }}"</div>
                             @endif
                         </div>
-                        <div class="text-right">
+                        <div class="text-right flex-shrink-0">
                             @php
                                 $sColor = match ($signer->status) {
                                     'approved' => 'bg-emerald-100 text-emerald-800',
@@ -427,9 +442,9 @@
                                     default => 'bg-amber-100 text-amber-800',
                                 };
                             @endphp
-                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold {{ $sColor }}">{{ strtoupper($signer->status) }}</span>
+                            <span class="px-2 py-0.5 rounded-full text-[9.5px] font-bold {{ $sColor }}">{{ strtoupper($signer->status) }}</span>
                             @if($signer->signed_at)
-                                <div class="text-[10px] text-slate-400 mt-1">{{ $signer->signed_at->format('d/m/Y H:i') }} WIB</div>
+                                <div class="text-[9.5px] text-slate-400 mt-0.5">{{ $signer->signed_at->format('d/m/Y H:i') }}</div>
                             @endif
                         </div>
                     </div>
@@ -437,9 +452,9 @@
             </div>
         </div>
 
-        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-3 text-xs">
-            <h2 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Riwayat Aktivitas &amp; Persetujuan</h2>
-            <div class="space-y-2 max-h-80 overflow-y-auto">
+        <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-2xs space-y-2.5 text-[11px]">
+            <h2 class="text-xs font-bold text-slate-900 border-b border-slate-100 pb-2">Riwayat Aktivitas &amp; Persetujuan</h2>
+            <div class="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                 @forelse($document->approvalHistories as $hist)
                     @php
                         $isSignerDecision = $hist->hpp_signer_id !== null || in_array($hist->action, ['approved', 'rejected', 'revision_requested'], true);
@@ -447,14 +462,14 @@
                             ? $hist->actor_name
                             : $document->displayOwnerName();
                     @endphp
-                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                        <div class="flex items-center justify-between">
-                            <span class="font-bold text-slate-800">{{ strtoupper($hist->action) }} &mdash; {{ $visibleActorName }}</span>
-                            <span class="text-[10px] text-slate-400">{{ $hist->created_at?->format('d/m/Y H:i') }}</span>
+                    <div class="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-bold text-slate-800 truncate">{{ strtoupper($hist->action) }} &mdash; {{ $visibleActorName }}</span>
+                            <span class="text-[9.5px] text-slate-400 flex-shrink-0">{{ $hist->created_at?->format('d/m/Y H:i') }}</span>
                         </div>
-                        <div class="text-[11px] text-slate-600 mt-1">{{ $hist->notes }}</div>
+                        <div class="text-[10px] text-slate-600 mt-0.5">{{ $hist->notes }}</div>
                         @if($hist->to_status)
-                            <div class="text-[10px] text-slate-400 mt-1">{{ $hist->from_status ?? '-' }} &rarr; {{ $hist->to_status }}</div>
+                            <div class="text-[9.5px] text-slate-400 mt-0.5">{{ $hist->from_status ?? '-' }} &rarr; {{ $hist->to_status }}</div>
                         @endif
                     </div>
                 @empty

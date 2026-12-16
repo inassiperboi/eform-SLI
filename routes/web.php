@@ -59,6 +59,7 @@ Route::middleware('auth')->group(function () {
 
     // Submissions (Employee)
     Route::get('/submissions', [SubmissionController::class, 'index'])->name('submissions.index');
+    Route::get('/berita-penyimpangan', [SubmissionController::class, 'deviations'])->name('submissions.deviations');
     Route::get('/submissions/create', [SubmissionController::class, 'create'])->name('submissions.create');
     Route::get('/forms/{formType}/apply/{submission?}', [SubmissionController::class, 'form'])->name('forms.apply');
     Route::post('/forms/{formType}/submit', [SubmissionController::class, 'store'])->name('forms.submit');

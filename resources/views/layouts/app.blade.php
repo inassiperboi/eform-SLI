@@ -21,7 +21,9 @@
         [x-cloak] { display: none !important; }
     </style>
 </head>
-<body class="bg-[#f7f5ef] text-slate-800 antialiased min-h-screen flex flex-col" x-data="{ sidebarOpen: false, userMenuOpen: false, notifOpen: false }">
+<body class="bg-[#f7f5ef] text-slate-800 antialiased min-h-screen flex flex-col"
+      x-data="{ sidebarOpen: false, userMenuOpen: false, notifOpen: false, workspaceFullscreen: false }"
+      @hpp-fullscreen-toggle.window="workspaceFullscreen = Boolean($event.detail); if (workspaceFullscreen) { sidebarOpen = false; }">
 
     <div class="flex flex-1 min-h-screen">
         <!-- Sidebar Backdrop (Mobile) -->
@@ -36,7 +38,8 @@
              class="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm lg:hidden" x-cloak></div>
 
         <!-- Sidebar Navigation -->
-        <aside :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
+        <aside x-show="!workspaceFullscreen"
+               :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
                class="fixed inset-y-0 left-0 z-50 w-72 bg-[#043919] text-white flex flex-col justify-between transition-transform duration-300 ease-in-out lg:translate-x-0 lg:static lg:inset-auto shadow-2xl lg:shadow-none border-r border-[#02240f]">
 
             <div class="flex flex-col h-full overflow-hidden">
@@ -93,6 +96,11 @@
                                class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->query('status') === 'approved' ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
                                 <svg class="w-4 h-4 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                 <span>Disetujui / Selesai</span>
+                            </a>
+                            <a href="{{ route('submissions.deviations') }}"
+                               class="flex items-center px-3 py-2.5 rounded-xl transition {{ request()->routeIs('submissions.deviations') ? 'bg-[#007c36] text-white font-semibold shadow-sm' : 'text-emerald-100/80 hover:bg-white/10 hover:text-white' }}">
+                                <svg class="w-4 h-4 mr-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+                                <span>Berita Penyimpangan</span>
                             </a>
                         </div>
                     </div>
@@ -155,12 +163,7 @@
                                     <span>Menunggu Verifikasi</span>
                                 </div>
                                 @php
-                                    $pendingCount = \App\Models\FormApproval::where('user_id', auth()->id())
-                                        ->where('status', \App\Models\FormApproval::STATUS_IN_REVIEW)
-                                        ->whereHas('submission', function($q) {
-                                            $q->whereIn('status', [\App\Models\FormSubmission::STATUS_WAITING_APPROVAL, \App\Models\FormSubmission::STATUS_IN_REVIEW])
-                                              ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
-                                        })->count();
+                                    $pendingCount = \App\Models\FormApproval::pendingQueueFor((int) auth()->id())->count();
                                 @endphp
                                 @if($pendingCount > 0)
                                     <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white animate-pulse">{{ $pendingCount }}</span>
@@ -419,7 +422,7 @@
         <!-- Main Workspace Area -->
         <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
             <!-- Top Navbar -->
-            <header class="h-16 bg-white border-b border-[#e8e2d5] px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs">
+            <header x-show="!workspaceFullscreen" class="h-16 bg-white border-b border-[#e8e2d5] px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs">
                 <div class="flex items-center space-x-3">
                     <button @click="sidebarOpen = true" class="text-slate-700 hover:text-[#007c36] lg:hidden p-1.5 rounded-lg hover:bg-[#f7f5ef] transition">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>

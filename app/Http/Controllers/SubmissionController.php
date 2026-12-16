@@ -72,6 +72,87 @@ class SubmissionController extends Controller
         return view('submissions.index', compact('submissions', 'formTypes', 'status', 'search'));
     }
 
+    /**
+     * Dedicated Berita Acara Penyimpangan (FBAP) menu for all employees.
+     * Each employee sees submitted FBAP documents from their own division (plus their own drafts),
+     * while Admin and BOD can view across divisions.
+     */
+    public function deviations(Request $request): View
+    {
+        $user = Auth::user()->loadMissing('division');
+        $status = $request->query('status');
+        $search = $request->query('search');
+        $divisionId = $request->query('division_id');
+        $fbapForm = FormType::where('code', 'FBAP')->first();
+
+        $query = FormSubmission::with(['formType', 'currentApproval', 'user.division', 'representedEmployee'])
+            ->whereHas('formType', fn ($ft) => $ft->where('code', 'FBAP'));
+
+        if ($user->isAdmin() || $user->isBod()) {
+            $query->where(function ($q) use ($user): void {
+                $q->where('status', '!=', FormSubmission::STATUS_DRAFT)
+                    ->orWhere('user_id', $user->id)
+                    ->orWhere('created_by_user_id', $user->id);
+            });
+
+            if (!empty($divisionId)) {
+                $query->whereHas('user', fn ($uq) => $uq->where('division_id', (int) $divisionId));
+            }
+        } else {
+            $query->where(function ($q) use ($user): void {
+                $q->where('user_id', $user->id)
+                    ->orWhere('created_by_user_id', $user->id);
+
+                if ($user->division_id !== null) {
+                    $q->orWhere(function ($divQ) use ($user): void {
+                        $divQ->where('status', '!=', FormSubmission::STATUS_DRAFT)
+                            ->whereHas('user', fn ($uq) => $uq->where('division_id', (int) $user->division_id));
+                    });
+                }
+
+                $q->orWhere(function ($appQ) use ($user): void {
+                    $appQ->where('status', '!=', FormSubmission::STATUS_DRAFT)
+                        ->whereHas('approvals', fn ($aq) => $aq->where('user_id', $user->id));
+                });
+            });
+        }
+
+        if ($status === 'draft') {
+            $query->where('status', FormSubmission::STATUS_DRAFT);
+        } elseif ($status === 'waiting') {
+            $query->whereIn('status', [FormSubmission::STATUS_SUBMITTED, FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW]);
+        } elseif ($status === 'approved') {
+            $query->whereIn('status', [FormSubmission::STATUS_APPROVED, FormSubmission::STATUS_COMPLETED]);
+        } elseif ($status === 'rejected') {
+            $query->where('status', FormSubmission::STATUS_REJECTED);
+        } elseif ($status === 'void') {
+            $query->where('status', FormSubmission::STATUS_VOID);
+        }
+
+        if ($search) {
+            $query->where(function ($q) use ($search): void {
+                $q->where('document_number', 'like', "%{$search}%")
+                    ->orWhere('title', 'like', "%{$search}%")
+                    ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%"));
+            });
+        }
+
+        $submissions = $query->latest()->paginate(12)->withQueryString();
+        $divisions = ($user->isAdmin() || $user->isBod())
+            ? Division::where('is_active', true)->orderBy('name')->get()
+            : collect();
+
+        return view('submissions.deviations', compact(
+            'submissions',
+            'fbapForm',
+            'status',
+            'search',
+            'divisions',
+            'divisionId',
+            'user'
+        ));
+    }
+
     public function create(): View
     {
         $priorityCodes = ['FPC' => 1, 'FPI' => 2, 'FIMP' => 3];
@@ -380,10 +461,10 @@ class SubmissionController extends Controller
     public function show(FormSubmission $submission): View
     {
         $user = Auth::user();
+        $submission->loadMissing('formType');
 
-        // Authorization check: Represented owner, delegated creator, verifiers, admins, or HC recap viewers can view
-        $isParticipant = $submission->user_id === $user->id || ($submission->created_by_user_id !== null && $submission->created_by_user_id === $user->id);
-        if (!$isParticipant && !$user->isAdmin() && !$user->isVerifier() && !$user->canAccessEmployeeRecap()) {
+        // Authorization check: Represented owner, delegated creator, verifiers, admins, HC recap viewers, or Business team on FBAP
+        if (!$this->canUserViewSubmission($user, $submission)) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat dokumen ini.');
         }
 
@@ -435,6 +516,11 @@ class SubmissionController extends Controller
 
     public function downloadPdf(FormSubmission $submission)
     {
+        $submission->loadMissing(['formType', 'user', 'representedEmployee']);
+        if (!$this->canUserViewSubmission(Auth::user(), $submission)) {
+            abort(403, 'Anda tidak memiliki hak akses untuk mengunduh PDF dokumen ini.');
+        }
+
         try {
             return $this->pdfService->downloadPdf($submission, Auth::user());
         } catch (Exception $e) {
@@ -444,6 +530,11 @@ class SubmissionController extends Controller
 
     public function streamPdf(FormSubmission $submission)
     {
+        $submission->loadMissing(['formType', 'user', 'representedEmployee']);
+        if (!$this->canUserViewSubmission(Auth::user(), $submission)) {
+            abort(403, 'Anda tidak memiliki hak akses untuk melihat PDF dokumen ini.');
+        }
+
         try {
             return $this->pdfService->streamPdf($submission);
         } catch (Exception $e) {
@@ -459,13 +550,10 @@ class SubmissionController extends Controller
             abort(404, 'Berkas lampiran tidak ditemukan pada dokumen ini.');
         }
 
-        // Authorization: Submitter / Represented employee, Delegated Creator, Assigned Verifier / Verifier role, or Admin
-        $isSubmitter = $submission->user_id === $user->id || ($submission->created_by_user_id !== null && $submission->created_by_user_id === $user->id);
-        $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
-        $isAdmin = $user->isAdmin();
-        $canViewRecap = $user->canAccessEmployeeRecap();
+        $submission->loadMissing('formType');
 
-        if (!$isSubmitter && !$isVerifier && !$isAdmin && !$canViewRecap) {
+        // Authorization check
+        if (!$this->canUserViewSubmission($user, $submission)) {
             abort(403, 'Anda tidak memiliki hak akses untuk mengunduh lampiran dokumen ini.');
         }
 
@@ -493,12 +581,10 @@ class SubmissionController extends Controller
             abort(404, 'Berkas lampiran tidak ditemukan pada dokumen ini.');
         }
 
-        $isSubmitter = $submission->user_id === $user->id || ($submission->created_by_user_id !== null && $submission->created_by_user_id === $user->id);
-        $isVerifier = $user->isVerifier() || $submission->approvals()->where('user_id', $user->id)->exists();
-        $isAdmin = $user->isAdmin();
-        $isHcRecipient = $user->canAccessHcDocumentConfirmation();
+        $submission->loadMissing('formType');
 
-        if (!$isSubmitter && !$isVerifier && !$isAdmin && !$isHcRecipient && !$user->canAccessEmployeeRecap()) {
+        $isHcRecipient = $user->canAccessHcDocumentConfirmation();
+        if (!$this->canUserViewSubmission($user, $submission) && !$isHcRecipient) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat lampiran dokumen ini.');
         }
 
@@ -517,6 +603,39 @@ class SubmissionController extends Controller
             'Content-Disposition' => 'inline; filename="' . $safeFilename . '"',
             'Cache-Control' => 'private, max-age=300',
         ]);
+    }
+
+    /**
+     * Check whether a user may view a submission, its PDF preview, or its attachments.
+     * Submitted BA Penyimpangan (FBAP) documents are viewable by all colleagues in the same division.
+     */
+    protected function canUserViewSubmission(User $user, FormSubmission $submission): bool
+    {
+        $isParticipant = (int) $submission->user_id === (int) $user->id
+            || ($submission->created_by_user_id !== null && (int) $submission->created_by_user_id === (int) $user->id);
+
+        if ($isParticipant || $user->isAdmin() || $user->isVerifier() || $user->canAccessEmployeeRecap()) {
+            return true;
+        }
+
+        if ($submission->approvals()->where('user_id', $user->id)->exists()) {
+            return true;
+        }
+
+        if (strtoupper((string) ($submission->formType?->code ?? '')) === 'FBAP' && $submission->status !== FormSubmission::STATUS_DRAFT) {
+            if ($user->isBod()) {
+                return true;
+            }
+
+            $submission->loadMissing(['user', 'representedEmployee']);
+            $ownerDivisionId = $submission->user?->division_id ?? $submission->representedEmployee?->division_id;
+
+            return $user->division_id !== null
+                && $ownerDivisionId !== null
+                && (int) $user->division_id === (int) $ownerDivisionId;
+        }
+
+        return false;
     }
 
     /**

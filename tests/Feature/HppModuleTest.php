@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Division;
 use App\Models\HppDocument;
 use App\Models\HppProject;
+use App\Models\HppUnit;
 use App\Models\Position;
 use App\Models\User;
 use App\Services\HppCalculationService;
@@ -474,5 +475,83 @@ class HppModuleTest extends TestCase
                 ],
             ],
         ], $overrides);
+    }
+
+    public function test_ctn_unit_is_container_and_split_material_logistics_additional_costs_work(): void
+    {
+        $ctn = HppUnit::where('code', 'CTN')->firstOrFail();
+        $this->assertEquals('Container (CTN)', $ctn->name);
+
+        $calcService = app(HppCalculationService::class);
+        $payload = $this->samplePayload(null, [
+            'material_additional_cost_percent' => 2.0,
+            'logistics_additional_cost_percent' => 1.0,
+            'additional_cost_percent' => 0.0,
+        ]);
+
+        $calculated = $calcService->calculateFromPayload($payload);
+        $alt = $calculated['alternatives'][0];
+        $this->assertEquals(50000.0, (float) $alt['material_unit_price']);
+        $this->assertEquals(5000.0, (float) $alt['logistics_unit_price']);
+        $this->assertEquals(55000.0, (float) $alt['subtotal_hpp1']);
+        $this->assertEquals(2.0, (float) $alt['material_additional_cost_percent']);
+        $this->assertEquals(1000.0, (float) $alt['material_additional_cost_amount']);
+        $this->assertEquals(1.0, (float) $alt['logistics_additional_cost_percent']);
+        $this->assertEquals(50.0, (float) $alt['logistics_additional_cost_amount']);
+        $this->assertEquals(1050.0, (float) $alt['additional_cost_amount']);
+        $this->assertEquals(56050.0, (float) $alt['total_hpp1']);
+
+        $project = HppProject::create([
+            'code' => 'SPLT',
+            'name' => 'Proyek Split Biaya Tambahan',
+            'document_code' => 'RETAIL-SPLIT',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->bisnisUser)->post(route('hpp.store'), $this->samplePayload($project->id, [
+            'material_additional_cost_percent' => 2.0,
+            'logistics_additional_cost_percent' => 1.0,
+            'after_save' => 'draft',
+        ]))->assertRedirect();
+
+        $doc = HppDocument::where('hpp_project_id', $project->id)->firstOrFail();
+        $rev = $doc->currentRevision;
+        $this->assertNotNull($rev);
+        $this->assertEquals(2.0, (float) $rev->material_additional_cost_percent);
+        $this->assertEquals(1.0, (float) $rev->logistics_additional_cost_percent);
+
+        $savedAlt = $rev->shippingAlternatives()->firstOrFail();
+        $this->assertEquals(1000.0, (float) $savedAlt->material_additional_cost_amount);
+        $this->assertEquals(50.0, (float) $savedAlt->logistics_additional_cost_amount);
+        $this->assertEquals(56050.0, (float) $savedAlt->total_hpp1);
+
+        // Create/Edit view has auto-thousand formatting, split additional cost inputs, and fullscreen/minimize toggle
+        $this->actingAs($this->bisnisUser)
+            ->get(route('hpp.edit', $doc->id))
+            ->assertOk()
+            ->assertSee('handleFormattedPriceInput')
+            ->assertSee('Biaya Tambahan Semen (%)')
+            ->assertSee('Biaya Tambahan Logistik (%)')
+            ->assertSee('toggleFullscreen()')
+            ->assertSee('Fullscreen')
+            ->assertSee('Minimize');
+
+        // Show view renders larger PDF preview and compact status/history below
+        $this->actingAs($this->bisnisUser)
+            ->get(route('hpp.show', $doc->id))
+            ->assertOk()
+            ->assertSee('max-w-[1120px]')
+            ->assertSee('min-h-[1120px]')
+            ->assertSee('max-h-56');
+
+        // PDF preview endpoint returns binary PDF, and rendered HTML shows separate Semen & Logistik additional costs
+        $pdfResp = $this->actingAs($this->bisnisUser)
+            ->get(route('hpp.pdf.preview', $doc->id))
+            ->assertOk();
+        $this->assertStringStartsWith('%PDF-', $pdfResp->getContent());
+
+        $pdfHtml = app(\App\Services\HppPdfService::class)->renderHtml($rev->fresh(), true);
+        $this->assertStringContainsString('Biaya Tambahan Semen', $pdfHtml);
+        $this->assertStringContainsString('Biaya Tambahan Logistik', $pdfHtml);
     }
 }

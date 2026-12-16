@@ -42,7 +42,7 @@ return new class extends Migration
         // Seed standard units (editable & extensible by authorized users)
         $now = now();
         $defaultUnits = [
-            ['code' => 'CTN', 'name' => 'Karton (CTN)', 'description' => 'Satuan karton / dus'],
+            ['code' => 'CTN', 'name' => 'Container (CTN)', 'description' => 'Satuan container'],
             ['code' => 'SAK', 'name' => 'Sak (SAK)', 'description' => 'Satuan sak / karung'],
             ['code' => 'TON', 'name' => 'Ton (TON)', 'description' => 'Satuan ton metrik'],
             ['code' => 'KG', 'name' => 'Kilogram (KG)', 'description' => 'Satuan berat kilogram'],

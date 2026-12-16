@@ -410,21 +410,27 @@ class User extends Authenticatable
             return true;
         }
 
-        $divisionCode = strtoupper((string) ($this->division?->code ?? ''));
-        $divisionName = strtolower((string) ($this->division?->name ?? ''));
-        $departmentName = strtolower((string) ($this->department?->name ?? ''));
-
-        if (
-            in_array($divisionCode, ['DIV-BUS', 'BIS'], true)
-            || str_contains($divisionName, 'bisnis')
-            || str_contains($divisionName, 'business')
-            || str_contains($departmentName, 'bisnis')
-            || str_contains($departmentName, 'business')
-        ) {
+        if ($this->isBusinessTeam()) {
             return true;
         }
 
         return false;
+    }
+
+    /**
+     * Determine whether this user belongs to Divisi Bisnis & Logistik (Tim Bisnis).
+     */
+    public function isBusinessTeam(): bool
+    {
+        $divisionCode = strtoupper((string) ($this->division?->code ?? ''));
+        $divisionName = strtolower((string) ($this->division?->name ?? ''));
+        $departmentName = strtolower((string) ($this->department?->name ?? ''));
+
+        return in_array($divisionCode, ['DIV-BUS', 'BIS'], true)
+            || str_contains($divisionName, 'bisnis')
+            || str_contains($divisionName, 'business')
+            || str_contains($departmentName, 'bisnis')
+            || str_contains($departmentName, 'business');
     }
 
     /**

@@ -416,7 +416,19 @@
                     <td class="text-right">{{ number_format((float) $alt->material_unit_price, 2, ',', '.') }} /{{ $alt->unit }}</td>
                     <td rowspan="3" style="vertical-align: middle; font-size: 7.8px;">
                         <div>Subtotal HPP 1: <strong>Rp {{ number_format((float) $alt->subtotal_hpp1, 2, ',', '.') }}</strong></div>
-                        <div>{{ $revision->additional_cost_label ?: 'Biaya Tambahan' }} ({{ rtrim(rtrim(number_format((float) $alt->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%): <strong>Rp {{ number_format((float) $alt->additional_cost_amount, 2, ',', '.') }}</strong></div>
+                        @php
+                            $matAddPct = $alt->material_additional_cost_percent ?? $alt->additional_cost_percent;
+                            $logAddPct = $alt->logistics_additional_cost_percent ?? $alt->additional_cost_percent;
+                            $hasSplitPct = abs((float) $matAddPct - (float) $logAddPct) > 0.0001;
+                            $costLabel = $revision->additional_cost_label ?: 'Biaya Tambahan';
+                        @endphp
+                        @if($hasSplitPct)
+                            <div>{{ $costLabel }} Semen ({{ rtrim(rtrim(number_format((float) $matAddPct, 2, ',', '.'), '0'), ',') }}%): <strong>Rp {{ number_format((float) $alt->material_additional_cost_amount, 2, ',', '.') }}</strong></div>
+                            <div>{{ $costLabel }} Logistik ({{ rtrim(rtrim(number_format((float) $logAddPct, 2, ',', '.'), '0'), ',') }}%): <strong>Rp {{ number_format((float) $alt->logistics_additional_cost_amount, 2, ',', '.') }}</strong></div>
+                            <div>Total {{ $costLabel }}: <strong>Rp {{ number_format((float) $alt->additional_cost_amount, 2, ',', '.') }}</strong></div>
+                        @else
+                            <div>{{ $costLabel }} ({{ rtrim(rtrim(number_format((float) $alt->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%): <strong>Rp {{ number_format((float) $alt->additional_cost_amount, 2, ',', '.') }}</strong></div>
+                        @endif
                         @if($alt->marketing_note)
                             <div style="margin-top: 2px;">{{ $alt->marketing_note }}</div>
                         @endif
@@ -454,7 +466,17 @@
                     <td>: {{ $alt->material_name }}</td>
                     <td class="text-right">{{ number_format((float) $alt->material_unit_price, 2, ',', '.') }} /{{ $alt->unit }}</td>
                     <td rowspan="3" style="vertical-align: middle; font-size: 7.8px;">
-                        <div>Include {{ $revision->additional_cost_label ?: 'Biaya Tambahan' }} {{ rtrim(rtrim(number_format((float) $alt->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%</div>
+                        @php
+                            $matAddPctBlue = $alt->material_additional_cost_percent ?? $alt->additional_cost_percent;
+                            $logAddPctBlue = $alt->logistics_additional_cost_percent ?? $alt->additional_cost_percent;
+                            $hasSplitPctBlue = abs((float) $matAddPctBlue - (float) $logAddPctBlue) > 0.0001;
+                            $costLabelBlue = $revision->additional_cost_label ?: 'Biaya Tambahan';
+                        @endphp
+                        @if($hasSplitPctBlue)
+                            <div>Include {{ $costLabelBlue }} Semen {{ rtrim(rtrim(number_format((float) $matAddPctBlue, 2, ',', '.'), '0'), ',') }}% &amp; Logistik {{ rtrim(rtrim(number_format((float) $logAddPctBlue, 2, ',', '.'), '0'), ',') }}%</div>
+                        @else
+                            <div>Include {{ $costLabelBlue }} {{ rtrim(rtrim(number_format((float) $alt->additional_cost_percent, 2, ',', '.'), '0'), ',') }}%</div>
+                        @endif
                         @if($alt->marketing_note)
                             <div style="margin-top: 2px;">{{ $alt->marketing_note }}</div>
                         @endif

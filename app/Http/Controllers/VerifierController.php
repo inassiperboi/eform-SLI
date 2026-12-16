@@ -32,14 +32,9 @@ class VerifierController extends Controller
         $search = trim((string) $request->query('search', ''));
         $selectedFormTypeId = $request->filled('form_type_id') ? (int) $request->query('form_type_id') : null;
 
-        // Pending verifications actively waiting for current user's decision (strictly their active step)
+        // Pending verifications actively waiting for current user's decision (or FBAP GM bypass turn)
         $baseQuery = FormApproval::with(['submission.formType', 'submission.user'])
-            ->where('user_id', $user->id)
-            ->where('status', FormApproval::STATUS_IN_REVIEW)
-            ->whereHas('submission', function ($q) {
-                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
-                    ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
-            });
+            ->pendingQueueFor($user->id);
 
         if ($search !== '') {
             $baseQuery->whereHas('submission', function ($q) use ($search) {
@@ -233,10 +228,12 @@ class VerifierController extends Controller
         $isHrRealisasiStep = $currentApproval !== null
             && strtoupper((string) ($submission->formType?->code ?? '')) === 'FPRD'
             && str_contains(strtolower((string) $currentApproval->step_name), 'pengisian realisasi');
-        $isCurrentVerifier = $currentApproval && ($currentApproval->user_id === $user->id || ($isHrRealisasiStep && $user->isHr()));
+        $isFbapGmBypass = FormApproval::canUserBypassStep1AsFbapGm($submission, $user);
+        $isCurrentVerifier = ($currentApproval && ($currentApproval->user_id === $user->id || ($isHrRealisasiStep && $user->isHr())))
+            || $isFbapGmBypass;
         $isSuperAdmin = $user->hasRole('Super Administrator');
 
-        // Strictly verify that it is the user's turn to decide
+        // Strictly verify that it is the user's turn to decide (or FBAP GM bypass)
         $canDecide = false;
         if (in_array($submission->status, [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])) {
             if ($isCurrentVerifier) {
@@ -258,6 +255,7 @@ class VerifierController extends Controller
             'currentApproval',
             'userApproval',
             'canDecide',
+            'isFbapGmBypass',
             'user',
             'pdfPreviewHtml'
         ));
@@ -516,8 +514,10 @@ class VerifierController extends Controller
             ->orderByDesc('step_order')
             ->first();
 
-        // Enforce sequential check: cannot approve if assigned to a future step
-        if ($userApproval && $userApproval->step_order > $submission->current_step_order) {
+        $isFbapGmBypass = FormApproval::canUserBypassStep1AsFbapGm($submission, $user);
+
+        // Enforce sequential check: cannot approve if assigned to a future step (unless FBAP GM bypass)
+        if ($userApproval && $userApproval->step_order > $submission->current_step_order && !$isFbapGmBypass) {
             return back()->with('error', "Dokumen #{$submission->document_number} belum dapat diproses oleh Anda. Saat ini dokumen masih menunggu persetujuan pada Tahap {$submission->current_step_order}: {$currentApproval?->step_name} ({$currentApproval?->verifier_name}).");
         }
 
@@ -527,7 +527,7 @@ class VerifierController extends Controller
 
         if (
             !$currentApproval
-            || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !($isHrRealisasiStep && $user->isHr()))
+            || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !($isHrRealisasiStep && $user->isHr()) && !$isFbapGmBypass)
         ) {
             return back()->with('error', "Anda tidak memiliki kewenangan untuk melakukan persetujuan pada tahapan ini.");
         }
@@ -566,12 +566,14 @@ class VerifierController extends Controller
             ->where('user_id', $user->id)
             ->first();
 
-        // Enforce sequential check: cannot reject if assigned to a future step
-        if ($userApproval && $userApproval->step_order > $submission->current_step_order) {
+        $isFbapGmBypass = FormApproval::canUserBypassStep1AsFbapGm($submission, $user);
+
+        // Enforce sequential check: cannot reject if assigned to a future step (unless FBAP GM bypass)
+        if ($userApproval && $userApproval->step_order > $submission->current_step_order && !$isFbapGmBypass) {
             return back()->with('error', "Dokumen #{$submission->document_number} belum dapat ditolak oleh Anda karena saat ini masih berada pada Tahap {$submission->current_step_order}: {$currentApproval?->step_name}.");
         }
 
-        if (!$currentApproval || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator'))) {
+        if (!$currentApproval || ($currentApproval->user_id !== $user->id && !$user->hasRole('Super Administrator') && !$isFbapGmBypass)) {
             return back()->with('error', "Anda tidak memiliki kewenangan untuk memproses penolakan pada tahapan ini.");
         }
 

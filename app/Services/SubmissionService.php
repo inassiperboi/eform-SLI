@@ -343,6 +343,23 @@ class SubmissionService
                 NotificationService::notifyVerifierAssigned($submission, $firstVerifierUser, $firstStepName);
             }
 
+            // For FBAP with Manager (Step 1) + GM (Step 2), also notify GM so GM can bypass if Manager is unavailable
+            if (strtoupper((string) $formType->code) === 'FBAP' && count($steps) >= 2) {
+                $step1NameLower = strtolower((string) ($steps[0]['step_name'] ?? ''));
+                $step2UserId = (int) ($steps[1]['user_id'] ?? 0);
+                if (
+                    str_contains($step1NameLower, 'manager')
+                    && !str_contains($step1NameLower, 'general manager')
+                    && $step2UserId > 0
+                    && $step2UserId !== (int) ($firstVerifierUser?->id ?? 0)
+                ) {
+                    $gmUser = User::find($step2UserId);
+                    if ($gmUser) {
+                        NotificationService::notifyVerifierAssigned($submission, $gmUser, (string) ($steps[1]['step_name'] ?? 'Mengetahui Atasan (Bypass GM)'));
+                    }
+                }
+            }
+
             // Audit Log
             if ($oldRepId !== null && (int) $oldRepId !== (int) $representedUser->id) {
                 $oldRepUser = User::find($oldRepId);

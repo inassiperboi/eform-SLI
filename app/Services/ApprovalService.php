@@ -28,6 +28,37 @@ class ApprovalService
                 throw new Exception("Dokumen ini tidak dalam status menunggu persetujuan (status saat ini: {$submission->status}).");
             }
 
+            // Find current approval step (or handle FBAP GM bypass when Manager Stage 1 has not approved yet)
+            if (FormApproval::canUserBypassStep1AsFbapGm($submission, $verifier)) {
+                $bypassedStep1 = FormApproval::where('form_submission_id', $submission->id)
+                    ->where('step_order', 1)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $bypassedStep1->status = FormApproval::STATUS_SKIPPED;
+                $bypassedStep1->decided_at = now();
+                $bypassedStep1->notes = 'Bypass langsung oleh General Manager.';
+                $bypassedStep1->save();
+
+                $submission->approved_steps_count += 1;
+                $submission->current_step_order = 2;
+                $submission->save();
+
+                ApprovalHistory::create([
+                    'form_submission_id' => $submission->id,
+                    'form_approval_id' => $bypassedStep1->id,
+                    'user_id' => $verifier->id,
+                    'action' => 'BYPASS_GM',
+                    'step_order' => 1,
+                    'step_name' => $bypassedStep1->step_name,
+                    'previous_status' => $submission->status,
+                    'new_status' => FormSubmission::STATUS_IN_REVIEW,
+                    'comments' => "Tahap Manager ({$bypassedStep1->verifier_name}) dilewati via bypass oleh General Manager ({$verifier->name}).",
+                    'ip_address' => request()->ip(),
+                    'action_at' => now(),
+                ]);
+            }
+
             // Find current approval step
             $currentApproval = FormApproval::where('form_submission_id', $submission->id)
                 ->where('step_order', $submission->current_step_order)
@@ -196,10 +227,25 @@ class ApprovalService
         }
 
         return DB::transaction(function () use ($submission, $verifier, $rejectionReason) {
-            $submission = FormSubmission::where('id', $submission->id)->lockForUpdate()->firstOrFail();
+            $submission = FormSubmission::with(['formType', 'approvals'])->where('id', $submission->id)->lockForUpdate()->firstOrFail();
 
             if (!in_array($submission->status, [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])) {
                 throw new Exception("Dokumen ini tidak dalam status menunggu persetujuan.");
+            }
+
+            if (FormApproval::canUserBypassStep1AsFbapGm($submission, $verifier)) {
+                $bypassedStep1 = FormApproval::where('form_submission_id', $submission->id)
+                    ->where('step_order', 1)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $bypassedStep1->status = FormApproval::STATUS_SKIPPED;
+                $bypassedStep1->decided_at = now();
+                $bypassedStep1->notes = 'Dilewati karena penolakan langsung oleh General Manager.';
+                $bypassedStep1->save();
+
+                $submission->current_step_order = 2;
+                $submission->save();
             }
 
             $currentApproval = FormApproval::where('form_submission_id', $submission->id)

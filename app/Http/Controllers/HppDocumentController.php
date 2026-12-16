@@ -1101,6 +1101,8 @@ class HppDocumentController extends Controller
             'logistics_section_label' => ['nullable', 'string', 'max:60'],
             'material_section_title' => ['nullable', 'string', 'max:120'],
             'additional_cost_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'material_additional_cost_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'logistics_additional_cost_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'additional_cost_label' => ['nullable', 'string', 'max:150'],
             'tax_note' => ['nullable', 'string', 'max:100'],
             'valid_from' => ['nullable', 'date'],

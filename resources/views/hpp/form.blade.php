@@ -22,6 +22,8 @@
         'logistics_section_label' => $revision?->logistics_section_label ?? 'OPSI 1',
         'material_section_title' => $revision?->material_section_title ?? 'B. DATA BARANG / MATERIAL',
         'additional_cost_percent' => $revision?->additional_cost_percent ?? 0,
+        'material_additional_cost_percent' => $revision?->material_additional_cost_percent ?? ($revision?->additional_cost_percent ?? 0),
+        'logistics_additional_cost_percent' => $revision?->logistics_additional_cost_percent ?? ($revision?->additional_cost_percent ?? 0),
         'additional_cost_label' => $revision?->additional_cost_label ?? 'Biaya Tambahan',
         'tax_note' => $revision?->tax_note ?? 'EXCLUDE PPN 11%',
         'valid_from' => $revision?->valid_from?->format('Y-m-d') ?? now()->toDateString(),
@@ -83,6 +85,8 @@
                 'shipping_condition_name' => $a->shipping_condition_name,
                 'so_destination' => $a->so_destination ?? '',
                 'additional_cost_percent' => $a->additional_cost_percent,
+                'material_additional_cost_percent' => $a->material_additional_cost_percent ?? $a->additional_cost_percent,
+                'logistics_additional_cost_percent' => $a->logistics_additional_cost_percent ?? $a->additional_cost_percent,
                 'marketing_note' => $a->marketing_note ?? '',
                 'is_selected_for_final' => (bool) $a->is_selected_for_final,
             ])->values()->all()
@@ -157,9 +161,16 @@
         : now()->timezone('Asia/Jakarta')->format('H:i') . ' WIB';
 @endphp
 
-<div x-data="hppStructuredForm()" x-init="init()" class="max-w-[1220px] mx-auto space-y-4 pb-16">
+<div x-data="hppStructuredForm()"
+     x-init="init()"
+     @keydown.escape.window="if (isFullscreen && !showSubmitConfirm && !showProjectModal && !showItemModal && !showUnitModal && !historyDrawerOpen) { setFullscreen(false) }"
+     :style="isFullscreen ? 'position: fixed; inset: 0; z-index: 9999; background-color: #f7f5ef; overflow-y: auto; padding: 16px 24px;' : ''"
+     :class="isFullscreen ? 'fixed inset-0 z-50 bg-[#f7f5ef] overflow-y-auto px-3 sm:px-6 py-4' : ''">
+<div :style="isFullscreen ? 'max-width: 1480px; margin-left: auto; margin-right: auto;' : ''"
+     :class="isFullscreen ? 'mx-auto space-y-4 pb-16' : 'max-w-[1220px] mx-auto space-y-4 pb-16'">
     <!-- Top Floating Action Bar -->
-    <div class="bg-white rounded-2xl px-4 py-3 border border-slate-200 shadow-xs space-y-2.5">
+    <div :class="isFullscreen ? 'sticky top-0 z-30 shadow-md border-slate-300' : 'shadow-xs border-slate-200'"
+         class="bg-white rounded-2xl px-4 py-3 border space-y-2.5 transition">
         <div class="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
             <div class="flex flex-wrap lg:flex-nowrap items-center gap-2 text-xs min-w-0 flex-1">
                 <a href="{{ route('hpp.index') }}" @click.prevent="exitToIndex()" class="font-bold text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0">&larr; Daftar HPP 1</a>
@@ -180,6 +191,18 @@
             </div>
 
             <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
+                <button type="button" @click="toggleFullscreen()"
+                        :title="isFullscreen ? 'Minimize ke tampilan normal (Esc)' : 'Tampilkan halaman form secara fullscreen'"
+                        :class="isFullscreen ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 border text-xs font-bold rounded-xl transition whitespace-nowrap">
+                    <svg x-show="!isFullscreen" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path>
+                    </svg>
+                    <svg x-show="isFullscreen" x-cloak class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 9V4H4m0 0l5 5M15 9V4h5m0 0l-5 5M9 15v5H4m0 0l5-5m6 0l5 5m0-5v5h-5"></path>
+                    </svg>
+                    <span x-text="isFullscreen ? 'Minimize' : 'Fullscreen'"></span>
+                </button>
                 <button type="button" x-show="documentId" x-cloak @click="historyDrawerOpen = true"
                         class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold rounded-xl transition whitespace-nowrap">
                     Riwayat Edit
@@ -377,8 +400,11 @@
                                         </div>
                                     </div>
                                     <span class="text-slate-500 font-semibold ml-1">QTY:</span>
-                                    <input type="number" step="any" min="0" x-model.number="form.quantity" placeholder="0"
-                                           class="w-20 border-b border-dashed border-slate-300 text-right font-mono font-bold bg-transparent focus:outline-none focus:border-[#007c36]">
+                                    <input type="text" inputmode="decimal"
+                                           :value="formatEditableNumber(form.quantity)"
+                                           @input="handleFormattedPriceInput(form, 'quantity', $event.target.value, $event)"
+                                           placeholder="0"
+                                           class="w-24 border-b border-dashed border-slate-300 text-right font-mono font-bold bg-transparent focus:outline-none focus:border-[#007c36]">
                                     <input type="text" list="unitSuggestions" x-model="form.unit" @input="syncHeaderUnitId()" placeholder="sak"
                                            class="w-16 border-b border-dashed border-slate-300 text-center font-bold bg-transparent focus:outline-none focus:border-[#007c36]">
                                     @if(auth()->user()->canManageHppMasters())
@@ -469,8 +495,11 @@
                                 </td>
                                 <td class="border border-slate-700 p-1">
                                     <div class="flex items-center justify-end gap-0.5">
-                                        <input type="number" step="any" min="0" x-model.number="row.price"
-                                               class="w-20 bg-transparent border-b border-dashed border-slate-300 text-right font-mono font-semibold focus:outline-none">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatEditableNumber(row.price)"
+                                               @input="handleFormattedPriceInput(row, 'price', $event.target.value, $event)"
+                                               placeholder="0"
+                                               class="w-24 bg-transparent border-b border-dashed border-slate-300 text-right font-mono font-semibold focus:outline-none">
                                         <span class="text-slate-400">/</span>
                                         <input type="text" list="unitSuggestions" x-model="row.price_unit" placeholder="ctn"
                                                class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center uppercase text-[10px] focus:outline-none">
@@ -535,8 +564,11 @@
                                         </div>
                                         <div class="flex items-center gap-1 text-[10px]">
                                             <span class="text-slate-600 font-semibold">+Jasa:</span>
-                                            <input type="number" step="any" min="0" x-model.number="cond.extra_fee"
-                                                   class="w-16 bg-white border border-slate-300 rounded px-1 py-0.5 text-right font-mono">
+                                            <input type="text" inputmode="decimal"
+                                                   :value="formatEditableNumber(cond.extra_fee)"
+                                                   @input="handleFormattedPriceInput(cond, 'extra_fee', $event.target.value, $event)"
+                                                   placeholder="0"
+                                                   class="w-20 bg-white border border-slate-300 rounded px-1 py-0.5 text-right font-mono">
                                             <span class="text-slate-500 font-bold">&divide;</span>
                                             <input type="number" step="any" min="0.0001" x-model.number="cond.unit_divisor"
                                                    class="w-12 bg-white border border-slate-300 rounded px-1 py-0.5 text-center font-mono">
@@ -621,8 +653,11 @@
                                 </td>
                                 <td class="border border-slate-700 p-1">
                                     <div class="flex items-center justify-end gap-0.5">
-                                        <input type="number" step="any" min="0" x-model.number="mat.price"
-                                               class="w-20 bg-transparent border-b border-dashed border-slate-300 text-right font-mono font-bold focus:outline-none">
+                                        <input type="text" inputmode="decimal"
+                                               :value="formatEditableNumber(mat.price)"
+                                               @input="handleFormattedPriceInput(mat, 'price', $event.target.value, $event)"
+                                               placeholder="0"
+                                               class="w-24 bg-transparent border-b border-dashed border-slate-300 text-right font-mono font-bold focus:outline-none">
                                         <span class="text-slate-400">/</span>
                                         <input type="text" list="unitSuggestions" x-model="mat.unit" placeholder="sak"
                                                class="w-10 bg-transparent border-b border-dashed border-slate-300 text-center uppercase text-[10px] focus:outline-none">
@@ -669,8 +704,13 @@
                 <div class="flex flex-wrap items-center gap-2.5">
                     <span class="font-black text-slate-900">Alternatif Kondisi Pengiriman</span>
                     <div class="flex items-center gap-1">
-                        <span class="text-slate-600">Biaya Tambahan (%):</span>
-                        <input type="number" step="0.01" min="0" max="100" x-model.number="form.additional_cost_percent"
+                        <span class="text-slate-600">Biaya Tambahan Semen (%):</span>
+                        <input type="number" step="0.01" min="0" max="100" x-model.number="form.material_additional_cost_percent"
+                               class="w-14 bg-white border border-slate-300 rounded px-1.5 py-0.5 text-center font-mono font-bold">
+                    </div>
+                    <div class="flex items-center gap-1">
+                        <span class="text-slate-600">Biaya Tambahan Logistik (%):</span>
+                        <input type="number" step="0.01" min="0" max="100" x-model.number="form.logistics_additional_cost_percent"
                                class="w-14 bg-white border border-slate-300 rounded px-1.5 py-0.5 text-center font-mono font-bold">
                     </div>
                     <div class="flex items-center gap-1">
@@ -736,11 +776,20 @@
                             <td class="border border-slate-800 px-2 py-1 text-right font-mono" x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></td>
                             <td rowspan="3" class="border border-slate-800 px-2.5 py-1.5 align-middle space-y-1 bg-white/60">
                                 <div>Subtotal HPP 1: <strong class="font-mono" x-text="formatRp(altSubtotal(alt))"></strong></div>
-                                <div class="flex items-center gap-1">
-                                    <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (%):'"></span>
-                                    <input type="number" step="0.01" min="0" x-model.number="alt.additional_cost_percent" :placeholder="form.additional_cost_percent"
+                                <div class="flex flex-wrap items-center gap-1 text-[10px]">
+                                    <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' Semen (%):'"></span>
+                                    <input type="number" step="0.01" min="0" x-model.number="alt.material_additional_cost_percent" :placeholder="form.material_additional_cost_percent"
                                            class="w-12 bg-white border border-slate-300 rounded px-1 py-0 text-center font-mono">
-                                    <strong class="font-mono" x-text="formatRp(altAdditionalAmount(alt))"></strong>
+                                    <strong class="font-mono" x-text="formatRp(altMaterialAdditionalAmount(alt))"></strong>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-1 text-[10px]">
+                                    <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' Logistik (%):'"></span>
+                                    <input type="number" step="0.01" min="0" x-model.number="alt.logistics_additional_cost_percent" :placeholder="form.logistics_additional_cost_percent"
+                                           class="w-12 bg-white border border-slate-300 rounded px-1 py-0 text-center font-mono">
+                                    <strong class="font-mono" x-text="formatRp(altLogisticsAdditionalAmount(alt))"></strong>
+                                </div>
+                                <div class="text-[10px] text-slate-600">
+                                    Total Biaya Tambahan: <strong class="font-mono text-slate-900" x-text="formatRp(altAdditionalAmount(alt))"></strong>
                                 </div>
                                 <input type="text" x-model="alt.marketing_note" placeholder="Catatan marketing / alternatif..."
                                        class="w-full bg-white/80 border-b border-dashed border-slate-400 px-1 py-0.5 text-[10px] focus:outline-none">
@@ -1016,6 +1065,7 @@
         </div>
     </div>
 </div>
+</div>
 
 <script>
 function hppStructuredForm() {
@@ -1031,6 +1081,7 @@ function hppStructuredForm() {
         lastModifiedText: @json($lastModifiedInitialText),
         lockOrConflictMessage: '',
         historyDrawerOpen: false,
+        isFullscreen: false,
         autosaveState: 'saved',
         autosaveTimer: null,
         isDirtyForAutosave: false,
@@ -1575,6 +1626,8 @@ function hppStructuredForm() {
                         shipping_condition_name: cond.name,
                         so_destination: mat.so_destination || '',
                         additional_cost_percent: null,
+                        material_additional_cost_percent: null,
+                        logistics_additional_cost_percent: null,
                         marketing_note: '',
                         is_selected_for_final: true,
                     });
@@ -1594,6 +1647,8 @@ function hppStructuredForm() {
                 shipping_condition_name: firstCond ? firstCond.name : '',
                 so_destination: firstMat ? (firstMat.so_destination || '') : '',
                 additional_cost_percent: null,
+                material_additional_cost_percent: null,
+                logistics_additional_cost_percent: null,
                 marketing_note: '',
                 is_selected_for_final: true,
             });
@@ -1646,8 +1701,36 @@ function hppStructuredForm() {
             return Math.max(0, Number(this.form.additional_cost_percent) || 0);
         },
 
+        altMaterialPercent(alt) {
+            if (alt.material_additional_cost_percent !== null && alt.material_additional_cost_percent !== '' && alt.material_additional_cost_percent !== undefined) {
+                return Math.max(0, Number(alt.material_additional_cost_percent) || 0);
+            }
+            if (this.form.material_additional_cost_percent !== null && this.form.material_additional_cost_percent !== '' && this.form.material_additional_cost_percent !== undefined) {
+                return Math.max(0, Number(this.form.material_additional_cost_percent) || 0);
+            }
+            return this.altPercent(alt);
+        },
+
+        altLogisticsPercent(alt) {
+            if (alt.logistics_additional_cost_percent !== null && alt.logistics_additional_cost_percent !== '' && alt.logistics_additional_cost_percent !== undefined) {
+                return Math.max(0, Number(alt.logistics_additional_cost_percent) || 0);
+            }
+            if (this.form.logistics_additional_cost_percent !== null && this.form.logistics_additional_cost_percent !== '' && this.form.logistics_additional_cost_percent !== undefined) {
+                return Math.max(0, Number(this.form.logistics_additional_cost_percent) || 0);
+            }
+            return this.altPercent(alt);
+        },
+
+        altMaterialAdditionalAmount(alt) {
+            return this.altMaterialPrice(alt) * (this.altMaterialPercent(alt) / 100);
+        },
+
+        altLogisticsAdditionalAmount(alt) {
+            return this.altLogisticsPrice(alt) * (this.altLogisticsPercent(alt) / 100);
+        },
+
         altAdditionalAmount(alt) {
-            return this.altSubtotal(alt) * (this.altPercent(alt) / 100);
+            return this.altMaterialAdditionalAmount(alt) + this.altLogisticsAdditionalAmount(alt);
         },
 
         altFinalTotal(alt) {
@@ -1712,6 +1795,30 @@ function hppStructuredForm() {
             }
         },
 
+        formatEditableNumber(val) {
+            if (val === null || val === undefined || val === '') return '';
+            const num = Number(val);
+            if (!Number.isFinite(num)) return '';
+            return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 }).format(num);
+        },
+
+        handleFormattedPriceInput(targetObj, fieldName, rawInput, event) {
+            const str = String(rawInput ?? '');
+            const cleaned = str.replace(/[^0-9,]/g, '');
+            const parts = cleaned.split(',');
+            const intPart = parts[0].replace(/^0+(?=\d)/, '');
+            const hasComma = parts.length > 1;
+            const decPart = hasComma ? parts.slice(1).join('').slice(0, 4) : '';
+            const numericStr = (intPart || '0') + (hasComma ? '.' + decPart : '');
+            targetObj[fieldName] = cleaned === '' ? 0 : (parseFloat(numericStr) || 0);
+
+            const intFormatted = intPart === '' ? '' : intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            const display = hasComma ? ((intFormatted || '0') + ',' + decPart) : intFormatted;
+            if (event && event.target && event.target.value !== display) {
+                event.target.value = display;
+            }
+        },
+
         formatNum(num) {
             const val = Number(num) || 0;
             return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(val);
@@ -1723,6 +1830,16 @@ function hppStructuredForm() {
 
         openSubmitConfirm() {
             this.showSubmitConfirm = true;
+        },
+
+        setFullscreen(state) {
+            this.isFullscreen = Boolean(state);
+            document.body.style.overflow = this.isFullscreen ? 'hidden' : '';
+            window.dispatchEvent(new CustomEvent('hpp-fullscreen-toggle', { detail: this.isFullscreen }));
+        },
+
+        toggleFullscreen() {
+            this.setFullscreen(!this.isFullscreen);
         },
 
         submitAction(actionName) {

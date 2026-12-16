@@ -196,6 +196,15 @@ class HppCalculationService
             $conditionByKey[$codeKey] = $row;
         }
 
+        $hasHeaderMatPct = array_key_exists('material_additional_cost_percent', $payload)
+            && $payload['material_additional_cost_percent'] !== null
+            && $payload['material_additional_cost_percent'] !== '';
+        $hasHeaderLogPct = array_key_exists('logistics_additional_cost_percent', $payload)
+            && $payload['logistics_additional_cost_percent'] !== null
+            && $payload['logistics_additional_cost_percent'] !== '';
+        $headerMatPercent = $hasHeaderMatPct ? max(0.0, (float) $payload['material_additional_cost_percent']) : null;
+        $headerLogPercent = $hasHeaderLogPct ? max(0.0, (float) $payload['logistics_additional_cost_percent']) : null;
+
         $additionalCostPercent = max(0.0, (float) ($payload['additional_cost_percent'] ?? 0));
         $taxNote = trim((string) ($payload['tax_note'] ?? 'EXCLUDE PPN 11%')) ?: 'EXCLUDE PPN 11%';
         $rawAlternatives = $payload['alternatives'] ?? [];
@@ -237,11 +246,43 @@ class HppCalculationService
                 : max(0.0, (float) ($alt['logistics_unit_price'] ?? 0));
 
             $subtotalHpp1 = round($matPrice + $logPrice, 4);
-            $altPercent = isset($alt['additional_cost_percent']) && $alt['additional_cost_percent'] !== '' && $alt['additional_cost_percent'] !== null
-                ? max(0.0, (float) $alt['additional_cost_percent'])
-                : $additionalCostPercent;
 
-            $additionalCostAmount = round($subtotalHpp1 * ($altPercent / 100.0), 4);
+            $hasAltMatPct = array_key_exists('material_additional_cost_percent', $alt)
+                && $alt['material_additional_cost_percent'] !== null
+                && $alt['material_additional_cost_percent'] !== '';
+            $hasAltLogPct = array_key_exists('logistics_additional_cost_percent', $alt)
+                && $alt['logistics_additional_cost_percent'] !== null
+                && $alt['logistics_additional_cost_percent'] !== '';
+            $hasAltCombinedPct = array_key_exists('additional_cost_percent', $alt)
+                && $alt['additional_cost_percent'] !== null
+                && $alt['additional_cost_percent'] !== '';
+
+            $useSplit = $hasAltMatPct || $hasAltLogPct || $hasHeaderMatPct || $hasHeaderLogPct;
+            if ($useSplit) {
+                $matPct = $hasAltMatPct
+                    ? max(0.0, (float) $alt['material_additional_cost_percent'])
+                    : ($headerMatPercent ?? ($hasAltCombinedPct ? max(0.0, (float) $alt['additional_cost_percent']) : $additionalCostPercent));
+                $logPct = $hasAltLogPct
+                    ? max(0.0, (float) $alt['logistics_additional_cost_percent'])
+                    : ($headerLogPercent ?? ($hasAltCombinedPct ? max(0.0, (float) $alt['additional_cost_percent']) : $additionalCostPercent));
+
+                $matAddAmount = round($matPrice * ($matPct / 100.0), 4);
+                $logAddAmount = round($logPrice * ($logPct / 100.0), 4);
+                $additionalCostAmount = round($matAddAmount + $logAddAmount, 4);
+                $altPercent = $subtotalHpp1 > 0
+                    ? round(($additionalCostAmount / $subtotalHpp1) * 100.0, 4)
+                    : ($matPct === $logPct ? $matPct : 0.0);
+            } else {
+                $altPercent = $hasAltCombinedPct
+                    ? max(0.0, (float) $alt['additional_cost_percent'])
+                    : $additionalCostPercent;
+                $matPct = $altPercent;
+                $logPct = $altPercent;
+                $matAddAmount = round($matPrice * ($matPct / 100.0), 4);
+                $logAddAmount = round($logPrice * ($logPct / 100.0), 4);
+                $additionalCostAmount = round($subtotalHpp1 * ($altPercent / 100.0), 4);
+            }
+
             $rawTotal = round($subtotalHpp1 + $additionalCostAmount, 6);
             $roundedTotal = $this->roundUp($rawTotal);
 
@@ -256,6 +297,10 @@ class HppCalculationService
                 'logistics_unit_price' => $logPrice,
                 'subtotal_hpp1' => $subtotalHpp1,
                 'additional_cost_percent' => $altPercent,
+                'material_additional_cost_percent' => $matPct,
+                'material_additional_cost_amount' => $matAddAmount,
+                'logistics_additional_cost_percent' => $logPct,
+                'logistics_additional_cost_amount' => $logAddAmount,
                 'additional_cost_amount' => $additionalCostAmount,
                 'raw_total_hpp1' => $rawTotal,
                 'total_hpp1' => $roundedTotal,
@@ -274,6 +319,8 @@ class HppCalculationService
             'shipping_conditions' => $shippingConditions,
             'alternatives' => $alternatives,
             'additional_cost_percent' => $additionalCostPercent,
+            'material_additional_cost_percent' => $headerMatPercent,
+            'logistics_additional_cost_percent' => $headerLogPercent,
         ];
     }
 

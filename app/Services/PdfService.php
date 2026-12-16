@@ -1820,6 +1820,10 @@ class PdfService
             return '<div style="color:#b91c1c; font-weight:bold; font-size:8.5px;">[DITOLAK]</div>' . $nameHtml;
         }
 
+        if ($approval->status === 'skipped') {
+            return '<div style="color:#b45309; font-weight:bold; font-size:8px;">[BYPASS GM]</div>' . $nameHtml;
+        }
+
         return '<div style="color:#94a3b8; font-style:italic; font-size:8.5px;">[Menunggu]</div>' . $nameHtml;
     }
 

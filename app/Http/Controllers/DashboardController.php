@@ -53,25 +53,14 @@ class DashboardController extends Controller
         $leaveBreakdown = $user->getAnnualLeaveBreakdown((int) date('Y'));
 
         // 2. Verifier statistics (if user has approval tasks)
-        $pendingApprovalsCount = FormApproval::where('user_id', $user->id)
-            ->where('status', FormApproval::STATUS_IN_REVIEW)
-            ->whereHas('submission', function ($q) {
-                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
-                    ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
-            })
-            ->count();
+        $pendingApprovalsCount = FormApproval::pendingQueueFor($user->id)->count();
 
         $completedApprovalsCount = FormApproval::where('user_id', $user->id)
             ->whereIn('status', [FormApproval::STATUS_APPROVED, FormApproval::STATUS_REJECTED])
             ->count();
 
         $pendingApprovals = FormApproval::with(['submission.formType', 'submission.user'])
-            ->where('user_id', $user->id)
-            ->where('status', FormApproval::STATUS_IN_REVIEW)
-            ->whereHas('submission', function ($q) {
-                $q->whereIn('status', [FormSubmission::STATUS_WAITING_APPROVAL, FormSubmission::STATUS_IN_REVIEW])
-                    ->whereColumn('form_submissions.current_step_order', 'form_approvals.step_order');
-            })
+            ->pendingQueueFor($user->id)
             ->latest('received_at')
             ->take(5)
             ->get();

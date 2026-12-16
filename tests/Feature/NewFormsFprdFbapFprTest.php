@@ -1224,4 +1224,198 @@ class NewFormsFprdFbapFprTest extends TestCase
             ->assertOk()
             ->assertDontSee('Download PDF');
     }
+
+    public function test_fbap_dual_visibility_and_gm_bypass_workflow(): void
+    {
+        $fbap = FormType::where('code', 'FBAP')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+
+        $payload = [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Deviasi pengiriman barang semen',
+            'penyimpangan_karena' => 'Kapal sandar tertunda dan manajer sedang tugas luar',
+            'seharusnya_sop' => 'Pengiriman mengikuti jadwal awal',
+            'solusi' => 'Menggunakan armada cadangan',
+        ];
+
+        // Case 1: Staff submits FBAP -> appears in BOTH Manager and GM queues; Manager approving still waits for GM (cannot jump to BOD)
+        $fbap1 = $submissionService->submit($this->employee, $fbap, $payload, null, 'FBAP Uji Dual & Manager First');
+
+        $this->actingAs($this->rahendra)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertSee($fbap1->document_number);
+
+        $this->actingAs($this->gmBisnis)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertSee($fbap1->document_number);
+
+        $this->actingAs($this->bodEndang)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertDontSee($fbap1->document_number);
+
+        $this->actingAs($this->rahendra)
+            ->post(route('verifier.approve', $fbap1->id), ['notes' => 'Disetujui Manager'])
+            ->assertRedirect();
+
+        // Consume flash session before switching actor in the same test
+        $this->actingAs($this->rahendra)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertSee('Persetujuan untuk dokumen #' . $fbap1->document_number);
+
+        $this->actingAs($this->rahendra)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertDontSee($fbap1->document_number);
+
+        $steps1 = $fbap1->approvals()->orderBy('step_order')->get();
+        $this->assertEquals(FormApproval::STATUS_APPROVED, $steps1[0]->status);
+        $this->assertEquals(FormApproval::STATUS_IN_REVIEW, $steps1[1]->status);
+        $this->assertEquals(FormApproval::STATUS_PENDING, $steps1[2]->status);
+
+        $this->actingAs($this->bodEndang)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertSee('Tidak ada antrean pending')
+            ->assertDontSee($fbap1->document_number);
+
+        // Case 2: Manager unavailable -> GM can bypass directly, marking Manager skipped and advancing to BOD
+        $fbap2 = $submissionService->submit($this->employee, $fbap, $payload, null, 'FBAP Uji GM Bypass');
+
+        $this->actingAs($this->gmBisnis)
+            ->get(route('verifier.review', $fbap2->id))
+            ->assertOk()
+            ->assertSee('Wewenang Bypass General Manager');
+
+        $this->actingAs($this->gmBisnis)
+            ->post(route('verifier.approve', $fbap2->id), ['notes' => 'Bypass oleh GM karena Manager berhalangan'])
+            ->assertRedirect();
+
+        // Consume flash session before checking Manager & BOD queues
+        $this->actingAs($this->gmBisnis)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertSee('Persetujuan untuk dokumen #' . $fbap2->document_number);
+
+        $this->actingAs($this->gmBisnis)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertDontSee($fbap2->document_number);
+
+        $steps2 = $fbap2->approvals()->orderBy('step_order')->get();
+        $this->assertEquals(FormApproval::STATUS_SKIPPED, $steps2[0]->status);
+        $this->assertEquals(FormApproval::STATUS_APPROVED, $steps2[1]->status);
+        $this->assertEquals(FormApproval::STATUS_IN_REVIEW, $steps2[2]->status);
+
+        $this->actingAs($this->rahendra)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertDontSee($fbap2->document_number);
+
+        $this->actingAs($this->bodEndang)
+            ->get(route('verifier.index', ['form_type_id' => $fbap->id]))
+            ->assertOk()
+            ->assertSee($fbap2->document_number);
+
+        $pdfHtml = app(PdfService::class)->renderHtml($fbap2->fresh());
+        $this->assertStringContainsString('[BYPASS GM]', $pdfHtml);
+    }
+
+    public function test_fbap_same_division_visibility_and_berita_penyimpangan_menu_for_all_employees(): void
+    {
+        $fbap = FormType::where('code', 'FBAP')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+        $bisnisPeer = User::where('username', 'diah.ks')->firstOrFail();
+
+        $fatDiv = \App\Models\Division::where('code', 'DIV-FAT')->firstOrFail();
+        $fatStaff1 = User::create([
+            'employee_id' => 'FAT-PEER-01',
+            'name' => 'Staf FAT Satu Uji',
+            'username' => 'staf.fat1.uji',
+            'email' => 'fat1.uji@sli.test',
+            'password' => 'password123',
+            'division_id' => $fatDiv->id,
+            'position_id' => $this->employee->position_id,
+            'is_active' => true,
+        ]);
+        $fatStaff1->assignRole('Employee');
+
+        $fatStaff2 = User::create([
+            'employee_id' => 'FAT-PEER-02',
+            'name' => 'Staf FAT Dua Uji',
+            'username' => 'staf.fat2.uji',
+            'email' => 'fat2.uji@sli.test',
+            'password' => 'password123',
+            'division_id' => $fatDiv->id,
+            'position_id' => $this->employee->position_id,
+            'is_active' => true,
+        ]);
+        $fatStaff2->assignRole('Employee');
+
+        $busSubmitted = $submissionService->submit($this->employee, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Deviasi operasional bisnis',
+            'penyimpangan_karena' => 'Kendala bongkar muat',
+            'seharusnya_sop' => 'Bongkar muat sesuai target',
+            'solusi' => 'Tambah shift gudang',
+        ], null, 'FBAP Lintas Tim Bisnis');
+
+        $busDraft = $submissionService->saveDraft($this->employee, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Draft pribadi',
+        ], null, 'Draft FBAP Pribadi');
+
+        $fatSubmitted = $submissionService->submit($fatStaff1, $fbap, [
+            'tanggal_berita_acara' => '16/12/2026',
+            'penyimpangan_berupa' => 'Deviasi keterlambatan faktur pajak',
+            'penyimpangan_karena' => 'Revisi data pelanggan',
+            'seharusnya_sop' => 'Terbit hari yang sama',
+            'solusi' => 'Terbit ulang faktur revisi',
+        ], null, 'FBAP Divisi FAT');
+
+        // Sidebar Berita Penyimpangan menu appears for all employees (Bisnis and FAT)
+        $this->actingAs($bisnisPeer)
+            ->get(route('submissions.deviations'))
+            ->assertOk()
+            ->assertSee('Berita Penyimpangan')
+            ->assertSee($busSubmitted->document_number)
+            ->assertDontSee($fatSubmitted->document_number);
+
+        $this->actingAs($bisnisPeer)
+            ->get(route('submissions.show', $busSubmitted->id))
+            ->assertOk()
+            ->assertSee($busSubmitted->document_number);
+
+        $this->actingAs($bisnisPeer)
+            ->get(route('submissions.show', $busDraft->id))
+            ->assertStatus(403);
+
+        $this->actingAs($bisnisPeer)
+            ->get(route('submissions.show', $fatSubmitted->id))
+            ->assertStatus(403);
+
+        // Same-division FAT colleague sees FAT FBAP on Berita Penyimpangan, but not DIV-BUS FBAP
+        $this->actingAs($fatStaff2)
+            ->get(route('submissions.deviations'))
+            ->assertOk()
+            ->assertSee('Berita Penyimpangan')
+            ->assertSee($fatSubmitted->document_number)
+            ->assertDontSee($busSubmitted->document_number);
+
+        $this->actingAs($fatStaff2)
+            ->get(route('submissions.show', $fatSubmitted->id))
+            ->assertOk()
+            ->assertSee($fatSubmitted->document_number);
+
+        $this->actingAs($fatStaff2)
+            ->get(route('submissions.show', $busSubmitted->id))
+            ->assertStatus(403);
+
+        $this->actingAs($fatStaff2)
+            ->get(route('submissions.pdf-stream', $busSubmitted->id))
+            ->assertStatus(403);
+    }
 }
