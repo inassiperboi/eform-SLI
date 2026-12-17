@@ -332,4 +332,38 @@ class HppRevisionAndDeletePermissionTest extends TestCase
             ->assertSee('Download PDF (Draft)')
             ->assertDontSee('TOTAL HPP1 (Round Up)');
     }
+
+    public function test_edit_page_loads_cleanly_for_minimal_legacy_draft_with_contributors_and_admin(): void
+    {
+        $minimalPayload = [
+            'hpp_project_id' => $this->project->id,
+            'document_date' => '2026-12-12',
+            'customer_name' => 'PT Legacy Minimal',
+            'item_name' => 'Semen Legacy',
+        ];
+
+        $this->actingAs($this->membuatUser)->post(route('hpp.store'), [
+            'after_save' => 'draft',
+            'payload_json' => json_encode($minimalPayload),
+        ])->assertRedirect();
+
+        $doc = HppDocument::where('hpp_project_id', $this->project->id)->latest('id')->firstOrFail();
+
+        // Add contributor and update to generate version history
+        $doc->contributors()->create([
+            'user_id' => $this->mengetahuiUser->id,
+            'role' => \App\Models\HppDocumentContributor::ROLE_EDITOR,
+            'added_by' => $this->membuatUser->id,
+        ]);
+
+        // Release initial lock if any and open /hpp/{id}/edit as Super Admin
+        $doc->activeLock()?->delete();
+        $doc->update(['editing_by_user_id' => null, 'editing_heartbeat_at' => null]);
+
+        $this->actingAs($this->admin)
+            ->get(route('hpp.edit', $doc->id))
+            ->assertOk()
+            ->assertSee('PT Legacy Minimal')
+            ->assertSee('Kolaborasi &amp; Kontributor Dokumen', false);
+    }
 }

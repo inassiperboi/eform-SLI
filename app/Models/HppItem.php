@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\Schema;
 
 class HppItem extends Model
 {
@@ -59,7 +60,12 @@ class HppItem extends Model
             $codes[] = strtoupper(trim((string) $this->defaultUnit->code));
         }
 
-        $units = $this->relationLoaded('units') ? $this->units : $this->units()->get();
+        $units = collect();
+        if ($this->relationLoaded('units')) {
+            $units = $this->units;
+        } elseif (Schema::hasTable('hpp_item_units')) {
+            $units = $this->units()->get();
+        }
         foreach ($units as $u) {
             if (!empty($u->code)) {
                 $codes[] = strtoupper(trim((string) $u->code));

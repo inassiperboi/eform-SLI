@@ -27,6 +27,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\View\View;
 
@@ -1015,7 +1016,10 @@ class HppDocumentController extends Controller
         $hasDelegationAccess = $selectableEmployees->count() > 1;
         $selectedRepresentedId = (int) ($revision?->represented_employee_id ?? $document?->represented_employee_id ?? $authUser->id);
 
-        $masterItemsQuery = HppItem::with(['defaultUnit', 'units'])->where('is_active', true);
+        $itemRelations = Schema::hasTable('hpp_item_units')
+            ? ['defaultUnit', 'units']
+            : ['defaultUnit'];
+        $masterItemsQuery = HppItem::with($itemRelations)->where('is_active', true);
         if ($revision?->hpp_item_id) {
             $masterItemsQuery->orWhere('id', $revision->hpp_item_id);
         }

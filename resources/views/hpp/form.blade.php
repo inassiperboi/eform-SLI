@@ -854,18 +854,27 @@
                                     </div>
                                     <div class="bg-[#86efac] p-1 flex-1 min-w-[170px] flex items-center justify-between gap-1">
                                         <div class="flex-1 flex items-center gap-1 min-w-0">
-                                            <select :value="isKnownSoDestination(alt.so_destination) ? alt.so_destination : '__custom__'"
-                                                    @change="onSelectAltSoDestination(alt, $event.target.value)"
-                                                    class="bg-white/75 border border-emerald-500/50 rounded px-1 py-0.5 text-[10px] font-bold text-emerald-950 max-w-[130px] truncate">
-                                                <option value="">-- Pilih SO Tujuan --</option>
-                                                <template x-for="so in distinctSoDestinations()" :key="'so_' + aIdx + '_' + so">
-                                                    <option :value="so" x-text="so"></option>
-                                                </template>
-                                                <option value="__custom__">Ketik Manual...</option>
-                                            </select>
-                                            <input type="text" x-model="alt.so_destination"
-                                                   placeholder="SO Tujuan..."
-                                                   class="flex-1 min-w-[70px] bg-white/60 border-b border-dashed border-emerald-700/50 px-1 py-0.5 text-[10px] font-bold text-emerald-950 placeholder-emerald-900/50 focus:outline-none">
+                                            <template x-if="!alt._so_custom && isKnownSoDestination(alt.so_destination)">
+                                                <select :value="alt.so_destination || ''"
+                                                        @change="onSelectAltSoDestination(alt, $event.target.value)"
+                                                        class="w-full bg-white/75 border border-emerald-500/50 rounded px-1.5 py-0.5 text-[10px] font-bold text-emerald-950 truncate focus:outline-none">
+                                                    <option value="">-- Pilih SO Tujuan --</option>
+                                                    <template x-for="so in distinctSoDestinations()" :key="'so_' + aIdx + '_' + so">
+                                                        <option :value="so" x-text="so"></option>
+                                                    </template>
+                                                    <option value="__custom__">Ketik Manual...</option>
+                                                </select>
+                                            </template>
+                                            <template x-if="alt._so_custom || !isKnownSoDestination(alt.so_destination)">
+                                                <div class="flex-1 flex items-center gap-1 min-w-0">
+                                                    <input type="text" x-model="alt.so_destination"
+                                                           placeholder="Ketik SO Tujuan..."
+                                                           class="flex-1 min-w-0 bg-white/80 border-b border-dashed border-emerald-700/60 px-1.5 py-0.5 text-[10px] font-bold text-emerald-950 placeholder-emerald-900/50 focus:outline-none">
+                                                    <button type="button" @click="alt._so_custom = false; if (!isKnownSoDestination(alt.so_destination)) alt.so_destination = '';"
+                                                            title="Kembali ke pilihan dropdown"
+                                                            class="px-1 text-[10px] font-bold text-emerald-900 hover:text-emerald-700">&larr;</button>
+                                                </div>
+                                            </template>
                                         </div>
                                         <label class="inline-flex items-center gap-0.5 text-[9.5px] font-semibold cursor-pointer whitespace-nowrap" title="Sorot Biru / Rekomendasi Marketing di PDF">
                                             <input type="checkbox" x-model="alt.is_selected_for_final" class="rounded text-[#007c36]">
@@ -1919,8 +1928,10 @@ function hppStructuredForm() {
 
         onSelectAltSoDestination(alt, selectedVal) {
             if (selectedVal === '__custom__') {
+                alt._so_custom = true;
                 return;
             }
+            alt._so_custom = false;
             alt.so_destination = selectedVal;
         },
 

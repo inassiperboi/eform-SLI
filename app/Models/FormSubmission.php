@@ -310,12 +310,13 @@ class FormSubmission extends Model
 
     /**
      * Determine whether a submission can be confirmed/sent to Human Capital (HC).
-     * FBAP (Berita Acara Penyimpangan) never uses Send-to-HC, and incomplete/void/rejected documents cannot be sent.
+     * FBAP (Berita Acara Penyimpangan) and FPRD (Form Pengajuan dan Realisasi Dana) never use Send-to-HC,
+     * and incomplete/void/rejected documents cannot be sent.
      */
     public function canSendToHc(): bool
     {
         $this->loadMissing('formType');
-        if (strtoupper((string) ($this->formType?->code ?? '')) === 'FBAP') {
+        if (in_array(strtoupper((string) ($this->formType?->code ?? '')), ['FBAP', 'FPRD'], true)) {
             return false;
         }
 
