@@ -2227,4 +2227,105 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertEquals('Bali Nusa Dua (Edit HR)', $bodSub->fresh()->getValue('tempat_tujuan'));
         $this->assertEquals($this->bodEndang->id, $bodSub->fresh()->user_id);
     }
+
+    public function test_hr_edit_ui_uses_blue_theme_red_save_button_confirmation_modal_and_no_separate_hr_notes_section(): void
+    {
+        $service = app(SubmissionService::class);
+        $approvalService = app(ApprovalService::class);
+        $fbpdForm = FormType::where('code', 'FBPD')->firstOrFail();
+
+        $deptManager = User::where('division_id', $this->employee->division_id)
+            ->where('id', '!=', $this->employee->id)
+            ->where('is_active', true)
+            ->whereHas('position', fn ($q) => $q->where('name', 'like', '%Manager%')->where('name', 'not like', '%General Manager%'))
+            ->first();
+        if ($deptManager) {
+            $this->employee->update(['manager_id' => $deptManager->id]);
+        }
+
+        $staffSub = $service->submit($this->employee->fresh(), $fbpdForm, [
+            'wilayah_dinas' => 'dalam_negeri',
+            'tempat_tujuan' => 'Semarang',
+            'uraian_tugas' => 'Kunjungan Klien',
+            'tanggal_berangkat' => '20/12/2026',
+            'tanggal_kembali' => '21/12/2026',
+            'transportasi' => ['kereta_api'],
+            'penginapan' => ['hotel'],
+            'persetujuan_ketentuan_fbpd' => ['setuju'],
+            'persetujuan_ketentuan_fbpd_required' => '1',
+        ], null, 'FBPD Staff HR UI Test');
+
+        // Advance all approvals before HR so submission reaches HR stage
+        $staffSteps = $staffSub->approvals()->orderBy('step_order')->get();
+        foreach ($staffSteps->slice(0, -1) as $st) {
+            $approvalService->approve($staffSub->fresh(), User::findOrFail($st->user_id), 'OK ' . $st->step_name);
+        }
+
+        $staffSub->refresh();
+        $preStatus = $staffSub->status;
+        $preStepOrder = $staffSub->current_step_order;
+        $preApprovedCount = $staffSub->approved_steps_count;
+
+        // 1. Separate HR notes section must NOT appear on show or review
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('submissions.hr-notes.store'));
+        $this->actingAs($this->hcm)
+            ->get(route('submissions.show', $staffSub->id))
+            ->assertOk()
+            ->assertDontSee('Tambah Catatan HR')
+            ->assertDontSee('Catatan &amp; Arahan HR', false);
+
+        // 2. Existing approval notes on "Setujui Dokumen" still appear on review
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $staffSub->id))
+            ->assertOk()
+            ->assertDontSee('Tambah Catatan HR')
+            ->assertSee('Catatan Persetujuan (Opsional)');
+
+        // 3, 4, 5, 6. HR Edit mode uses blue theme, clear Catatan Edit HR info box, red Simpan Perubahan (HR) button, and confirmation modal
+        $this->actingAs($this->hcm)
+            ->get(route('submissions.edit', ['submission' => $staffSub->id, 'from' => 'review']))
+            ->assertOk()
+            ->assertSee('Mode Edit HR')
+            ->assertSee('bg-blue-50', false)
+            ->assertSee('Catatan Edit HR:')
+            ->assertSee('Perubahan akan langsung memperbarui data dokumen di database tanpa mengubah pembuat asli maupun urutan approval yang berjalan.')
+            ->assertSee('bg-red-600', false)
+            ->assertSee('Simpan Perubahan (HR)')
+            ->assertSee('Konfirmasi Simpan Perubahan')
+            ->assertSee('Apakah Anda yakin ingin menyimpan perubahan pada form ini? Seluruh perubahan yang dilakukan akan langsung memperbarui data dokumen.')
+            ->assertSee('Ya, Simpan Perubahan');
+
+        // 7 & 8. Saving HR edit updates data without altering owner, status, or approval order; approval notes still work
+        $this->actingAs($this->hcm)
+            ->put(route('submissions.hr-update', $staffSub->id), [
+                'return_to' => 'review',
+                'submission_title' => 'FBPD Staff HR UI Test (Updated)',
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Yogyakarta',
+                'uraian_tugas' => 'Kunjungan Klien Revisi HR',
+                'tanggal_berangkat' => '20/12/2026',
+                'tanggal_kembali' => '22/12/2026',
+                'transportasi' => ['kereta_api'],
+                'penginapan' => ['hotel'],
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+            ])
+            ->assertRedirect(route('verifier.review', $staffSub->id));
+
+        $updated = $staffSub->fresh();
+        $this->assertEquals('Yogyakarta', $updated->getValue('tempat_tujuan'));
+        $this->assertEquals($this->employee->id, $updated->user_id);
+        $this->assertEquals($preStatus, $updated->status);
+        $this->assertEquals($preStepOrder, $updated->current_step_order);
+        $this->assertEquals($preApprovedCount, $updated->approved_steps_count);
+
+        // Existing approval note on Setujui Dokumen works as before
+        $this->actingAs($this->hcm)
+            ->post(route('verifier.approve', $updated->id), [
+                'notes' => 'Disetujui HR setelah penyesuaian tujuan.',
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals('Disetujui HR setelah penyesuaian tujuan.', $updated->fresh()->approvals()->where('step_order', $preStepOrder)->value('notes'));
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $updated->fresh()->status);
+    }
 }

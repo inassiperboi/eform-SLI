@@ -50,7 +50,8 @@
             @if($submission->canBeEditedBy(auth()->user()))
                 @php $isHrEditBtn = $submission->canBeEditedByHrAtHrStage(auth()->user()); @endphp
                 <a href="{{ route('submissions.edit', ['submission' => $submission->id, 'from' => $isHrEditBtn ? 'show' : null]) }}"
-                   class="px-4 py-2 {{ $isHrEditBtn ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-blue-600 hover:bg-blue-700' }} text-white rounded-xl text-xs font-semibold shadow-xs transition">
+                   class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition"
+                   style="background-color: #2563eb; color: #ffffff;">
                     {{ $isHrEditBtn ? 'Edit Formulir (HR)' : 'Lanjutkan Pengisian Draft' }}
                 </a>
             @endif

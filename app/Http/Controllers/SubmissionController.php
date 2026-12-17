@@ -756,7 +756,7 @@ class SubmissionController extends Controller
         $isParticipant = (int) $submission->user_id === (int) $user->id
             || ($submission->created_by_user_id !== null && (int) $submission->created_by_user_id === (int) $user->id);
 
-        if ($isParticipant || $user->isAdmin() || $user->isVerifier() || $user->canAccessEmployeeRecap()) {
+        if ($isParticipant || $user->isAdmin() || $user->isVerifier() || $user->canAccessEmployeeRecap() || $submission->canBeEditedByHrAtHrStage($user)) {
             return true;
         }
 

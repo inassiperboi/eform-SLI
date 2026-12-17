@@ -881,6 +881,7 @@ class SubmissionService
             if ($title !== null && trim($title) !== '') {
                 $lockedSubmission->title = trim($title);
             }
+            $lockedSubmission->updated_by_user_id = $actor->id;
             $lockedSubmission->save();
 
             $this->saveFieldValues($lockedSubmission, $formType, $formData);

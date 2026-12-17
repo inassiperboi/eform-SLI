@@ -181,7 +181,8 @@
                                 <td class="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                                     @if($pa->submission->canBeEditedByHrAtHrStage(auth()->user()))
                                         <a href="{{ route('submissions.edit', ['submission' => $pa->form_submission_id, 'from' => 'review']) }}"
-                                           class="inline-flex items-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-xs transition">
+                                           class="inline-flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition"
+                                           style="background-color: #2563eb; color: #ffffff;">
                                             Edit
                                         </a>
                                     @endif

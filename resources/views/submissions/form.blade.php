@@ -7,27 +7,32 @@
 <div class="max-w-5xl mx-auto space-y-6">
 
     @if($isHrEdit)
-        <div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="text-xs text-indigo-900">
-                <div class="font-bold uppercase tracking-wider text-[11px] text-indigo-700">Mode Edit HR &bull; {{ $submission->document_number }}</div>
-                <p class="mt-0.5">Anda sedang mengedit formulir yang telah masuk ke tahap HR. Seluruh kolom dapat diperbarui tanpa mengubah pembuat asli (<strong>{{ $submission->submitter_name }}</strong>) maupun riwayat approval.</p>
+        <div class="bg-blue-50 border-2 border-blue-400 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs" style="background-color: #eff6ff; border-color: #60a5fa;">
+            <div class="text-xs text-blue-950 space-y-1">
+                <div class="inline-flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-600 text-white" style="background-color: #2563eb; color: #ffffff;">
+                        Mode Edit HR
+                    </span>
+                    <span class="font-bold text-[11px] text-blue-800 font-mono">{{ $submission->document_number }}</span>
+                </div>
+                <p class="mt-0.5 text-blue-900">Anda sedang mengedit formulir yang telah masuk ke tahap HR. Seluruh kolom dapat diperbarui tanpa mengubah pembuat asli (<strong>{{ $submission->submitter_name }}</strong>) maupun riwayat approval.</p>
             </div>
             <a href="{{ request()->query('from') === 'show' ? route('submissions.show', $submission->id) : route('verifier.review', $submission->id) }}"
-               class="px-3.5 py-2 bg-white border border-indigo-200 hover:bg-indigo-100 text-indigo-800 text-xs font-bold rounded-xl shrink-0">
+               class="px-3.5 py-2 bg-white border border-blue-300 hover:bg-blue-100 text-blue-800 text-xs font-bold rounded-xl shrink-0 transition">
                 &larr; Kembali ke Review
             </a>
         </div>
     @endif
 
     <!-- Header & Instructions -->
-    <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="bg-white rounded-2xl p-6 border {{ $isHrEdit ? 'border-blue-300' : 'border-slate-200' }} shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
             <div class="flex flex-wrap items-center gap-2">
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200 font-mono">
                     {{ $formType->code }} &bull; Versi {{ $formType->version }}
                 </span>
                 @if($formType->form_identifier)
-                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#f7f5ef] text-[#007c36] border border-[#ded8cb] font-mono">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider {{ $isHrEdit ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-[#f7f5ef] text-[#007c36] border-[#ded8cb]' }} border font-mono">
                         {{ $formType->form_identifier }}
                     </span>
                 @endif
@@ -1101,23 +1106,105 @@
         </div>
 
         <!-- SECTION 3: Action Buttons (Draft / Submit / HR Update) -->
-        <div class="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 overflow-hidden">
-            @if($isHrEdit)
-                <div class="text-xs text-slate-500 max-w-xl leading-relaxed">
-                    <span class="font-semibold text-indigo-700">Catatan Edit HR:</span> Perubahan akan langsung memperbarui data dokumen di database tanpa mengubah pembuat asli maupun urutan approval yang berjalan.
+        @if($isHrEdit)
+            <div x-data="{
+                    hrConfirmModalOpen: false,
+                    hrSubmitting: false,
+                    openConfirm() {
+                        const form = document.getElementById('dynamicForm');
+                        if (form && typeof form.reportValidity === 'function' && !form.reportValidity()) {
+                            return;
+                        }
+                        this.hrConfirmModalOpen = true;
+                    },
+                    submitHrForm() {
+                        if (this.hrSubmitting) {
+                            return;
+                        }
+                        const form = document.getElementById('dynamicForm');
+                        if (form && typeof form.reportValidity === 'function' && !form.reportValidity()) {
+                            this.hrConfirmModalOpen = false;
+                            return;
+                        }
+                        this.hrSubmitting = true;
+                        form.submit();
+                    }
+                 }"
+                 class="bg-blue-50 rounded-2xl p-5 sm:p-6 border-2 border-blue-300 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4"
+                 style="background-color: #eff6ff; border-color: #93c5fd;">
+                <div class="flex items-start space-x-3 bg-blue-100/80 border border-blue-300 rounded-xl p-3.5 max-w-xl"
+                     style="background-color: #dbeafe; border-color: #93c5fd;">
+                    <svg class="w-5 h-5 text-blue-700 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <p class="text-xs text-blue-950 leading-relaxed">
+                        <span class="font-bold text-blue-800">Catatan Edit HR:</span> Perubahan akan langsung memperbarui data dokumen di database tanpa mengubah pembuat asli maupun urutan approval yang berjalan.
+                    </p>
                 </div>
 
                 <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full md:w-auto justify-end flex-shrink-0">
                     <a href="{{ request()->query('from') === 'show' ? route('submissions.show', $submission->id) : route('verifier.review', $submission->id) }}"
-                       class="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded-xl text-xs shadow-xs transition text-center whitespace-nowrap">
+                       class="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold rounded-xl text-xs shadow-xs transition text-center whitespace-nowrap">
                         Batal
                     </a>
-                    <button type="submit" name="action" value="hr_update"
-                            class="w-full sm:w-auto px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md transition flex items-center justify-center space-x-1.5 text-center whitespace-nowrap">
+                    <button type="button"
+                            @click="openConfirm()"
+                            class="w-full sm:w-auto px-6 py-2.5 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white font-bold rounded-xl text-xs shadow-md transition flex items-center justify-center space-x-1.5 text-center whitespace-nowrap cursor-pointer"
+                            style="background-color: #dc2626; color: #ffffff;">
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                        </svg>
                         <span>Simpan Perubahan (HR)</span>
                     </button>
                 </div>
-            @else
+
+                <!-- MODAL: Konfirmasi Simpan Perubahan (HR) -->
+                <div x-show="hrConfirmModalOpen"
+                     x-cloak
+                     @keydown.escape.window="if (!hrSubmitting) hrConfirmModalOpen = false"
+                     class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+                    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-blue-200 space-y-4"
+                         @click.away="if (!hrSubmitting) hrConfirmModalOpen = false">
+                        <div class="flex items-center space-x-3 border-b border-slate-200 pb-3">
+                            <div class="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
+                                </svg>
+                            </div>
+                            <div>
+                                <h3 class="text-base font-bold text-slate-900">Konfirmasi Simpan Perubahan</h3>
+                                <p class="text-[11px] font-mono text-blue-700">{{ $submission->document_number }}</p>
+                            </div>
+                        </div>
+
+                        <p class="text-xs text-slate-600 leading-relaxed">
+                            Apakah Anda yakin ingin menyimpan perubahan pada form ini? Seluruh perubahan yang dilakukan akan langsung memperbarui data dokumen.
+                        </p>
+
+                        <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100">
+                            <button type="button"
+                                    @click="if (!hrSubmitting) hrConfirmModalOpen = false"
+                                    :disabled="hrSubmitting"
+                                    class="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl transition disabled:opacity-50">
+                                Batal
+                            </button>
+                            <button type="button"
+                                    @click="submitHrForm()"
+                                    :disabled="hrSubmitting"
+                                    class="px-5 py-2 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-xs font-bold rounded-xl shadow-md transition flex items-center space-x-2 disabled:opacity-60 cursor-pointer"
+                                    style="background-color: #dc2626; color: #ffffff;">
+                                <svg x-show="hrSubmitting" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                                </svg>
+                                <span x-text="hrSubmitting ? 'Menyimpan...' : 'Ya, Simpan Perubahan'"></span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        @else
+            <div class="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 overflow-hidden">
                 <div class="text-xs text-slate-500 max-w-xl leading-relaxed">
                     <span class="font-semibold text-slate-700">Catatan Pengajuan:</span> Draft dapat diedit dan dihapus kapan saja. Pengajuan yang disubmit akan langsung masuk ke antrean approval berjenjang.
                 </div>
@@ -1135,8 +1222,8 @@
                         <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
                     </button>
                 </div>
-            @endif
-        </div>
+            </div>
+        @endif
     </form>
 
 </div>
