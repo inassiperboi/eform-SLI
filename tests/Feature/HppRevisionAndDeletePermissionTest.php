@@ -311,9 +311,15 @@ class HppRevisionAndDeletePermissionTest extends TestCase
         $this->assertEquals(-2, (int) $rev->roundup_digits);
         $html = app(HppPdfService::class)->renderHtml($rev, true);
 
-        // Gambar 3: Right-side duplicate "TOTAL HPP1 (Round Up)" box removed; rich note rendered without XSS script
+        // PDF matches single Blue HPP 1 card layout (no Yellow block, no old "Alternatif Kondisi Pengiriman" / "Marketing dapat menggunakan")
         $this->assertStringNotContainsString('TOTAL HPP1 (Round Up)', $html);
         $this->assertStringNotContainsString('HPP 1 FINAL (Round Up)', $html);
+        $this->assertStringNotContainsString('Alternatif Kondisi Pengiriman &amp; Perhitungan HPP 1', $html);
+        $this->assertStringNotContainsString('Marketing dapat menggunakan HPP 1 Berikut', $html);
+        $this->assertStringNotContainsString('alt-body-yellow', $html);
+        $this->assertStringContainsString('Rincian Perhitungan HPP 1', $html);
+        $this->assertStringContainsString('Manual/Campuran', $html);
+        $this->assertStringContainsString('Rekomendasi Biru', $html);
         $this->assertStringContainsString('Rp 91.800 /SAK', $html);
         $this->assertStringContainsString('<b>Catatan Penting</b>', $html);
         $this->assertStringContainsString('background-color: #fef08a', $html);
@@ -324,13 +330,45 @@ class HppRevisionAndDeletePermissionTest extends TestCase
         $pdfRes->assertOk();
         $this->assertStringStartsWith('%PDF-', $pdfRes->getContent());
 
-        // Editor view reflects single unified Biaya Tambahan (%), Round Up selector, non-CTN logistics default, blank +Alternatif, and rich text toolbar
+        // Editor view reflects single unified Biaya Tambahan (%), Round Up selector, single Biru card layout, and rich text toolbar
         $editRes = $this->actingAs($this->membuatUser)->get(route('hpp.edit', $doc->id))->assertOk();
         $editRes->assertSee('Round Up:')
             ->assertSee('No Stabilo')
             ->assertSee('addManualAlternative()')
             ->assertSee('Download PDF (Draft)')
+            ->assertSee('Rekomendasi Biru')
+            ->assertDontSee('Alternatif Kondisi Pengiriman &amp; Perhitungan HPP 1', false)
             ->assertDontSee('TOTAL HPP1 (Round Up)');
+
+        // Validate exact Semen Tonasa + Franco Gudang Kota numbers (45.721 + 53.470 = 99.191; +1.25% = 100.431)
+        $exactCalc = app(HppCalculationService::class)->calculateFromPayload([
+            'hpp_project_id' => $this->project->id,
+            'document_date' => '2026-12-17',
+            'customer_name' => 'PT Validasi Merauke',
+            'item_name' => 'SEMEN TONASA PCC @50KG',
+            'unit' => 'sak',
+            'additional_cost_percent' => 1.25,
+            'additional_cost_label' => 'Toleransi Susut',
+            'roundup_digits' => 0,
+            'logistics_items' => [
+                ['option_number' => 1, 'item_name' => 'Logistik Paket Merauke', 'price' => 53470, 'price_unit' => 'sak', 'qty_factor' => 1, 'conversion_quantity' => 1, 'hpp1_unit' => 'sak'],
+            ],
+            'material_items' => [
+                ['option_number' => 1, 'item_name' => 'SEMEN TONASA PCC @50KG', 'price' => 45721, 'unit' => 'sak', 'hpp1_unit' => 'sak', 'so_destination' => 'REGULER MERAUKE'],
+            ],
+            'shipping_conditions' => [
+                ['code_key' => 'franco_kota', 'name' => 'Franco Gudang Kota (dari gudang SLI Merauke)', 'selected_logistics_options' => [1], 'extra_fee' => 0, 'unit_divisor' => 1, 'unit_label' => 'sak'],
+            ],
+            'alternatives' => [
+                ['material_option_number' => 1, 'condition_code_key' => 'franco_kota', 'so_destination' => 'REGULER MERAUKE', 'is_selected_for_final' => true],
+            ],
+        ]);
+        $row = $exactCalc['alternatives'][0];
+        $this->assertEquals(45721.0, (float) $row['material_unit_price']);
+        $this->assertEquals(53470.0, (float) $row['logistics_unit_price']);
+        $this->assertEquals(99191.0, (float) $row['subtotal_hpp1']);
+        $this->assertEquals(1239.8875, (float) $row['additional_cost_amount']);
+        $this->assertEquals(100431, (int) $row['total_hpp1']);
     }
 
     public function test_edit_page_loads_cleanly_for_minimal_legacy_draft_with_contributors_and_admin(): void

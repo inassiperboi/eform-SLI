@@ -551,7 +551,6 @@ class HppModuleTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $pdfResp->getContent());
 
         $pdfHtml = app(\App\Services\HppPdfService::class)->renderHtml($rev->fresh(), true);
-        $this->assertStringContainsString('Biaya Tambahan Semen', $pdfHtml);
-        $this->assertStringContainsString('Biaya Tambahan Logistik', $pdfHtml);
+        $this->assertStringContainsString('Biaya Tambahan Semen (2%) &amp; Logistik (1%)', $pdfHtml);
     }
 }

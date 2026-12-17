@@ -817,147 +817,192 @@
                 </div>
             </div>
 
-            <div class="space-y-2">
-                <template x-for="(alt, aIdx) in form.alternatives" :key="aIdx">
-                    <table class="w-full border border-slate-900 border-collapse text-[10.5px]">
-                        <tr class="bg-[#f3f4f6] font-bold">
-                            <td class="border border-slate-800 px-2 py-1 w-[20%]">
-                                <div class="flex items-center justify-between gap-1">
-                                    <span>HPP 1 (#<span x-text="aIdx + 1"></span>)</span>
+            <!-- HPP 1 Biru: Satu Tampilan Pengisian & Alternatif Kondisi Pengiriman -->
+            <div class="space-y-3 pt-1">
+                <template x-for="(alt, aIdx) in form.alternatives" :key="'hpp_blue_' + aIdx">
+                    <div class="rounded-xl border border-sky-300 bg-[#e0f2fe] shadow-xs overflow-hidden text-[11px]">
+                        <!-- Header Card -->
+                        <div class="bg-[#f3f4f6] border-b border-sky-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                                <div class="inline-flex items-center gap-1.5 shrink-0">
+                                    <span class="font-black text-slate-900">HPP 1 (#<span x-text="aIdx + 1"></span>)</span>
                                     <button type="button" @click="toggleAltManualMode(alt)"
                                             :style="alt.is_manual_composition ? 'background-color: #0284c7; color: #ffffff;' : 'background-color: #e2e8f0; color: #334155;'"
-                                            class="px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap"
+                                            class="px-2 py-0.5 rounded text-[9.5px] font-bold whitespace-nowrap"
                                             title="Aktifkan/matikan input harga manual / komposisi campuran">
                                         <span x-text="alt.is_manual_composition ? 'Manual/Campuran' : 'Auto'"></span>
                                     </button>
                                 </div>
-                            </td>
-                            <td class="border border-slate-800 p-1 w-[24%]">
+
                                 <select x-model="alt.material_option_number" @change="syncAltMaterial(alt)"
-                                        class="w-full bg-white border border-slate-300 rounded px-1.5 py-0.5 font-semibold">
+                                        class="min-w-[180px] flex-1 sm:flex-initial sm:max-w-[230px] bg-white border border-slate-300 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-slate-900">
                                     <option value="">-- Pilih Item / Input Manual --</option>
                                     <template x-for="m in form.material_items" :key="m.option_number">
                                         <option :value="m.option_number" x-text="'Op.' + m.option_number + ' - ' + (m.item_name || 'Material')"></option>
                                     </template>
                                 </select>
-                            </td>
-                            <td class="border border-slate-800 p-0 w-[56%]">
-                                <div class="flex flex-wrap sm:flex-nowrap items-stretch w-full">
-                                    <div class="bg-[#e9d5ff] p-1 flex-1 min-w-[160px] border-r border-slate-800">
-                                        <select x-model="alt.condition_code_key" @change="syncAltCondition(alt)"
-                                                class="w-full bg-transparent border-0 font-bold text-purple-950 text-center focus:outline-none">
-                                            <option value="">-- Pilih Kondisi Pengiriman --</option>
-                                            <template x-for="c in form.shipping_conditions" :key="c.code_key">
-                                                <option :value="c.code_key" x-text="c.name"></option>
+
+                                <div class="min-w-[200px] flex-1 bg-[#e9d5ff] border border-purple-300 rounded-lg px-2 py-1">
+                                    <select x-model="alt.condition_code_key" @change="syncAltCondition(alt)"
+                                            class="w-full bg-transparent border-0 text-[10.5px] font-bold text-purple-950 focus:outline-none">
+                                        <option value="">-- Pilih Kondisi Pengiriman --</option>
+                                        <template x-for="c in form.shipping_conditions" :key="c.code_key">
+                                            <option :value="c.code_key" x-text="c.name"></option>
+                                        </template>
+                                    </select>
+                                </div>
+
+                                <div class="min-w-[155px] bg-[#86efac] border border-emerald-400/70 rounded-lg px-2 py-1 flex items-center gap-1">
+                                    <template x-if="!alt._so_custom && isKnownSoDestination(alt.so_destination)">
+                                        <select :value="alt.so_destination || ''"
+                                                @change="onSelectAltSoDestination(alt, $event.target.value)"
+                                                class="w-full bg-transparent border-0 text-[10.5px] font-bold text-emerald-950 focus:outline-none">
+                                            <option value="">-- Pilih SO Tujuan --</option>
+                                            <template x-for="so in distinctSoDestinations()" :key="'so_' + aIdx + '_' + so">
+                                                <option :value="so" x-text="so"></option>
                                             </template>
+                                            <option value="__custom__">Ketik Manual...</option>
                                         </select>
-                                    </div>
-                                    <div class="bg-[#86efac] p-1 flex-1 min-w-[170px] flex items-center justify-between gap-1">
+                                    </template>
+                                    <template x-if="alt._so_custom || !isKnownSoDestination(alt.so_destination)">
                                         <div class="flex-1 flex items-center gap-1 min-w-0">
-                                            <template x-if="!alt._so_custom && isKnownSoDestination(alt.so_destination)">
-                                                <select :value="alt.so_destination || ''"
-                                                        @change="onSelectAltSoDestination(alt, $event.target.value)"
-                                                        class="w-full bg-white/75 border border-emerald-500/50 rounded px-1.5 py-0.5 text-[10px] font-bold text-emerald-950 truncate focus:outline-none">
-                                                    <option value="">-- Pilih SO Tujuan --</option>
-                                                    <template x-for="so in distinctSoDestinations()" :key="'so_' + aIdx + '_' + so">
-                                                        <option :value="so" x-text="so"></option>
-                                                    </template>
-                                                    <option value="__custom__">Ketik Manual...</option>
-                                                </select>
-                                            </template>
-                                            <template x-if="alt._so_custom || !isKnownSoDestination(alt.so_destination)">
-                                                <div class="flex-1 flex items-center gap-1 min-w-0">
-                                                    <input type="text" x-model="alt.so_destination"
-                                                           placeholder="Ketik SO Tujuan..."
-                                                           class="flex-1 min-w-0 bg-white/80 border-b border-dashed border-emerald-700/60 px-1.5 py-0.5 text-[10px] font-bold text-emerald-950 placeholder-emerald-900/50 focus:outline-none">
-                                                    <button type="button" @click="alt._so_custom = false; if (!isKnownSoDestination(alt.so_destination)) alt.so_destination = '';"
-                                                            title="Kembali ke pilihan dropdown"
-                                                            class="px-1 text-[10px] font-bold text-emerald-900 hover:text-emerald-700">&larr;</button>
-                                                </div>
-                                            </template>
+                                            <input type="text" x-model="alt.so_destination"
+                                                   placeholder="Ketik SO Tujuan..."
+                                                   class="flex-1 min-w-0 bg-white/80 border-b border-dashed border-emerald-700/60 px-1.5 py-0.5 text-[10px] font-bold text-emerald-950 placeholder-emerald-900/50 focus:outline-none">
+                                            <button type="button" @click="alt._so_custom = false; if (!isKnownSoDestination(alt.so_destination)) alt.so_destination = '';"
+                                                    title="Kembali ke pilihan dropdown"
+                                                    class="px-1 text-[10px] font-bold text-emerald-900 hover:text-emerald-700">&larr;</button>
                                         </div>
-                                        <label class="inline-flex items-center gap-0.5 text-[9.5px] font-semibold cursor-pointer whitespace-nowrap" title="Sorot Biru / Rekomendasi Marketing di PDF">
-                                            <input type="checkbox" x-model="alt.is_selected_for_final" class="rounded text-[#007c36]">
-                                            <span>Biru</span>
-                                        </label>
-                                        <button type="button" @click="removeAlternative(aIdx)" class="text-rose-700 font-bold px-1">&times;</button>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-2 shrink-0">
+                                <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-100 border border-sky-300 text-[10px] font-bold text-sky-900 cursor-pointer whitespace-nowrap"
+                                       title="Tandai sebagai Rekomendasi Marketing (Biru) di PDF">
+                                    <input type="checkbox" x-model="alt.is_selected_for_final" class="rounded text-[#0284c7]">
+                                    <span>Rekomendasi Biru</span>
+                                </label>
+                                <button type="button" @click="removeAlternative(aIdx)"
+                                        class="px-1.5 py-0.5 rounded text-rose-700 hover:bg-rose-100 font-bold text-sm leading-none"
+                                        title="Hapus alternatif">&times;</button>
+                            </div>
+                        </div>
+
+                        <!-- Two-Column Balanced Body -->
+                        <div class="grid grid-cols-1 lg:grid-cols-12">
+                            <!-- Kolom Kiri: Rincian Komponen HPP 1 -->
+                            <div class="lg:col-span-7 bg-[#bae6fd] divide-y divide-sky-300/70">
+                                <!-- Row 1: Nama Barang -->
+                                <div class="px-3 py-2 flex items-center justify-between gap-3">
+                                    <div class="min-w-0 flex-1 font-semibold text-slate-900 break-words">
+                                        <template x-if="alt.is_manual_composition || !alt.material_option_number">
+                                            <input type="text" x-model="alt.material_name" placeholder="Nama barang / komposisi..."
+                                                   class="w-full bg-white/85 border-b border-dashed border-slate-400 px-1.5 py-0.5 font-semibold focus:outline-none">
+                                        </template>
+                                        <template x-if="!alt.is_manual_composition && alt.material_option_number">
+                                            <span x-text="alt.material_name || '-'"></span>
+                                        </template>
+                                    </div>
+                                    <div class="shrink-0 text-right font-mono font-semibold text-slate-900">
+                                        <template x-if="alt.is_manual_composition || !alt.material_option_number">
+                                            <div class="inline-flex items-center justify-end gap-1">
+                                                <input type="text" inputmode="decimal"
+                                                       :value="formatInputNum($el, alt.material_unit_price)"
+                                                       @input="handleFormattedPriceInput(alt, 'material_unit_price', $event.target.value, $event)"
+                                                       @blur="clearRawDraft($el, alt.material_unit_price)"
+                                                       placeholder="0"
+                                                       class="w-24 bg-white/90 border-b border-dashed border-slate-500 px-1.5 py-0.5 text-right font-mono font-semibold focus:outline-none">
+                                                <span>/<span x-text="altUnit(alt)"></span></span>
+                                            </div>
+                                        </template>
+                                        <template x-if="!alt.is_manual_composition && alt.material_option_number">
+                                            <span x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></span>
+                                        </template>
                                     </div>
                                 </div>
-                            </td>
-                        </tr>
-                        <tr :class="alt.is_selected_for_final ? 'bg-[#bae6fd]' : 'bg-[#fef08a]'">
-                            <td class="border border-slate-800 px-2 py-1">
-                                <template x-if="alt.is_manual_composition || !alt.material_option_number">
-                                    <input type="text" x-model="alt.material_name" placeholder="Nama barang / komposisi..."
-                                           class="w-full bg-white/80 border-b border-dashed border-slate-400 px-1 py-0.5 font-semibold focus:outline-none">
-                                </template>
-                                <template x-if="!alt.is_manual_composition && alt.material_option_number">
-                                    <span>: <span x-text="alt.material_name || '-'"></span></span>
-                                </template>
-                            </td>
-                            <td class="border border-slate-800 px-2 py-1 text-right font-mono">
-                                <template x-if="alt.is_manual_composition || !alt.material_option_number">
-                                    <div class="flex items-center justify-end gap-1">
-                                        <input type="text" inputmode="decimal"
-                                               :value="formatInputNum($el, alt.material_unit_price)"
-                                               @input="handleFormattedPriceInput(alt, 'material_unit_price', $event.target.value, $event)"
-                                               @blur="clearRawDraft($el, alt.material_unit_price)"
-                                               placeholder="0"
-                                               class="w-24 bg-white/85 border-b border-dashed border-slate-500 px-1 py-0.5 text-right font-mono font-semibold focus:outline-none">
-                                        <span>/<span x-text="altUnit(alt)"></span></span>
+
+                                <!-- Row 2: Biaya Logistik + Kondisi Pengiriman -->
+                                <div class="px-3 py-2 flex items-center justify-between gap-3">
+                                    <div class="min-w-0 flex-1 break-words">
+                                        <template x-if="alt.is_manual_composition || !alt.condition_code_key">
+                                            <input type="text" x-model="alt.shipping_condition_name" placeholder="Biaya Logistik / Kondisi..."
+                                                   class="w-full bg-white/85 border-b border-dashed border-slate-400 px-1.5 py-0.5 focus:outline-none">
+                                        </template>
+                                        <template x-if="!alt.is_manual_composition && alt.condition_code_key">
+                                            <div>
+                                                <div class="font-semibold text-slate-900">Biaya Logistik</div>
+                                                <div class="text-[10px] text-slate-600 leading-snug" x-show="alt.shipping_condition_name" x-text="alt.shipping_condition_name"></div>
+                                            </div>
+                                        </template>
                                     </div>
-                                </template>
-                                <template x-if="!alt.is_manual_composition && alt.material_option_number">
-                                    <span x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></span>
-                                </template>
-                            </td>
-                            <td rowspan="3" :class="alt.is_selected_for_final ? 'bg-[#e0f2fe]' : 'bg-[#fef9c3]'" class="border border-slate-800 px-3 py-2 align-middle space-y-1.5">
-                                <div>Subtotal HPP 1: <strong class="font-mono" x-text="formatRp(altSubtotal(alt))"></strong></div>
-                                <div class="flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-800">
-                                    <span x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (' + formatNum(altEffectivePercent(alt)) + '%):'"></span>
-                                    <strong class="font-mono text-slate-950" x-text="formatRp(altAdditionalAmount(alt))"></strong>
-                                    <span class="text-[9.5px] text-slate-500 italic">(Barang + Logistik)</span>
+                                    <div class="shrink-0 text-right font-mono font-semibold text-slate-900">
+                                        <template x-if="alt.is_manual_composition || !alt.condition_code_key">
+                                            <div class="inline-flex items-center justify-end gap-1">
+                                                <input type="text" inputmode="decimal"
+                                                       :value="formatInputNum($el, alt.logistics_unit_price)"
+                                                       @input="handleFormattedPriceInput(alt, 'logistics_unit_price', $event.target.value, $event)"
+                                                       @blur="clearRawDraft($el, alt.logistics_unit_price)"
+                                                       placeholder="0"
+                                                       class="w-24 bg-white/90 border-b border-dashed border-slate-500 px-1.5 py-0.5 text-right font-mono font-semibold focus:outline-none">
+                                                <span>/<span x-text="altUnit(alt)"></span></span>
+                                            </div>
+                                        </template>
+                                        <template x-if="!alt.is_manual_composition && alt.condition_code_key">
+                                            <span x-text="formatNum(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></span>
+                                        </template>
+                                    </div>
+                                </div>
+
+                                <!-- Row 3: Subtotal HPP 1 -->
+                                <div class="px-3 py-1.5 flex items-center justify-between gap-3 bg-sky-200/40">
+                                    <span class="font-bold text-slate-900">Subtotal HPP 1</span>
+                                    <span class="font-mono font-bold text-slate-950" x-text="formatNum(altSubtotal(alt)) + ' /' + altUnit(alt)"></span>
+                                </div>
+
+                                <!-- Row 4: Toleransi Susut (Read-Only %) -->
+                                <div class="px-3 py-1.5 flex items-center justify-between gap-3">
+                                    <span class="text-slate-800" x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></span>
+                                    <span class="font-mono text-slate-900" x-text="formatNum(altAdditionalAmount(alt)) + ' /' + altUnit(alt)"></span>
+                                </div>
+
+                                <!-- Row 5: TOTAL HPP 1 -->
+                                <div class="px-3 py-2.5 flex items-center justify-between gap-3 bg-sky-200/70">
+                                    <div>
+                                        <div class="font-black text-xs text-slate-950">TOTAL HPP 1</div>
+                                        <div class="text-[9.5px] font-bold text-slate-700" x-text="form.tax_note"></div>
+                                    </div>
+                                    <div class="text-right">
+                                        <div class="text-base sm:text-lg font-black font-mono text-[#0c4a6e]" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Kolom Kanan: Ringkasan Perhitungan & Catatan Marketing -->
+                            <div class="lg:col-span-5 bg-[#e0f2fe] p-3.5 flex flex-col justify-between gap-3 border-t lg:border-t-0 lg:border-l border-sky-300/70">
+                                <div class="space-y-2">
+                                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                                        <span class="text-slate-700 font-semibold">Subtotal HPP 1</span>
+                                        <strong class="font-mono text-slate-950" x-text="formatRp(altSubtotal(alt))"></strong>
+                                    </div>
+                                    <div class="flex items-start justify-between gap-2 text-[11px]">
+                                        <div>
+                                            <div class="text-slate-700 font-semibold" x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></div>
+                                            <div class="text-[9.5px] text-slate-500 italic">(Barang + Logistik)</div>
+                                        </div>
+                                        <strong class="font-mono text-slate-950 shrink-0" x-text="formatRp(altAdditionalAmount(alt))"></strong>
+                                    </div>
                                 </div>
                                 <input type="text" x-model="alt.marketing_note" placeholder="Catatan marketing / komposisi campuran..."
-                                       class="w-full bg-white/80 border-b border-dashed border-slate-400 px-1 py-0.5 text-[10px] focus:outline-none">
-                            </td>
-                        </tr>
-                        <tr :class="alt.is_selected_for_final ? 'bg-[#bae6fd]' : 'bg-[#fef08a]'">
-                            <td class="border border-slate-800 px-2 py-1">
-                                <template x-if="alt.is_manual_composition || !alt.condition_code_key">
-                                    <input type="text" x-model="alt.shipping_condition_name" placeholder="Biaya Logistik / Kondisi..."
-                                           class="w-full bg-white/80 border-b border-dashed border-slate-400 px-1 py-0.5 focus:outline-none">
-                                </template>
-                                <template x-if="!alt.is_manual_composition && alt.condition_code_key">
-                                    <span>Biaya Logistik</span>
-                                </template>
-                            </td>
-                            <td class="border border-slate-800 px-2 py-1 text-right font-mono">
-                                <template x-if="alt.is_manual_composition || !alt.condition_code_key">
-                                    <div class="flex items-center justify-end gap-1">
-                                        <input type="text" inputmode="decimal"
-                                               :value="formatInputNum($el, alt.logistics_unit_price)"
-                                               @input="handleFormattedPriceInput(alt, 'logistics_unit_price', $event.target.value, $event)"
-                                               @blur="clearRawDraft($el, alt.logistics_unit_price)"
-                                               placeholder="0"
-                                               class="w-24 bg-white/85 border-b border-dashed border-slate-500 px-1 py-0.5 text-right font-mono font-semibold focus:outline-none">
-                                        <span>/<span x-text="altUnit(alt)"></span></span>
-                                    </div>
-                                </template>
-                                <template x-if="!alt.is_manual_composition && alt.condition_code_key">
-                                    <span x-text="formatNum(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></span>
-                                </template>
-                            </td>
-                        </tr>
-                        <tr :class="alt.is_selected_for_final ? 'bg-[#bae6fd]' : 'bg-[#fef08a]'">
-                            <td class="border border-slate-800 px-2 py-1.5 font-black text-[11.5px] text-slate-900">TOTAL HPP1</td>
-                            <td class="border border-slate-800 px-2 py-1.5 text-right">
-                                <div class="text-sm sm:text-base font-black font-mono text-[#064e3b]" x-text="formatRp(altFinalTotal(alt)) + ' /' + altUnit(alt)"></div>
-                                <div class="text-[9px] font-bold text-slate-700" x-text="form.tax_note"></div>
-                            </td>
-                        </tr>
-                    </table>
+                                       class="w-full bg-white/85 border border-sky-200 rounded-lg px-2.5 py-1.5 text-[10.5px] focus:outline-none focus:border-sky-400">
+                            </div>
+                        </div>
+                    </div>
                 </template>
+                <div x-show="form.alternatives.length === 0"
+                     class="px-4 py-4 rounded-xl border border-dashed border-sky-300 bg-sky-50/70 text-center text-xs text-sky-900">
+                    Belum ada baris HPP 1. Klik <strong>Generate Kombinasi Material &times; Kondisi</strong> atau <strong>+ Alternatif</strong> di atas.
+                </div>
             </div>
 
             <!-- 8. Notes & Validity Box -->
@@ -1871,7 +1916,7 @@ function hppStructuredForm() {
                         material_additional_cost_percent: null,
                         logistics_additional_cost_percent: null,
                         marketing_note: '',
-                        is_selected_for_final: true,
+                        is_selected_for_final: false,
                         is_manual_composition: false,
                     });
                 });
@@ -1893,13 +1938,15 @@ function hppStructuredForm() {
                 material_additional_cost_percent: null,
                 logistics_additional_cost_percent: null,
                 marketing_note: '',
-                is_selected_for_final: true,
+                is_selected_for_final: false,
                 is_manual_composition: true,
+                _explicit_manual: false,
             });
         },
 
         toggleAltManualMode(alt) {
             alt.is_manual_composition = !alt.is_manual_composition;
+            alt._explicit_manual = alt.is_manual_composition;
             if (alt.is_manual_composition) {
                 alt.material_unit_price = this.altMaterialPrice(alt);
                 alt.logistics_unit_price = this.altLogisticsPrice(alt);
@@ -1933,6 +1980,24 @@ function hppStructuredForm() {
             }
             alt._so_custom = false;
             alt.so_destination = selectedVal;
+
+            // Harga barang mengikuti item semen + SO Tujuan yang dipilih (tanpa mengubah biaya logistik)
+            const normSo = String(selectedVal || '').trim().toLowerCase();
+            if (normSo !== '' && !alt._explicit_manual) {
+                const currentName = String(alt.material_name || '').trim().toLowerCase();
+                const byNameAndSo = this.form.material_items.find(m =>
+                    String(m.so_destination || '').trim().toLowerCase() === normSo
+                    && (currentName === '' || String(m.item_name || '').trim().toLowerCase() === currentName)
+                ) || this.form.material_items.find(m => String(m.so_destination || '').trim().toLowerCase() === normSo);
+
+                if (byNameAndSo) {
+                    alt.material_option_number = byNameAndSo.option_number;
+                    alt.material_name = byNameAndSo.item_name;
+                    alt.material_price_condition = byNameAndSo.price_condition || '';
+                    alt.material_unit_price = this.materialHpp1Price(byNameAndSo);
+                    alt.is_manual_composition = false;
+                }
+            }
         },
 
         removeAlternative(idx) {
@@ -1950,7 +2015,12 @@ function hppStructuredForm() {
                 alt.material_name = mat.item_name;
                 alt.material_price_condition = mat.price_condition || '';
                 alt.material_unit_price = this.materialHpp1Price(mat);
-                if (!alt.so_destination) alt.so_destination = mat.so_destination || '';
+                if (mat.so_destination) {
+                    alt.so_destination = mat.so_destination;
+                }
+                if (!alt._explicit_manual) {
+                    alt.is_manual_composition = false;
+                }
             }
         },
 
@@ -1962,6 +2032,9 @@ function hppStructuredForm() {
             if (cond) {
                 alt.shipping_condition_name = cond.name;
                 alt.logistics_unit_price = this.conditionPerUnit(cond);
+                if (!alt._explicit_manual && alt.material_option_number) {
+                    alt.is_manual_composition = false;
+                }
             }
         },
 

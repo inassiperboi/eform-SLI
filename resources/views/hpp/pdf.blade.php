@@ -143,11 +143,26 @@
             background-color: #f3f4f6;
             font-weight: bold;
         }
-        .alt-body-yellow {
-            background-color: #fef08a;
-        }
         .alt-body-blue {
             background-color: #bae6fd;
+        }
+        .alt-summary-blue {
+            background-color: #e0f2fe;
+        }
+        .alt-mode-badge {
+            display: inline-block;
+            padding: 1px 4px;
+            border-radius: 3px;
+            font-size: 6.5px;
+            font-weight: bold;
+            margin-left: 4px;
+        }
+        .alt-rec-badge {
+            background-color: #e0f2fe;
+            color: #0369a1;
+            font-weight: bold;
+            text-align: center;
+            font-size: 7px;
         }
         .alt-cond-badge {
             background-color: #e9d5ff;
@@ -418,108 +433,79 @@
         </tbody>
     </table>
 
-    <!-- Section C: Perhitungan Alternatif Kondisi Pengiriman -->
+    <!-- Section C: Perhitungan HPP 1 (Satu Tampilan Biru Sinkron dengan Web) -->
     @if($revision->shippingAlternatives->isNotEmpty())
-        <div class="alt-section-title">Alternatif Kondisi Pengiriman &amp; Perhitungan HPP 1</div>
-        @foreach($revision->shippingAlternatives as $alt)
+        <div class="alt-section-title">Rincian Perhitungan HPP 1</div>
+        @foreach($revision->shippingAlternatives as $altIdx => $alt)
             @php
                 $matAddPct = $alt->material_additional_cost_percent ?? $alt->additional_cost_percent;
                 $logAddPct = $alt->logistics_additional_cost_percent ?? $alt->additional_cost_percent;
                 $hasSplitPct = abs((float) $matAddPct - (float) $logAddPct) > 0.0001;
                 $costLabel = $revision->additional_cost_label ?: 'Biaya Tambahan';
+                $isManualMode = (bool) ($alt->is_manual_composition ?? false);
             @endphp
             <table class="alt-card">
                 <tr class="alt-head">
-                    <td style="width: 22%;">HPP1{{ $alt->material_price_condition ? ' (' . $alt->material_price_condition . ')' : '' }}</td>
-                    <td style="width: 20%;" class="text-right">{{ $alt->material_price_condition ?: '-' }}</td>
-                    <td style="width: 58%; padding: 0;">
+                    <td style="width: 28%;">
+                        HPP 1 (#{{ $altIdx + 1 }})
+                        <span class="alt-mode-badge" style="background-color: {{ $isManualMode ? '#0284c7' : '#e2e8f0' }}; color: {{ $isManualMode ? '#ffffff' : '#334155' }};">
+                            {{ $isManualMode ? 'Manual/Campuran' : 'Auto' }}
+                        </span>
+                    </td>
+                    <td style="width: 22%;">
+                        {{ $alt->material_option_number ? ('Op.' . $alt->material_option_number . ' - ' . $alt->material_name) : ($alt->material_name ?: 'Input Manual') }}
+                    </td>
+                    <td style="width: 50%; padding: 0;">
                         <table style="width: 100%; border-collapse: collapse;">
                             <tr>
-                                <td style="width: 62%; border: none; border-right: 1px solid #374151;" class="alt-cond-badge">{{ $alt->shipping_condition_name }}</td>
-                                <td style="width: 38%; border: none;" class="alt-so-badge">{{ $alt->so_destination ?: 'Semua Tujuan' }}</td>
+                                <td style="width: {{ $alt->is_selected_for_final ? '48%' : '62%' }}; border: none; border-right: 1px solid #374151;" class="alt-cond-badge">{{ $alt->shipping_condition_name ?: '-' }}</td>
+                                <td style="width: {{ $alt->is_selected_for_final ? '34%' : '38%' }}; border: none;{{ $alt->is_selected_for_final ? ' border-right: 1px solid #374151;' : '' }}" class="alt-so-badge">{{ $alt->so_destination ?: '-' }}</td>
+                                @if($alt->is_selected_for_final)
+                                    <td style="width: 18%; border: none;" class="alt-rec-badge">Rekomendasi Biru</td>
+                                @endif
                             </tr>
                         </table>
                     </td>
                 </tr>
-                <tr class="alt-body-yellow">
-                    <td>: {{ $alt->material_name }}</td>
-                    <td class="text-right">{{ $fmtHppNum((float) $alt->material_unit_price, 2) }} /{{ $alt->unit }}</td>
-                    <td rowspan="3" style="vertical-align: middle; font-size: 7.8px;">
+                <tr class="alt-body-blue">
+                    <td>{{ $alt->material_name }}</td>
+                    <td class="text-right font-bold">{{ $fmtHppNum((float) $alt->material_unit_price, 2) }} /{{ $alt->unit }}</td>
+                    <td rowspan="5" class="alt-summary-blue" style="vertical-align: middle; font-size: 7.8px;">
                         <div>Subtotal HPP 1: <strong>Rp {{ $fmtHppNum((float) $alt->subtotal_hpp1, 2) }}</strong></div>
                         @if($hasSplitPct)
-                            <div>{{ $costLabel }} Semen ({{ $fmtHppNum((float) $matAddPct, 2) }}%): <strong>Rp {{ $fmtHppNum((float) $alt->material_additional_cost_amount, 2) }}</strong></div>
-                            <div>{{ $costLabel }} Logistik ({{ $fmtHppNum((float) $logAddPct, 2) }}%): <strong>Rp {{ $fmtHppNum((float) $alt->logistics_additional_cost_amount, 2) }}</strong></div>
-                            <div>Total {{ $costLabel }}: <strong>Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</strong></div>
+                            <div>{{ $costLabel }} Semen ({{ $fmtHppNum((float) $matAddPct, 2) }}%) &amp; Logistik ({{ $fmtHppNum((float) $logAddPct, 2) }}%): <strong>Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</strong></div>
                         @else
                             <div>{{ $costLabel }} ({{ $fmtHppNum((float) $alt->additional_cost_percent, 2) }}% Barang + Logistik): <strong>Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</strong></div>
                         @endif
                         @if($alt->marketing_note)
-                            <div style="margin-top: 2px;">{{ $alt->marketing_note }}</div>
+                            <div style="margin-top: 3px; color: #1e293b;">Catatan: {{ $alt->marketing_note }}</div>
                         @endif
                     </td>
                 </tr>
-                <tr class="alt-body-yellow">
-                    <td>Biaya Logistik</td>
-                    <td class="text-right">{{ $fmtHppNum((float) $alt->logistics_unit_price, 2) }} /{{ $alt->unit }}</td>
+                <tr class="alt-body-blue">
+                    <td>
+                        <div class="font-bold">Biaya Logistik</div>
+                        @if(!empty($alt->shipping_condition_name) && $alt->shipping_condition_name !== '-')
+                            <div style="font-size: 6.8px; color: #4b5563;">{{ $alt->shipping_condition_name }}</div>
+                        @endif
+                    </td>
+                    <td class="text-right font-bold">{{ $fmtHppNum((float) $alt->logistics_unit_price, 2) }} /{{ $alt->unit }}</td>
                 </tr>
-                <tr class="alt-body-yellow">
-                    <td class="font-bold" style="font-size: 9px;">TOTAL HPP1</td>
-                    <td class="text-right font-bold" style="font-size: 10.5px; color: #064e3b;">
-                        <div>Rp {{ $fmtHppNum((float) $alt->total_hpp1, $totalDec) }} /{{ $alt->unit }}</div>
+                <tr class="alt-body-blue">
+                    <td class="font-bold">Subtotal HPP 1</td>
+                    <td class="text-right font-bold">{{ $fmtHppNum((float) $alt->subtotal_hpp1, 2) }} /{{ $alt->unit }}</td>
+                </tr>
+                <tr class="alt-body-blue">
+                    <td>{{ $costLabel }} ({{ $fmtHppNum((float) $alt->additional_cost_percent, 2) }}%)</td>
+                    <td class="text-right">{{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }} /{{ $alt->unit }}</td>
+                </tr>
+                <tr class="alt-body-blue">
+                    <td>
+                        <div class="font-bold" style="font-size: 9px;">TOTAL HPP 1</div>
                         <div style="font-size: 6.8px; color: #374151;">{{ $alt->tax_note }}</div>
                     </td>
-                </tr>
-            </table>
-        @endforeach
-    @endif
-
-    <!-- Highlighted Marketing Recommended Alternatives -->
-    @if($selectedAlternatives->isNotEmpty())
-        <div class="alt-section-title">Marketing dapat menggunakan HPP 1 Berikut</div>
-        @foreach($selectedAlternatives as $alt)
-            @php
-                $matAddPctBlue = $alt->material_additional_cost_percent ?? $alt->additional_cost_percent;
-                $logAddPctBlue = $alt->logistics_additional_cost_percent ?? $alt->additional_cost_percent;
-                $hasSplitPctBlue = abs((float) $matAddPctBlue - (float) $logAddPctBlue) > 0.0001;
-                $costLabelBlue = $revision->additional_cost_label ?: 'Biaya Tambahan';
-            @endphp
-            <table class="alt-card">
-                <tr class="alt-head">
-                    <td style="width: 22%;">HPP1{{ $alt->material_price_condition ? ' (' . $alt->material_price_condition . ')' : '' }}</td>
-                    <td style="width: 20%;" class="text-right">{{ $alt->material_price_condition ?: '-' }}</td>
-                    <td style="width: 58%; padding: 0;">
-                        <table style="width: 100%; border-collapse: collapse;">
-                            <tr>
-                                <td style="width: 62%; border: none; border-right: 1px solid #374151;" class="alt-cond-badge">{{ $alt->shipping_condition_name }}</td>
-                                <td style="width: 38%; border: none;" class="alt-so-badge">{{ $alt->so_destination ?: 'Rekomendasi' }}</td>
-                            </tr>
-                        </table>
-                    </td>
-                </tr>
-                <tr class="alt-body-blue">
-                    <td>: {{ $alt->material_name }}</td>
-                    <td class="text-right">{{ $fmtHppNum((float) $alt->material_unit_price, 2) }} /{{ $alt->unit }}</td>
-                    <td rowspan="3" style="vertical-align: middle; font-size: 7.8px;">
-                        <div>Subtotal HPP 1: <strong>Rp {{ $fmtHppNum((float) $alt->subtotal_hpp1, 2) }}</strong></div>
-                        @if($hasSplitPctBlue)
-                            <div>Include {{ $costLabelBlue }} Semen {{ $fmtHppNum((float) $matAddPctBlue, 2) }}% &amp; Logistik {{ $fmtHppNum((float) $logAddPctBlue, 2) }}%: <strong>Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</strong></div>
-                        @else
-                            <div>Include {{ $costLabelBlue }} ({{ $fmtHppNum((float) $alt->additional_cost_percent, 2) }}% Barang + Logistik): <strong>Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</strong></div>
-                        @endif
-                        @if($alt->marketing_note)
-                            <div style="margin-top: 2px;">{{ $alt->marketing_note }}</div>
-                        @endif
-                    </td>
-                </tr>
-                <tr class="alt-body-blue">
-                    <td>Biaya Logistik</td>
-                    <td class="text-right">{{ $fmtHppNum((float) $alt->logistics_unit_price, 2) }} /{{ $alt->unit }}</td>
-                </tr>
-                <tr class="alt-body-blue">
-                    <td class="font-bold" style="font-size: 9px;">TOTAL HPP1</td>
                     <td class="text-right font-bold" style="font-size: 10.5px; color: #0c4a6e;">
-                        <div>Rp {{ $fmtHppNum((float) $alt->total_hpp1, $totalDec) }} /{{ $alt->unit }}</div>
-                        <div style="font-size: 6.8px; color: #374151;">{{ $alt->tax_note }}</div>
+                        Rp {{ $fmtHppNum((float) $alt->total_hpp1, $totalDec) }} /{{ $alt->unit }}
                     </td>
                 </tr>
             </table>
