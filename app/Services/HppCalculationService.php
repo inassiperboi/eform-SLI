@@ -317,10 +317,12 @@ class HppCalculationService
                 $logPct = $altPercent;
                 $matAddAmount = round($matPrice * ($matPct / 100.0), 4);
                 $logAddAmount = round($logPrice * ($logPct / 100.0), 4);
-                $additionalCostAmount = round($subtotalHpp1 * ($altPercent / 100.0), 4);
+                $additionalCostAmount = round($matAddAmount + $logAddAmount, 4);
             }
 
-            $rawTotal = round($subtotalHpp1 + $additionalCostAmount, 6);
+            $matFinalPrice = round($matPrice + $matAddAmount, 4);
+            $logFinalPrice = round($logPrice + $logAddAmount, 4);
+            $rawTotal = round($matFinalPrice + $logFinalPrice, 6);
             $roundedTotal = $this->roundUp($rawTotal, $roundupDigits);
 
             $alternatives[] = [
@@ -452,8 +454,8 @@ class HppCalculationService
                     'hpp_revision_id' => $revision->id,
                     'hpp_shipping_alternative_id' => $altModel->id,
                     'component_type' => 'alternative_total',
-                    'label' => "{$alt['material_name']} — {$alt['shipping_condition_name']}",
-                    'formula_expression' => "CEIL(({$alt['material_unit_price']} + {$alt['logistics_unit_price']}) * (1 + {$alt['additional_cost_percent']}%))",
+                    'label' => "{$alt['material_name']} — Biaya Logistik ({$alt['shipping_condition_name']})",
+                    'formula_expression' => "CEIL(({$alt['material_unit_price']} * (1 + {$alt['material_additional_cost_percent']}%)) + ({$alt['logistics_unit_price']} * (1 + {$alt['logistics_additional_cost_percent']}%)))",
                     'base_amount' => $alt['subtotal_hpp1'],
                     'rate_percent' => $alt['additional_cost_percent'],
                     'calculated_amount' => $alt['raw_total_hpp1'],

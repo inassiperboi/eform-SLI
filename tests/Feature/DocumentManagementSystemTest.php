@@ -2577,7 +2577,7 @@ class DocumentManagementSystemTest extends TestCase
         $this->assertStringContainsString($sameDivRecipient->name, $html);
         $this->assertStringContainsString('MARKETING RETAIL STAFF - CUSTOM', $html);
         $this->assertStringContainsString((string) $sameDivRecipient->employee_id, $html);
-        $this->assertStringContainsString('Pemohon / Pemberi Tugas,', $html);
+        $this->assertStringContainsString('Pemberi Tugas / Pemohon,', $html);
         $this->assertStringContainsString($pemohon->name, $html);
         $this->assertNotEmpty(\Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->output());
     }

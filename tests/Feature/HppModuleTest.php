@@ -553,4 +553,126 @@ class HppModuleTest extends TestCase
         $pdfHtml = app(\App\Services\HppPdfService::class)->renderHtml($rev->fresh(), true);
         $this->assertStringContainsString('Biaya Tambahan Semen (2%) &amp; Logistik (1%)', $pdfHtml);
     }
+
+    public function test_hpp1_component_tolerance_auto_so_sync_biaya_logistik_label_and_pdf_consistency(): void
+    {
+        $calc = app(\App\Services\HppCalculationService::class);
+        $workflow = app(\App\Services\HppWorkflowService::class);
+
+        // Test Case 1: Harga barang 50.000, Biaya logistik 20.000, Toleransi 1% -> 50.500 + 20.200 = 70.700
+        $payload1 = $this->samplePayload(null, [
+            'additional_cost_percent' => 1.0,
+            'additional_cost_label' => 'Toleransi Susut',
+            'logistics_items' => [
+                ['item_name' => 'Angkutan Truk', 'supplier_name' => 'Vendor A', 'price' => 2000000, 'qty_factor' => 1],
+                ['item_name' => 'Angkutan Kapal', 'supplier_name' => 'Vendor B', 'price' => 3000000, 'qty_factor' => 1],
+            ],
+            'material_items' => [
+                ['option_number' => 1, 'item_name' => 'SEMEN TONASA PCC @50KG', 'supplier_name' => 'Tonasa', 'price' => 50000, 'unit' => 'sak', 'price_condition' => 'FOB', 'so_destination' => 'PROJECT PAPUA'],
+                ['option_number' => 2, 'item_name' => 'SEMEN TONASA PCC @50KG', 'supplier_name' => 'Tonasa', 'price' => 40428, 'unit' => 'sak', 'price_condition' => 'Franco', 'so_destination' => 'REGULER MERAUKE'],
+            ],
+            'shipping_conditions' => [
+                [
+                    'code_key' => 'cond_kota',
+                    'name' => 'Franco Gudang Kota (dari gudang SLI Merauke)',
+                    'selected_logistics_options' => [1],
+                    'extra_fee' => 0,
+                    'unit_divisor' => 100,
+                    'unit_label' => 'sak',
+                ],
+                [
+                    'code_key' => 'cond_pelabuhan',
+                    'name' => 'FOT Pelabuhan Merauke',
+                    'selected_logistics_options' => [2],
+                    'extra_fee' => 0,
+                    'unit_divisor' => 100,
+                    'unit_label' => 'sak',
+                ],
+            ],
+            'alternatives' => [
+                [
+                    'material_option_number' => 1,
+                    'condition_code_key' => 'cond_kota',
+                    'is_selected_for_final' => true,
+                    'is_manual_composition' => false,
+                ],
+                [
+                    'material_option_number' => 2,
+                    'condition_code_key' => 'cond_pelabuhan',
+                    'is_selected_for_final' => true,
+                    'is_manual_composition' => false,
+                ],
+            ],
+        ]);
+
+        $res1 = $calc->calculateFromPayload($payload1);
+        $alt1 = $res1['alternatives'][0];
+        $this->assertEquals(50000.0, (float) $alt1['material_unit_price']);
+        $this->assertEquals(20000.0, (float) $alt1['logistics_unit_price']);
+        $this->assertEquals(500.0, (float) $alt1['material_additional_cost_amount']);
+        $this->assertEquals(200.0, (float) $alt1['logistics_additional_cost_amount']);
+        $this->assertEquals(700.0, (float) $alt1['additional_cost_amount']);
+        $this->assertEquals(70700, (int) $alt1['total_hpp1']);
+
+        // Test Case 3 & 4: Auto SO destination follows material option, and switching shipping condition updates logistics price
+        $this->assertEquals('PROJECT PAPUA', $alt1['so_destination']);
+        $alt2 = $res1['alternatives'][1];
+        $this->assertEquals('REGULER MERAUKE', $alt2['so_destination']);
+        $this->assertEquals(40428.0, (float) $alt2['material_unit_price']);
+        $this->assertEquals(30000.0, (float) $alt2['logistics_unit_price']);
+
+        // Test Case 2: Changing tolerance percentage recalculates both components without double calculation
+        $payload2 = $payload1;
+        $payload2['additional_cost_percent'] = 2.0;
+        $res2 = $calc->calculateFromPayload($payload2);
+        $alt1Changed = $res2['alternatives'][0];
+        $this->assertEquals(1000.0, (float) $alt1Changed['material_additional_cost_amount']);
+        $this->assertEquals(400.0, (float) $alt1Changed['logistics_additional_cost_amount']);
+        $this->assertEquals(1400.0, (float) $alt1Changed['additional_cost_amount']);
+        $this->assertEquals(71400, (int) $alt1Changed['total_hpp1']);
+
+        // Test Case 5: Persist document, open edit/show views, generate PDF, and verify consistent values & "Biaya Logistik" label
+        $project = HppProject::create([
+            'code' => 'TOL1',
+            'name' => 'Proyek Uji Toleransi',
+            'document_code' => 'TOL-UJI',
+            'is_active' => true,
+        ]);
+        $storePayload = $payload1;
+        $storePayload['hpp_project_id'] = $project->id;
+        $storePayload['after_save'] = 'draft';
+        $this->actingAs($this->bisnisUser)->post(route('hpp.store'), $storePayload)->assertRedirect();
+
+        $doc = HppDocument::where('hpp_project_id', $project->id)->firstOrFail();
+        $rev = $doc->currentRevision;
+        $savedAlt = $rev->shippingAlternatives()->orderBy('sort_order')->firstOrFail();
+        $this->assertEquals(500.0, (float) $savedAlt->material_additional_cost_amount);
+        $this->assertEquals(200.0, (float) $savedAlt->logistics_additional_cost_amount);
+        $this->assertEquals(70700, (int) $savedAlt->total_hpp1);
+
+        $this->actingAs($this->bisnisUser)
+            ->get(route('hpp.edit', $doc->id))
+            ->assertOk()
+            ->assertSee('altMaterialFinalPrice')
+            ->assertSee('altLogisticsFinalPrice')
+            ->assertSee('syncAllAlternativesFromMaterials')
+            ->assertSee('Biaya Logistik');
+
+        $this->actingAs($this->bisnisUser)
+            ->get(route('hpp.show', $doc->id))
+            ->assertOk()
+            ->assertSee('Biaya Logistik')
+            ->assertSee('70.700');
+
+        $pdfResp = $this->actingAs($this->bisnisUser)
+            ->get(route('hpp.pdf.preview', $doc->id))
+            ->assertOk();
+        $this->assertStringStartsWith('%PDF-', $pdfResp->getContent());
+
+        $pdfHtml = app(\App\Services\HppPdfService::class)->renderHtml($rev->fresh(), true);
+        $this->assertStringContainsString('Biaya Logistik', $pdfHtml);
+        $this->assertStringContainsString('50.500', $pdfHtml);
+        $this->assertStringContainsString('20.200', $pdfHtml);
+        $this->assertStringContainsString('70.700', $pdfHtml);
+    }
 }

@@ -752,7 +752,7 @@
                                            class="w-full bg-transparent border-0 px-1 py-0.5 text-center focus:outline-none">
                                 </td>
                                 <td class="border border-slate-700 p-1">
-                                    <input type="text" x-model="mat.so_destination" placeholder="SO Tujuan"
+                                    <input type="text" x-model="mat.so_destination" @input="syncAlternativesForMaterial(mat)" placeholder="SO Tujuan"
                                            class="w-full bg-transparent border-0 px-1 py-0.5 text-center focus:outline-none">
                                 </td>
                                 <td class="border border-slate-700 p-1">
@@ -855,9 +855,10 @@
                                 <div class="min-w-[155px] bg-[#86efac] border border-emerald-400/70 rounded-lg px-2 py-1 flex items-center gap-1">
                                     <template x-if="!alt._so_custom && isKnownSoDestination(alt.so_destination)">
                                         <select :value="alt.so_destination || ''"
+                                                x-effect="$el.value = alt.so_destination || ''"
                                                 @change="onSelectAltSoDestination(alt, $event.target.value)"
                                                 class="w-full bg-transparent border-0 text-[10.5px] font-bold text-emerald-950 focus:outline-none">
-                                            <option value="">-- Pilih SO Tujuan --</option>
+                                            <option value="" x-text="selectedMaterialHasNoSo(alt) ? '-- Konfigurasi SO belum tersedia --' : '-- Pilih SO Tujuan --'"></option>
                                             <template x-for="so in distinctSoDestinations()" :key="'so_' + aIdx + '_' + so">
                                                 <option :value="so" x-text="so"></option>
                                             </template>
@@ -888,7 +889,7 @@
                         <div class="grid grid-cols-1 lg:grid-cols-12">
                             <!-- Kolom Kiri: Rincian Komponen HPP 1 -->
                             <div class="lg:col-span-7 bg-[#bae6fd] divide-y divide-sky-300/70">
-                                <!-- Row 1: Nama Barang -->
+                                <!-- Row 1: Nama Barang + Harga Awal + Toleransi + Harga Barang Akhir -->
                                 <div class="px-3 py-2 flex items-center justify-between gap-3">
                                     <div class="min-w-0 flex-1 font-semibold text-slate-900 break-words">
                                         <template x-if="alt.is_manual_composition || !alt.material_option_number">
@@ -898,6 +899,11 @@
                                         <template x-if="!alt.is_manual_composition && alt.material_option_number">
                                             <span x-text="alt.material_name || '-'"></span>
                                         </template>
+                                        <div class="text-[9.5px] text-slate-700 font-normal mt-0.5" x-show="altMaterialPercent(alt) > 0">
+                                            + <span x-text="formatNum(altMaterialPercent(alt))"></span>%:
+                                            <span class="font-mono" x-text="formatNum(altMaterialAdditionalAmount(alt))"></span>
+                                            &rarr; Akhir: <strong class="font-mono text-[#0369a1]" x-text="formatNum(altMaterialFinalPrice(alt))"></strong>
+                                        </div>
                                     </div>
                                     <div class="shrink-0 text-right font-mono font-semibold text-slate-900">
                                         <template x-if="alt.is_manual_composition || !alt.material_option_number">
@@ -917,19 +923,22 @@
                                     </div>
                                 </div>
 
-                                <!-- Row 2: Biaya Logistik + Kondisi Pengiriman -->
+                                <!-- Row 2: Biaya Logistik + Metode Pengiriman + Toleransi + Biaya Logistik Akhir -->
                                 <div class="px-3 py-2 flex items-center justify-between gap-3">
                                     <div class="min-w-0 flex-1 break-words">
+                                        <div class="font-semibold text-slate-900">Biaya Logistik</div>
                                         <template x-if="alt.is_manual_composition || !alt.condition_code_key">
-                                            <input type="text" x-model="alt.shipping_condition_name" placeholder="Biaya Logistik / Kondisi..."
-                                                   class="w-full bg-white/85 border-b border-dashed border-slate-400 px-1.5 py-0.5 focus:outline-none">
+                                            <input type="text" x-model="alt.shipping_condition_name" placeholder="Keterangan metode pengiriman..."
+                                                   class="w-full mt-0.5 bg-white/85 border-b border-dashed border-slate-400 px-1.5 py-0.5 text-[10px] text-slate-700 focus:outline-none">
                                         </template>
                                         <template x-if="!alt.is_manual_composition && alt.condition_code_key">
-                                            <div>
-                                                <div class="font-semibold text-slate-900">Biaya Logistik</div>
-                                                <div class="text-[10px] text-slate-600 leading-snug" x-show="alt.shipping_condition_name" x-text="alt.shipping_condition_name"></div>
-                                            </div>
+                                            <div class="text-[10px] text-slate-600 leading-snug" x-show="alt.shipping_condition_name" x-text="alt.shipping_condition_name"></div>
                                         </template>
+                                        <div class="text-[9.5px] text-slate-700 font-normal mt-0.5" x-show="altLogisticsPercent(alt) > 0">
+                                            + <span x-text="formatNum(altLogisticsPercent(alt))"></span>%:
+                                            <span class="font-mono" x-text="formatNum(altLogisticsAdditionalAmount(alt))"></span>
+                                            &rarr; Akhir: <strong class="font-mono text-[#0369a1]" x-text="formatNum(altLogisticsFinalPrice(alt))"></strong>
+                                        </div>
                                     </div>
                                     <div class="shrink-0 text-right font-mono font-semibold text-slate-900">
                                         <template x-if="alt.is_manual_composition || !alt.condition_code_key">
@@ -957,7 +966,7 @@
 
                                 <!-- Row 4: Toleransi Susut (Read-Only %) -->
                                 <div class="px-3 py-1.5 flex items-center justify-between gap-3">
-                                    <span class="text-slate-800" x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></span>
+                                    <span class="text-slate-800" x-text="(form.additional_cost_label || 'Toleransi Susut') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></span>
                                     <span class="font-mono text-slate-900" x-text="formatNum(altAdditionalAmount(alt)) + ' /' + altUnit(alt)"></span>
                                 </div>
 
@@ -982,7 +991,7 @@
                                     </div>
                                     <div class="flex items-start justify-between gap-2 text-[11px]">
                                         <div>
-                                            <div class="text-slate-700 font-semibold" x-text="(form.additional_cost_label || 'Biaya Tambahan') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></div>
+                                            <div class="text-slate-700 font-semibold" x-text="(form.additional_cost_label || 'Toleransi Susut') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></div>
                                             <div class="text-[9.5px] text-slate-500 italic">(Barang + Logistik)</div>
                                         </div>
                                         <strong class="font-mono text-slate-950 shrink-0" x-text="formatRp(altAdditionalAmount(alt))"></strong>
@@ -1356,6 +1365,8 @@ function hppStructuredForm() {
                     this.addSigner(g);
                 }
             });
+
+            this.syncAllAlternativesFromMaterials();
 
             // Scroll cleanly to validation error summary if submit failed
             const errBox = document.getElementById('validationErrorAlert');
@@ -2010,13 +2021,39 @@ function hppStructuredForm() {
                 alt.material_name = mat.item_name;
                 alt.material_price_condition = mat.price_condition || '';
                 alt.material_unit_price = this.materialHpp1Price(mat);
-                if (mat.so_destination) {
-                    alt.so_destination = mat.so_destination;
-                }
+                alt.so_destination = String(mat.so_destination || '').trim();
+                alt._so_custom = false;
                 if (!alt._explicit_manual) {
                     alt.is_manual_composition = false;
                 }
             }
+        },
+
+        selectedMaterialHasNoSo(alt) {
+            if (!alt || !alt.material_option_number) return false;
+            const mat = this.form.material_items.find(m => Number(m.option_number) === Number(alt.material_option_number));
+            return mat ? String(mat.so_destination || '').trim() === '' : false;
+        },
+
+        syncAllAlternativesFromMaterials() {
+            (this.form.alternatives || []).forEach(alt => {
+                if (alt.is_manual_composition || !alt.material_option_number) return;
+                const mat = this.form.material_items.find(m => Number(m.option_number) === Number(alt.material_option_number));
+                if (mat && String(alt.so_destination || '').trim() === '' && String(mat.so_destination || '').trim() !== '') {
+                    alt.so_destination = String(mat.so_destination).trim();
+                    alt._so_custom = false;
+                }
+            });
+        },
+
+        syncAlternativesForMaterial(mat) {
+            if (!mat) return;
+            (this.form.alternatives || []).forEach(alt => {
+                if (!alt.is_manual_composition && Number(alt.material_option_number) === Number(mat.option_number)) {
+                    alt.so_destination = String(mat.so_destination || '').trim();
+                    alt._so_custom = false;
+                }
+            });
         },
 
         syncAltCondition(alt) {
@@ -2101,8 +2138,16 @@ function hppStructuredForm() {
             return this.altLogisticsPrice(alt) * (this.altLogisticsPercent(alt) / 100);
         },
 
+        altMaterialFinalPrice(alt) {
+            return this.altMaterialPrice(alt) + this.altMaterialAdditionalAmount(alt);
+        },
+
+        altLogisticsFinalPrice(alt) {
+            return this.altLogisticsPrice(alt) + this.altLogisticsAdditionalAmount(alt);
+        },
+
         altAdditionalAmount(alt) {
-            return this.altSubtotal(alt) * (this.altEffectivePercent(alt) / 100);
+            return this.altMaterialAdditionalAmount(alt) + this.altLogisticsAdditionalAmount(alt);
         },
 
         roundUpValue(val) {
@@ -2118,7 +2163,7 @@ function hppStructuredForm() {
         },
 
         altFinalTotal(alt) {
-            const raw = this.altSubtotal(alt) + this.altAdditionalAmount(alt);
+            const raw = this.altMaterialFinalPrice(alt) + this.altLogisticsFinalPrice(alt);
             return this.roundUpValue(raw);
         },
 

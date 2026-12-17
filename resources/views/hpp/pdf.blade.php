@@ -438,11 +438,21 @@
         <div class="alt-section-title">Rincian Perhitungan HPP 1</div>
         @foreach($revision->shippingAlternatives as $altIdx => $alt)
             @php
-                $matAddPct = $alt->material_additional_cost_percent ?? $alt->additional_cost_percent;
-                $logAddPct = $alt->logistics_additional_cost_percent ?? $alt->additional_cost_percent;
-                $hasSplitPct = abs((float) $matAddPct - (float) $logAddPct) > 0.0001;
+                $matAddPct = (float) ($alt->material_additional_cost_percent ?? $alt->additional_cost_percent);
+                $logAddPct = (float) ($alt->logistics_additional_cost_percent ?? $alt->additional_cost_percent);
+                $hasSplitPct = abs($matAddPct - $logAddPct) > 0.0001;
                 $costLabel = $revision->additional_cost_label ?: 'Biaya Tambahan';
                 $isManualMode = (bool) ($alt->is_manual_composition ?? false);
+                $matBasePrice = (float) $alt->material_unit_price;
+                $logBasePrice = (float) $alt->logistics_unit_price;
+                $matAddAmt = $alt->material_additional_cost_amount !== null
+                    ? (float) $alt->material_additional_cost_amount
+                    : round($matBasePrice * ($matAddPct / 100), 4);
+                $logAddAmt = $alt->logistics_additional_cost_amount !== null
+                    ? (float) $alt->logistics_additional_cost_amount
+                    : round($logBasePrice * ($logAddPct / 100), 4);
+                $matFinalPrice = $matBasePrice + $matAddAmt;
+                $logFinalPrice = $logBasePrice + $logAddAmt;
             @endphp
             <table class="alt-card">
                 <tr class="alt-head">
@@ -465,17 +475,33 @@
                     </td>
                 </tr>
                 <tr class="alt-body-blue">
-                    <td>{{ $alt->material_name }}</td>
-                    <td class="text-right font-bold">{{ $fmtHppNum((float) $alt->material_unit_price, 2) }} /{{ $alt->unit }}</td>
-                    <td rowspan="5" class="alt-summary-blue" style="vertical-align: middle; font-size: 7.8px;">
-                        <div>Subtotal HPP 1: <strong>Rp {{ $fmtHppNum((float) $alt->subtotal_hpp1, 2) }}</strong></div>
-                        @if($hasSplitPct)
-                            <div>{{ $costLabel }} Semen ({{ $fmtHppNum((float) $matAddPct, 2) }}%) &amp; Logistik ({{ $fmtHppNum((float) $logAddPct, 2) }}%): <strong>Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</strong></div>
-                        @else
-                            <div>{{ $costLabel }} ({{ $fmtHppNum((float) $alt->additional_cost_percent, 2) }}% Barang + Logistik): <strong>Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</strong></div>
+                    <td>
+                        <div class="font-bold">{{ $alt->material_name }}</div>
+                        @if($matAddPct > 0)
+                            <div style="font-size: 6.5px; color: #475569;">+ {{ $fmtHppNum($matAddPct, 2) }}%: {{ $fmtHppNum($matAddAmt, 2) }} &rarr; Akhir: <strong>{{ $fmtHppNum($matFinalPrice, 2) }}</strong></div>
                         @endif
+                    </td>
+                    <td class="text-right font-bold">{{ $fmtHppNum($matBasePrice, 2) }} /{{ $alt->unit }}</td>
+                    <td rowspan="5" class="alt-summary-blue" style="vertical-align: middle; font-size: 7.8px;">
+                        <table style="width: 100%; border-collapse: collapse;">
+                            <tr>
+                                <td style="border: none; padding: 1px 0; font-weight: bold;">Subtotal HPP 1</td>
+                                <td style="border: none; padding: 1px 0; text-align: right; font-weight: bold;">Rp {{ $fmtHppNum((float) $alt->subtotal_hpp1, 2) }}</td>
+                            </tr>
+                            <tr>
+                                <td style="border: none; padding: 2px 0 0 0; font-weight: bold;">
+                                    @if($hasSplitPct)
+                                        {{ $costLabel }} Semen ({{ $fmtHppNum($matAddPct, 2) }}%) &amp; Logistik ({{ $fmtHppNum($logAddPct, 2) }}%)
+                                    @else
+                                        {{ $costLabel }} ({{ $fmtHppNum((float) $alt->additional_cost_percent, 2) }}%)
+                                    @endif
+                                </td>
+                                <td style="border: none; padding: 2px 0 0 0; text-align: right; font-weight: bold;">Rp {{ $fmtHppNum((float) $alt->additional_cost_amount, 2) }}</td>
+                            </tr>
+                        </table>
+                        <div style="font-size: 6.8px; font-style: italic; color: #64748b;">(Barang + Logistik)</div>
                         @if($alt->marketing_note)
-                            <div style="margin-top: 3px; color: #1e293b;">Catatan: {{ $alt->marketing_note }}</div>
+                            <div style="margin-top: 4px; color: #1e293b;">Catatan: {{ $alt->marketing_note }}</div>
                         @endif
                     </td>
                 </tr>
@@ -485,8 +511,11 @@
                         @if(!empty($alt->shipping_condition_name) && $alt->shipping_condition_name !== '-')
                             <div style="font-size: 6.8px; color: #4b5563;">{{ $alt->shipping_condition_name }}</div>
                         @endif
+                        @if($logAddPct > 0)
+                            <div style="font-size: 6.5px; color: #475569;">+ {{ $fmtHppNum($logAddPct, 2) }}%: {{ $fmtHppNum($logAddAmt, 2) }} &rarr; Akhir: <strong>{{ $fmtHppNum($logFinalPrice, 2) }}</strong></div>
+                        @endif
                     </td>
-                    <td class="text-right font-bold">{{ $fmtHppNum((float) $alt->logistics_unit_price, 2) }} /{{ $alt->unit }}</td>
+                    <td class="text-right font-bold">{{ $fmtHppNum($logBasePrice, 2) }} /{{ $alt->unit }}</td>
                 </tr>
                 <tr class="alt-body-blue">
                     <td class="font-bold">Subtotal HPP 1</td>

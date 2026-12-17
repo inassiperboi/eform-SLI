@@ -384,7 +384,10 @@
                                 <div class="font-bold text-slate-900">{{ $alt->material_name }}</div>
                                 <div class="text-[10px] text-slate-500">{{ $alt->material_price_condition ?: '-' }}</div>
                             </td>
-                            <td class="p-2.5 font-semibold text-purple-800">{{ $alt->shipping_condition_name }}</td>
+                            <td class="p-2.5">
+                                <div class="font-semibold text-purple-900">Biaya Logistik</div>
+                                <div class="text-[10px] text-slate-600">{{ $alt->shipping_condition_name }}</div>
+                            </td>
                             <td class="p-2.5">{{ $alt->so_destination ?: '-' }}</td>
                             <td class="p-2.5 text-right font-mono">Rp {{ number_format((float) $alt->material_unit_price, 2, ',', '.') }}</td>
                             <td class="p-2.5 text-right font-mono">Rp {{ number_format((float) $alt->logistics_unit_price, 2, ',', '.') }}</td>

@@ -63,6 +63,13 @@ class PdfService
         if ($formCode === 'FBAP' && $defaultCustomHtml !== null && (!str_contains($templateHtml, '{{fbap_atasan_signatures}}') || !str_contains($templateHtml, '{{fbap_hr_signature}}') || str_contains($templateHtml, 'colspan="4"') || !str_contains($templateHtml, 'fbap-hr-separate-box'))) {
             $templateHtml = $defaultCustomHtml;
         }
+        if ($formCode === 'FSPPD' && (str_contains($templateHtml, 'Penerima Tugas / Pemohon') || str_contains($templateHtml, 'Pemohon / Pemberi Tugas'))) {
+            $templateHtml = str_replace(
+                ['Penerima Tugas / Pemohon', 'Pemohon / Pemberi Tugas'],
+                'Pemberi Tugas / Pemohon',
+                $templateHtml
+            );
+        }
 
         $html = $templateHtml !== '' ? $templateHtml : ($defaultCustomHtml ?: $this->getDefaultHtmlTemplate());
         $css = $template->custom_css ?: ($isCustomHcForm ? $this->getUnifiedHcCss() : $this->getDefaultCss());
@@ -3512,7 +3519,7 @@ class PdfService
         <div class="sig-date">Surabaya, {{tanggal_surat}}</div>
         <table class="sig-table">
             <tr>
-                <td style="width: 33.3%;">Pemohon / Pemberi Tugas,</td>
+                <td style="width: 33.3%;">Pemberi Tugas / Pemohon,</td>
                 <td style="width: 33.3%;">Persetujuan Atasan,</td>
                 <td style="width: 33.3%;">HR & Regulatory</td>
             </tr>
