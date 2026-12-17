@@ -2024,4 +2024,207 @@ class NewFormsFprdFbapFprTest extends TestCase
             $this->assertStringContainsString('HR', $gmSteps[1]);
         }
     }
+
+    public function test_hr_can_add_and_update_notes_on_fpi_before_and_after_approval(): void
+    {
+        $fpi = FormType::where('code', 'FPI')->firstOrFail();
+        $pengganti = User::where('division_id', $this->employee->division_id)
+            ->where('id', '!=', $this->employee->id)
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        $submission = app(SubmissionService::class)->submit($this->employee, $fpi, [
+            'jenis_izin' => 'keperluan_pribadi',
+            'tanggal_mulai' => '21/12/2026',
+            'tanggal_selesai' => '21/12/2026',
+            'jumlah_hari' => '1',
+            'pegawai_pengganti' => (string) $pengganti->id,
+            'no_telepon' => '081234567890',
+            'alasan_izin' => 'Urusan keluarga',
+        ], null, 'FPI Uji Catatan HR');
+
+        // Non-HR employee cannot post HR notes
+        $this->actingAs($this->employee)
+            ->post(route('verifier.fpi-notes.update', $submission->id), ['hr_notes' => 'Coba bypass'])
+            ->assertForbidden();
+
+        // Approve all steps first (simulate HR forgot to add note during approval)
+        foreach ($submission->approvals()->orderBy('step_order')->get() as $step) {
+            app(ApprovalService::class)->approve($submission->fresh(), User::findOrFail($step->user_id), null);
+        }
+        $submission->refresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $submission->status);
+
+        // HR sees Catatan HR form on show page and saves note after completion
+        $this->actingAs($this->hcm)
+            ->get(route('submissions.show', $submission->id))
+            ->assertOk()
+            ->assertSee('Catatan HR untuk Form Pengajuan Izin');
+
+        $this->actingAs($this->hcm)
+            ->post(route('verifier.fpi-notes.update', $submission->id), [
+                'hr_notes' => 'Disetujui potong gaji 1 hari kerja sesuai kebijakan HR.',
+            ])
+            ->assertRedirect();
+
+        $pdfHtml = app(PdfService::class)->renderHtml($submission->fresh());
+        $this->assertStringContainsString('Disetujui potong gaji 1 hari kerja sesuai kebijakan HR.', $pdfHtml);
+    }
+
+    public function test_hr_can_edit_all_fields_of_forms_at_hr_stage_for_staff_manager_and_bod_without_altering_owner_or_approvals(): void
+    {
+        $submissionService = app(SubmissionService::class);
+        $approvalService = app(ApprovalService::class);
+        $fbpd = FormType::where('code', 'FBPD')->firstOrFail();
+
+        // 1. Karyawan/Staff submits FBPD (Manager -> GM -> HR)
+        $deptManager = User::where('division_id', $this->employee->division_id)
+            ->where('id', '!=', $this->employee->id)
+            ->where('is_active', true)
+            ->whereHas('position', fn ($q) => $q->where('name', 'like', '%Manager%')->where('name', 'not like', '%General Manager%'))
+            ->first();
+        if ($deptManager) {
+            $this->employee->update(['manager_id' => $deptManager->id]);
+        }
+
+        $staffSub = $submissionService->submit($this->employee->fresh(), $fbpd, [
+            'wilayah_dinas' => 'dalam_negeri',
+            'tempat_tujuan' => 'Surabaya',
+            'uraian_tugas' => 'Kunjungan awal',
+            'tanggal_berangkat' => '20/12/2026',
+            'tanggal_kembali' => '21/12/2026',
+            'transportasi' => ['pesawat'],
+            'penginapan' => ['hotel'],
+            'hari_uang_makan' => '2',
+            'tarif_uang_makan' => '100000',
+            'persetujuan_ketentuan_fbpd' => ['setuju'],
+            'persetujuan_ketentuan_fbpd_required' => '1',
+        ], null, 'FBPD Staff HR Edit Test');
+
+        // Before HR stage: HR cannot edit
+        $this->assertFalse($staffSub->fresh()->canBeEditedByHrAtHrStage($this->hcm));
+        $this->actingAs($this->hcm)
+            ->get(route('submissions.show', $staffSub->id))
+            ->assertOk()
+            ->assertDontSee('Edit Formulir (HR)');
+        $this->actingAs($this->hcm)
+            ->put(route('submissions.hr-update', $staffSub->id), [
+                'submission_title' => 'Bypass',
+                'tempat_tujuan' => 'Bypass',
+                'uraian_tugas' => 'Bypass',
+            ])
+            ->assertForbidden();
+
+        // Advance all approvals before HR
+        $staffSteps = $staffSub->approvals()->orderBy('step_order')->get();
+        foreach ($staffSteps->slice(0, -1) as $st) {
+            $approvalService->approve($staffSub->fresh(), User::findOrFail($st->user_id), 'OK ' . $st->step_name);
+        }
+
+        // Now at HR stage -> HR sees Edit button in inbox, review, show, and can edit all fields
+        $staffAtHr = $staffSub->fresh();
+        $this->assertTrue($staffAtHr->canBeEditedByHrAtHrStage($this->hcm));
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.index', ['form_type_id' => $fbpd->id]))
+            ->assertOk()
+            ->assertSee($staffAtHr->document_number);
+        $this->actingAs($this->hcm)
+            ->get(route('verifier.review', $staffAtHr->id))
+            ->assertOk()
+            ->assertSee('Edit Formulir (HR)');
+        $this->actingAs($this->hcm)
+            ->get(route('submissions.edit', $staffAtHr->id))
+            ->assertOk()
+            ->assertSee('Simpan Perubahan (HR)')
+            ->assertSee($this->employee->name);
+
+        $this->actingAs($this->hcm)
+            ->put(route('submissions.hr-update', $staffAtHr->id), [
+                'submission_title' => 'FBPD Staff Diedit HR',
+                'wilayah_dinas' => 'luar_negeri',
+                'tempat_tujuan' => 'Singapura (Edit HR)',
+                'uraian_tugas' => 'Audit Cabang Internasional',
+                'tanggal_berangkat' => '22/12/2026',
+                'tanggal_kembali' => '24/12/2026',
+                'transportasi' => ['pesawat'],
+                'penginapan' => ['hotel'],
+                'hari_uang_makan' => '3',
+                'tarif_uang_makan' => '200000',
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+                'return_to' => 'review',
+            ])
+            ->assertRedirect(route('verifier.review', $staffAtHr->id));
+
+        $updatedStaff = $staffAtHr->fresh();
+        $this->assertEquals('FBPD Staff Diedit HR', $updatedStaff->title);
+        $this->assertEquals('Singapura (Edit HR)', $updatedStaff->getValue('tempat_tujuan'));
+        $this->assertEquals('600000', $updatedStaff->getValue('total_uang_makan'));
+        $this->assertEquals($this->employee->id, $updatedStaff->user_id);
+        $this->assertEquals($this->employee->name, $updatedStaff->submitter_name);
+        $this->assertEquals($staffSteps->count() - 1, $updatedStaff->approved_steps_count);
+
+        // 2. Manager submits FBPD -> advance GM -> HR edits all fields
+        if ($deptManager) {
+            $mgrSub = $submissionService->submit($deptManager, $fbpd, [
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Bandung',
+                'uraian_tugas' => 'Visit vendor',
+                'tanggal_berangkat' => '25/12/2026',
+                'tanggal_kembali' => '25/12/2026',
+                'transportasi' => ['kereta'],
+                'penginapan' => ['hotel'],
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+                'persetujuan_ketentuan_fbpd_required' => '1',
+            ], null, 'FBPD Manager');
+            $mgrSteps = $mgrSub->approvals()->orderBy('step_order')->get();
+            foreach ($mgrSteps->slice(0, -1) as $st) {
+                $approvalService->approve($mgrSub->fresh(), User::findOrFail($st->user_id), 'OK');
+            }
+            $this->assertTrue($mgrSub->fresh()->canBeEditedByHrAtHrStage($this->hcm));
+            $this->actingAs($this->hcm)
+                ->put(route('submissions.hr-update', $mgrSub->id), [
+                    'submission_title' => 'FBPD Manager Diedit HR',
+                    'wilayah_dinas' => 'dalam_negeri',
+                    'tempat_tujuan' => 'Jakarta (Edit HR)',
+                    'uraian_tugas' => 'Meeting Vendor Utama',
+                    'tanggal_berangkat' => '25/12/2026',
+                    'tanggal_kembali' => '26/12/2026',
+                    'transportasi' => ['kereta'],
+                    'penginapan' => ['hotel'],
+                    'persetujuan_ketentuan_fbpd' => ['setuju'],
+                ])
+                ->assertRedirect(route('verifier.review', $mgrSub->id));
+            $this->assertEquals('Jakarta (Edit HR)', $mgrSub->fresh()->getValue('tempat_tujuan'));
+            $this->assertEquals($deptManager->id, $mgrSub->fresh()->user_id);
+        }
+
+        // 3. BOD submits FBPD -> goes directly to HR -> HR immediately has edit access
+        $bodSub = $submissionService->submit($this->bodEndang, $fbpd, [
+            'wilayah_dinas' => 'dalam_negeri',
+            'tempat_tujuan' => 'Bali',
+            'uraian_tugas' => 'Rapat Direksi',
+            'tanggal_berangkat' => '27/12/2026',
+            'tanggal_kembali' => '28/12/2026',
+            'transportasi' => ['pesawat'],
+            'penginapan' => ['hotel'],
+            'persetujuan_ketentuan_fbpd' => ['setuju'],
+            'persetujuan_ketentuan_fbpd_required' => '1',
+        ], null, 'FBPD BOD');
+        $this->assertTrue($bodSub->fresh()->canBeEditedByHrAtHrStage($this->hcm));
+        $this->actingAs($this->hcm)
+            ->put(route('submissions.hr-update', $bodSub->id), [
+                'submission_title' => 'FBPD BOD Diedit HR',
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Bali Nusa Dua (Edit HR)',
+                'uraian_tugas' => 'Rapat Direksi & Mitra',
+                'tanggal_berangkat' => '27/12/2026',
+                'tanggal_kembali' => '29/12/2026',
+                'transportasi' => ['pesawat'],
+                'penginapan' => ['hotel'],
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+            ])
+            ->assertRedirect(route('verifier.review', $bodSub->id));
+        $this->assertEquals('Bali Nusa Dua (Edit HR)', $bodSub->fresh()->getValue('tempat_tujuan'));
+        $this->assertEquals($this->bodEndang->id, $bodSub->fresh()->user_id);
+    }
 }

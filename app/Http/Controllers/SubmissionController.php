@@ -232,26 +232,34 @@ class SubmissionController extends Controller
         }
 
         $user = Auth::user();
+        $isHrStageEdit = $submission !== null && $submission->canBeEditedByHrAtHrStage($user);
 
-        $formMenu = FormMenu::resolveForFormType($formType);
-        $delegationService = app(FormDelegationService::class);
-        $selectableEmployees = $delegationService->getSelectableEmployeesForMenu($user, $formMenu);
+        if ($isHrStageEdit) {
+            $representedUser = $submission->user ?: User::with(['position', 'division', 'department'])->findOrFail($submission->user_id);
+            $representedUser->loadMissing(['position', 'division', 'department']);
+            $selectableEmployees = collect([$representedUser]);
+            $hasDelegationAccess = false;
+        } else {
+            $formMenu = FormMenu::resolveForFormType($formType);
+            $delegationService = app(FormDelegationService::class);
+            $selectableEmployees = $delegationService->getSelectableEmployeesForMenu($user, $formMenu);
 
-        // Preserve unchanged represented employee when opening an existing draft even if grant changed later
-        if ($submission && $submission->represented_employee_id) {
-            $alreadyInList = $selectableEmployees->contains(fn (User $u): bool => (int) $u->id === (int) $submission->represented_employee_id);
-            if (!$alreadyInList) {
-                $existingRep = User::with(['position', 'division', 'department'])->find($submission->represented_employee_id);
-                if ($existingRep) {
-                    $selectableEmployees = $selectableEmployees->push($existingRep)->values();
+            // Preserve unchanged represented employee when opening an existing draft even if grant changed later
+            if ($submission && $submission->represented_employee_id) {
+                $alreadyInList = $selectableEmployees->contains(fn (User $u): bool => (int) $u->id === (int) $submission->represented_employee_id);
+                if (!$alreadyInList) {
+                    $existingRep = User::with(['position', 'division', 'department'])->find($submission->represented_employee_id);
+                    if ($existingRep) {
+                        $selectableEmployees = $selectableEmployees->push($existingRep)->values();
+                    }
                 }
             }
-        }
 
-        $requestedRepId = request()->input('represented_employee_id', old('represented_employee_id', $submission?->represented_employee_id ?? $user->id));
-        $representedUser = $selectableEmployees->first(fn (User $u): bool => (int) $u->id === (int) $requestedRepId) ?? $user;
-        $representedUser->loadMissing(['position', 'division', 'department']);
-        $hasDelegationAccess = $selectableEmployees->count() > 1;
+            $requestedRepId = request()->input('represented_employee_id', old('represented_employee_id', $submission?->represented_employee_id ?? $user->id));
+            $representedUser = $selectableEmployees->first(fn (User $u): bool => (int) $u->id === (int) $requestedRepId) ?? $user;
+            $representedUser->loadMissing(['position', 'division', 'department']);
+            $hasDelegationAccess = $selectableEmployees->count() > 1;
+        }
 
         // Load fields ordered
         $fields = $formType->fields()->where('is_visible', true)->orderBy('order_index')->get();
@@ -399,7 +407,8 @@ class SubmissionController extends Controller
             'selectableEmployees',
             'hasDelegationAccess',
             'representedUser',
-            'user'
+            'user',
+            'isHrStageEdit'
         ));
     }
 
@@ -505,6 +514,90 @@ class SubmissionController extends Controller
         }
 
         return $this->form($submission->formType, $submission);
+    }
+
+    /**
+     * Save changes made by HR to any form submission currently at the HR review stage.
+     */
+    public function hrUpdate(Request $request, FormSubmission $submission): RedirectResponse
+    {
+        $user = Auth::user();
+        $submission->loadMissing(['formType.fields', 'approvals']);
+
+        if (!$submission->canBeEditedByHrAtHrStage($user)) {
+            abort(403, 'Hanya HR pada tahap pemeriksaan HR yang berwenang mengedit dokumen ini.');
+        }
+
+        $formType = $submission->formType;
+        $title = $request->input('submission_title');
+
+        if ($request->hasFile('lampiran') && !is_array($request->file('lampiran'))) {
+            $request->merge(['lampiran' => [$request->file('lampiran')]]);
+        }
+
+        $rules = [
+            'submission_title' => ['required', 'string', 'max:255'],
+            'lampiran' => ['nullable'],
+            'lampiran.*' => ['nullable', 'file', 'max:2048', 'mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png'],
+            'remove_attachments' => ['nullable', 'array'],
+            'remove_attachments.*' => ['integer'],
+        ];
+
+        $messages = [
+            'submission_title.required' => 'Judul / Perihal pengajuan wajib diisi.',
+            'lampiran.*.max' => 'Ukuran setiap berkas lampiran tidak boleh melebihi 2MB.',
+            'lampiran.*.mimes' => 'Format berkas lampiran harus berupa PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, atau PNG.',
+        ];
+
+        if ($formType->code === 'FPRD') {
+            $rules['fprd_use_bod'] = ['nullable', 'in:ya,tidak'];
+            $rules['fprd_bod_user_ids'] = ($request->input('fprd_use_bod') === 'ya')
+                ? ['required', 'array', 'min:1']
+                : ['nullable', 'array'];
+            $rules['fprd_bod_user_ids.*'] = ['integer', 'exists:users,id'];
+        }
+
+        $request->validate($rules, $messages);
+
+        $formData = $request->except([
+            '_token',
+            '_method',
+            'action',
+            'submission_id',
+            'submission_title',
+            'represented_employee_id',
+            'lampiran',
+            'remove_attachments',
+            'return_to',
+        ]);
+
+        $uploadedFiles = $request->file('lampiran');
+        if ($uploadedFiles && !is_array($uploadedFiles)) {
+            $uploadedFiles = [$uploadedFiles];
+        }
+        $uploadedFiles = $uploadedFiles ?: [];
+        $removeAttachmentIds = $request->input('remove_attachments', []);
+
+        try {
+            $this->submissionService->updateByHr(
+                actor: $user,
+                submission: $submission,
+                formData: $formData,
+                title: $title,
+                uploadedFiles: $uploadedFiles,
+                removeAttachmentIds: $removeAttachmentIds
+            );
+
+            $returnTo = (string) $request->input('return_to', '');
+            $targetRoute = $returnTo === 'show'
+                ? route('submissions.show', $submission->id)
+                : route('verifier.review', $submission->id);
+
+            return redirect($targetRoute)
+                ->with('success', "Perubahan data oleh HR pada dokumen #{$submission->document_number} berhasil disimpan.");
+        } catch (Exception $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        }
     }
 
     public function show(FormSubmission $submission): View

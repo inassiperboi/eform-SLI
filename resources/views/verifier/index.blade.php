@@ -178,7 +178,13 @@
                                 <td class="py-3 px-4 font-mono text-[11px] text-slate-600">
                                     {{ $pa->received_at ? $pa->received_at->format('d/m/Y H:i') . ' WIB' : '-' }}
                                 </td>
-                                <td class="py-3 px-4 text-right">
+                                <td class="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                                    @if($pa->submission->canBeEditedByHrAtHrStage(auth()->user()))
+                                        <a href="{{ route('submissions.edit', ['submission' => $pa->form_submission_id, 'from' => 'review']) }}"
+                                           class="inline-flex items-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-xs transition">
+                                            Edit
+                                        </a>
+                                    @endif
                                     <a href="{{ route('verifier.review', $pa->form_submission_id) }}" 
                                        class="inline-flex items-center px-4 py-1.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-xs transition">
                                         <span>Tinjau Dokumen</span>

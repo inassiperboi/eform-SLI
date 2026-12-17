@@ -182,65 +182,7 @@ class SubmissionService
             $resolved = $this->applyRepresentedEmployeeSnapshot($submission, $user, $formType, $formData);
             $representedUser = $resolved['represented_user'];
 
-            if (in_array($formType->code, ['FPC', 'FPI'], true)) {
-                $isoMulai = isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai'])
-                    ? FormSubmission::normalizeDateIso((string) $formData['tanggal_mulai'])
-                    : null;
-                $isoSelesai = isset($formData['tanggal_selesai']) && is_scalar($formData['tanggal_selesai'])
-                    ? FormSubmission::normalizeDateIso((string) $formData['tanggal_selesai'])
-                    : null;
-
-                if ($isoMulai !== null && $isoSelesai !== null) {
-                    $mulaiCarbon = \Carbon\Carbon::parse($isoMulai)->startOfDay();
-                    $selesaiCarbon = \Carbon\Carbon::parse($isoSelesai)->startOfDay();
-                    if ($selesaiCarbon->lt($mulaiCarbon)) {
-                        $mulaiFmt = FormSubmission::formatDateDisplay($isoMulai);
-                        $selesaiFmt = FormSubmission::formatDateDisplay($isoSelesai);
-                        $noun = $formType->code === 'FPI' ? 'Izin' : 'Cuti';
-                        throw new Exception("Tanggal Selesai {$noun} ({$selesaiFmt}) tidak boleh lebih awal dari Tanggal Mulai {$noun} ({$mulaiFmt}).");
-                    }
-                }
-            }
-
-            if ($formType->code === 'FPD' && ($formData['moda_transportasi'] ?? '') === 'lainnya') {
-                if (trim((string) ($formData['moda_transportasi_lainnya'] ?? '')) === '') {
-                    throw new Exception('Harap sebutkan keterangan moda transportasi lainnya.');
-                }
-            }
-
-            if ($formType->code === 'FBPD') {
-                $selectedTrans = is_array($formData['transportasi'] ?? null) ? $formData['transportasi'] : [];
-                if (in_array('lainnya', $selectedTrans, true) && trim((string) ($formData['transportasi_lainnya'] ?? '')) === '') {
-                    throw new Exception('Harap sebutkan keterangan transportasi lain-lain.');
-                }
-
-                $selectedPenginapan = is_array($formData['penginapan'] ?? null) ? $formData['penginapan'] : [];
-                if (in_array('lainnya', $selectedPenginapan, true) && trim((string) ($formData['penginapan_lainnya'] ?? '')) === '') {
-                    throw new Exception('Harap sebutkan keterangan penginapan lain-lain.');
-                }
-
-                if (!empty($formData['persetujuan_ketentuan_fbpd_required'])) {
-                    $agreed = is_array($formData['persetujuan_ketentuan_fbpd'] ?? null)
-                        ? $formData['persetujuan_ketentuan_fbpd']
-                        : [];
-                    if (!in_array('setuju', $agreed, true)) {
-                        throw new Exception('Harap centang persetujuan Ketentuan dan Kewajiban Perjalanan Dinas sebelum mengajukan.');
-                    }
-                }
-            }
-
-            if ($formType->code === 'FPRD' && strtolower(trim((string) ($formData['fprd_use_bod'] ?? ''))) === 'ya') {
-                $rawBodIds = is_array($formData['fprd_bod_user_ids'] ?? null) ? $formData['fprd_bod_user_ids'] : [];
-                $validBodIds = collect($rawBodIds)
-                    ->map(fn ($id): int => (int) $id)
-                    ->filter(fn (int $id): bool => $id > 0 && $id !== $representedUser->id)
-                    ->unique()
-                    ->values();
-
-                if ($validBodIds->isEmpty()) {
-                    throw new Exception('Pilih minimal satu BOD (Direksi) yang menyetujui jika menggunakan persetujuan BOD.');
-                }
-            }
+            $this->validateFormTypeSpecificRules($formType, $formData, $representedUser);
 
             // Generate unique official document number
             $documentNumber = $this->generateDocumentNumber($formType);
@@ -903,5 +845,138 @@ class SubmissionService
 
             return $submission;
         });
+    }
+
+    /**
+     * Allow HR to update all editable fields of a submitted form once it has entered the HR review stage,
+     * while preserving the original submitter identity, approval workflow, and approval history.
+     */
+    public function updateByHr(
+        User $actor,
+        FormSubmission $submission,
+        array $formData,
+        ?string $title = null,
+        array $uploadedFiles = [],
+        array $removeAttachmentIds = []
+    ): FormSubmission {
+        return DB::transaction(function () use ($actor, $submission, $formData, $title, $uploadedFiles, $removeAttachmentIds) {
+            $lockedSubmission = FormSubmission::with(['formType.fields', 'values', 'approvals', 'user'])
+                ->lockForUpdate()
+                ->findOrFail($submission->id);
+
+            if (!$lockedSubmission->canBeEditedByHrAtHrStage($actor)) {
+                throw new \Illuminate\Auth\Access\AuthorizationException(
+                    'Hanya HR pada tahap pemeriksaan HR yang berwenang mengedit dokumen ini.'
+                );
+            }
+
+            $formType = $lockedSubmission->formType;
+            $representedUser = $lockedSubmission->user ?: User::findOrFail($lockedSubmission->user_id);
+
+            $this->validateFormTypeSpecificRules($formType, $formData, $representedUser);
+
+            $oldSnapshot = $lockedSubmission->values->pluck('value', 'field_name')->all();
+            $oldTitle = $lockedSubmission->title;
+
+            if ($title !== null && trim($title) !== '') {
+                $lockedSubmission->title = trim($title);
+            }
+            $lockedSubmission->save();
+
+            $this->saveFieldValues($lockedSubmission, $formType, $formData);
+            $this->saveAttachments($lockedSubmission, $actor, $uploadedFiles, $removeAttachmentIds);
+
+            $newSnapshot = $lockedSubmission->values()->pluck('value', 'field_name')->all();
+
+            ApprovalHistory::create([
+                'form_submission_id' => $lockedSubmission->id,
+                'user_id' => $actor->id,
+                'action' => 'HR_EDIT_SUBMISSION',
+                'step_order' => (int) ($lockedSubmission->current_step_order ?? 1),
+                'step_name' => 'Perubahan Data Formulir oleh HR',
+                'previous_status' => $lockedSubmission->status,
+                'new_status' => $lockedSubmission->status,
+                'comments' => "Seluruh / sebagian data formulir diperbarui oleh HR ({$actor->name}) pada tahap HR.",
+                'ip_address' => request()->ip(),
+                'action_at' => now(),
+            ]);
+
+            AuditLog::log(
+                action: 'HR_EDIT_SUBMISSION',
+                notes: "HR ({$actor->name}) mengedit isi formulir #{$lockedSubmission->document_number} ({$formType->code}) pada tahap HR.",
+                auditable: $lockedSubmission,
+                oldValues: array_merge(['title' => $oldTitle], $oldSnapshot),
+                newValues: array_merge(['title' => $lockedSubmission->title], $newSnapshot),
+                documentNumber: $lockedSubmission->document_number
+            );
+
+            return $lockedSubmission->fresh(['formType.fields', 'values', 'attachments', 'approvals']);
+        });
+    }
+
+    /**
+     * Validate form-type-specific field rules shared across submission and HR stage edits.
+     */
+    protected function validateFormTypeSpecificRules(FormType $formType, array $formData, User $representedUser): void
+    {
+        if (in_array($formType->code, ['FPC', 'FPI'], true)) {
+            $isoMulai = isset($formData['tanggal_mulai']) && is_scalar($formData['tanggal_mulai'])
+                ? FormSubmission::normalizeDateIso((string) $formData['tanggal_mulai'])
+                : null;
+            $isoSelesai = isset($formData['tanggal_selesai']) && is_scalar($formData['tanggal_selesai'])
+                ? FormSubmission::normalizeDateIso((string) $formData['tanggal_selesai'])
+                : null;
+
+            if ($isoMulai !== null && $isoSelesai !== null) {
+                $mulaiCarbon = \Carbon\Carbon::parse($isoMulai)->startOfDay();
+                $selesaiCarbon = \Carbon\Carbon::parse($isoSelesai)->startOfDay();
+                if ($selesaiCarbon->lt($mulaiCarbon)) {
+                    $mulaiFmt = FormSubmission::formatDateDisplay($isoMulai);
+                    $selesaiFmt = FormSubmission::formatDateDisplay($isoSelesai);
+                    $noun = $formType->code === 'FPI' ? 'Izin' : 'Cuti';
+                    throw new Exception("Tanggal Selesai {$noun} ({$selesaiFmt}) tidak boleh lebih awal dari Tanggal Mulai {$noun} ({$mulaiFmt}).");
+                }
+            }
+        }
+
+        if ($formType->code === 'FPD' && ($formData['moda_transportasi'] ?? '') === 'lainnya') {
+            if (trim((string) ($formData['moda_transportasi_lainnya'] ?? '')) === '') {
+                throw new Exception('Harap sebutkan keterangan moda transportasi lainnya.');
+            }
+        }
+
+        if ($formType->code === 'FBPD') {
+            $selectedTrans = is_array($formData['transportasi'] ?? null) ? $formData['transportasi'] : [];
+            if (in_array('lainnya', $selectedTrans, true) && trim((string) ($formData['transportasi_lainnya'] ?? '')) === '') {
+                throw new Exception('Harap sebutkan keterangan transportasi lain-lain.');
+            }
+
+            $selectedPenginapan = is_array($formData['penginapan'] ?? null) ? $formData['penginapan'] : [];
+            if (in_array('lainnya', $selectedPenginapan, true) && trim((string) ($formData['penginapan_lainnya'] ?? '')) === '') {
+                throw new Exception('Harap sebutkan keterangan penginapan lain-lain.');
+            }
+
+            if (!empty($formData['persetujuan_ketentuan_fbpd_required'])) {
+                $agreed = is_array($formData['persetujuan_ketentuan_fbpd'] ?? null)
+                    ? $formData['persetujuan_ketentuan_fbpd']
+                    : [];
+                if (!in_array('setuju', $agreed, true)) {
+                    throw new Exception('Harap centang persetujuan Ketentuan dan Kewajiban Perjalanan Dinas sebelum mengajukan.');
+                }
+            }
+        }
+
+        if ($formType->code === 'FPRD' && strtolower(trim((string) ($formData['fprd_use_bod'] ?? ''))) === 'ya') {
+            $rawBodIds = is_array($formData['fprd_bod_user_ids'] ?? null) ? $formData['fprd_bod_user_ids'] : [];
+            $validBodIds = collect($rawBodIds)
+                ->map(fn ($id): int => (int) $id)
+                ->filter(fn (int $id): bool => $id > 0 && $id !== $representedUser->id)
+                ->unique()
+                ->values();
+
+            if ($validBodIds->isEmpty()) {
+                throw new Exception('Pilih minimal satu BOD (Direksi) yang menyetujui jika menggunakan persetujuan BOD.');
+            }
+        }
     }
 }

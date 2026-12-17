@@ -1,7 +1,23 @@
-@extends('layouts.app', ['breadcrumb' => ($submission ? 'Edit Draft: ' : 'Pengisian Formulir: ') . $formType->name])
+@php
+    $isHrEdit = !empty($isHrStageEdit) && $submission;
+@endphp
+@extends('layouts.app', ['breadcrumb' => ($isHrEdit ? 'Edit HR (' . $submission->document_number . '): ' : ($submission ? 'Edit Draft: ' : 'Pengisian Formulir: ')) . $formType->name])
 
 @section('content')
 <div class="max-w-5xl mx-auto space-y-6">
+
+    @if($isHrEdit)
+        <div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs text-indigo-900">
+                <div class="font-bold uppercase tracking-wider text-[11px] text-indigo-700">Mode Edit HR &bull; {{ $submission->document_number }}</div>
+                <p class="mt-0.5">Anda sedang mengedit formulir yang telah masuk ke tahap HR. Seluruh kolom dapat diperbarui tanpa mengubah pembuat asli (<strong>{{ $submission->submitter_name }}</strong>) maupun riwayat approval.</p>
+            </div>
+            <a href="{{ request()->query('from') === 'show' ? route('submissions.show', $submission->id) : route('verifier.review', $submission->id) }}"
+               class="px-3.5 py-2 bg-white border border-indigo-200 hover:bg-indigo-100 text-indigo-800 text-xs font-bold rounded-xl shrink-0">
+                &larr; Kembali ke Review
+            </a>
+        </div>
+    @endif
 
     <!-- Header & Instructions -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -28,8 +44,12 @@
         </div>
     </div>
 
-    <form action="{{ route('forms.submit', $formType->id) }}" method="POST" enctype="multipart/form-data" id="dynamicForm" class="space-y-6">
+    <form action="{{ $isHrEdit ? route('submissions.hr-update', $submission->id) : route('forms.submit', $formType->id) }}" method="POST" enctype="multipart/form-data" id="dynamicForm" class="space-y-6">
         @csrf
+        @if($isHrEdit)
+            @method('PUT')
+            <input type="hidden" name="return_to" value="{{ request()->query('from', 'review') }}">
+        @endif
         @if($submission)
             <input type="hidden" name="submission_id" value="{{ $submission->id }}">
         @endif
@@ -1080,25 +1100,42 @@
             </template>
         </div>
 
-        <!-- SECTION 3: Action Buttons (Draft / Submit) -->
+        <!-- SECTION 3: Action Buttons (Draft / Submit / HR Update) -->
         <div class="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 overflow-hidden">
-            <div class="text-xs text-slate-500 max-w-xl leading-relaxed">
-                <span class="font-semibold text-slate-700">Catatan Pengajuan:</span> Draft dapat diedit dan dihapus kapan saja. Pengajuan yang disubmit akan langsung masuk ke antrean approval berjenjang.
-            </div>
+            @if($isHrEdit)
+                <div class="text-xs text-slate-500 max-w-xl leading-relaxed">
+                    <span class="font-semibold text-indigo-700">Catatan Edit HR:</span> Perubahan akan langsung memperbarui data dokumen di database tanpa mengubah pembuat asli maupun urutan approval yang berjalan.
+                </div>
 
-            <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full md:w-auto justify-end flex-shrink-0">
-                <button type="submit" name="action" value="draft"
-                        class="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded-xl text-xs shadow-xs transition text-center whitespace-nowrap">
-                    Simpan sebagai Draft
-                </button>
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full md:w-auto justify-end flex-shrink-0">
+                    <a href="{{ request()->query('from') === 'show' ? route('submissions.show', $submission->id) : route('verifier.review', $submission->id) }}"
+                       class="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded-xl text-xs shadow-xs transition text-center whitespace-nowrap">
+                        Batal
+                    </a>
+                    <button type="submit" name="action" value="hr_update"
+                            class="w-full sm:w-auto px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md transition flex items-center justify-center space-x-1.5 text-center whitespace-nowrap">
+                        <span>Simpan Perubahan (HR)</span>
+                    </button>
+                </div>
+            @else
+                <div class="text-xs text-slate-500 max-w-xl leading-relaxed">
+                    <span class="font-semibold text-slate-700">Catatan Pengajuan:</span> Draft dapat diedit dan dihapus kapan saja. Pengajuan yang disubmit akan langsung masuk ke antrean approval berjenjang.
+                </div>
 
-                <button type="submit" name="action" value="submit"
-                        onclick="return confirm('Apakah Anda yakin data formulir sudah lengkap dan siap diajukan untuk proses approval?');"
-                        class="w-full sm:w-auto px-6 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center justify-center space-x-1.5 text-center whitespace-nowrap">
-                    <span>Submit Pengajuan</span>
-                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
-                </button>
-            </div>
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full md:w-auto justify-end flex-shrink-0">
+                    <button type="submit" name="action" value="draft"
+                            class="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded-xl text-xs shadow-xs transition text-center whitespace-nowrap">
+                        Simpan sebagai Draft
+                    </button>
+
+                    <button type="submit" name="action" value="submit"
+                            onclick="return confirm('Apakah Anda yakin data formulir sudah lengkap dan siap diajukan untuk proses approval?');"
+                            class="w-full sm:w-auto px-6 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center justify-center space-x-1.5 text-center whitespace-nowrap">
+                        <span>Submit Pengajuan</span>
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+                    </button>
+                </div>
+            @endif
         </div>
     </form>
 

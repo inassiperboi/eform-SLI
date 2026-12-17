@@ -65,6 +65,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/forms/{formType}/submit', [SubmissionController::class, 'store'])->name('forms.submit');
     Route::get('/submissions/{submission}', [SubmissionController::class, 'show'])->name('submissions.show');
     Route::get('/submissions/{submission}/edit', [SubmissionController::class, 'edit'])->name('submissions.edit');
+    Route::put('/submissions/{submission}/hr-update', [SubmissionController::class, 'hrUpdate'])->name('submissions.hr-update');
     Route::delete('/submissions/{submission}', [SubmissionController::class, 'destroy'])->name('submissions.destroy');
     Route::get('/submissions/{submission}/pdf', [SubmissionController::class, 'downloadPdf'])->name('submissions.pdf');
     Route::get('/submissions/{submission}/pdf-preview', [SubmissionController::class, 'streamPdf'])->name('submissions.pdf-stream');
@@ -82,6 +83,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{submission}/fprd-bank', [VerifierController::class, 'updateFprdBank'])->name('fprd-bank.update');
         Route::post('/{submission}/fprd-realisasi', [VerifierController::class, 'updateFprdRealisasi'])->name('fprd-realisasi.update');
         Route::post('/{submission}/fbpd-edit', [VerifierController::class, 'updateFbpdDetails'])->name('fbpd.update');
+        Route::post('/{submission}/fpi-hr-notes', [VerifierController::class, 'updateFpiHrNotes'])->name('fpi-notes.update');
         Route::post('/{submission}/approve', [VerifierController::class, 'approve'])->name('approve');
         Route::post('/{submission}/reject', [VerifierController::class, 'reject'])->name('reject');
     });

@@ -46,10 +46,12 @@
                 </a>
             @endif
 
-            <!-- Edit draft button (Only if draft and owner) -->
+            <!-- Edit button (Draft owner OR HR at HR review stage) -->
             @if($submission->canBeEditedBy(auth()->user()))
-                <a href="{{ route('submissions.edit', $submission->id) }}" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition">
-                    Lanjutkan Pengisian Draft
+                @php $isHrEditBtn = $submission->canBeEditedByHrAtHrStage(auth()->user()); @endphp
+                <a href="{{ route('submissions.edit', ['submission' => $submission->id, 'from' => $isHrEditBtn ? 'show' : null]) }}"
+                   class="px-4 py-2 {{ $isHrEditBtn ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-blue-600 hover:bg-blue-700' }} text-white rounded-xl text-xs font-semibold shadow-xs transition">
+                    {{ $isHrEditBtn ? 'Edit Formulir (HR)' : 'Lanjutkan Pengisian Draft' }}
                 </a>
             @endif
 
@@ -112,6 +114,10 @@
 
     @if($submission->canEditFbpdByHr(auth()->user()))
         @include('submissions._fbpd_hr_editor')
+    @endif
+
+    @if($submission->canEditFpiHrNotes(auth()->user()))
+        @include('submissions._fpi_hr_notes_editor')
     @endif
 
     <!-- Status Banner -->

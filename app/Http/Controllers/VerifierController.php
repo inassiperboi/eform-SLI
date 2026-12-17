@@ -731,6 +731,80 @@ class VerifierController extends Controller
         return back()->with('success', 'Perubahan data & rincian biaya perjalanan dinas oleh HR berhasil disimpan.');
     }
 
+    /**
+     * Allow HR to add or update HR notes on Form Pengajuan Izin (FPI) at any active or completed stage.
+     */
+    public function updateFpiHrNotes(Request $request, FormSubmission $submission): RedirectResponse
+    {
+        $user = Auth::user();
+        $submission->loadMissing(['formType', 'approvals']);
+
+        abort_unless(
+            $submission->canEditFpiHrNotes($user),
+            403,
+            'Hanya HR yang berwenang menambahkan atau mengubah catatan HR pada Form Pengajuan Izin.'
+        );
+
+        $validated = $request->validate([
+            'hr_notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $notes = trim((string) ($validated['hr_notes'] ?? ''));
+
+        $hrApproval = $submission->approvals()
+            ->orderByDesc('step_order')
+            ->get()
+            ->first(function (FormApproval $appr): bool {
+                $txt = strtolower((string) ($appr->step_name . ' ' . $appr->verifier_position));
+
+                return str_contains($txt, 'hr')
+                    || str_contains($txt, 'human capital')
+                    || str_contains($txt, 'hcm');
+            });
+
+        $oldNote = $hrApproval ? $hrApproval->notes : $submission->getValue('catatan_hr');
+
+        if ($hrApproval) {
+            $hrApproval->notes = $notes !== '' ? $notes : null;
+            $hrApproval->save();
+        } else {
+            $submission->values()->updateOrCreate(
+                ['field_name' => 'catatan_hr'],
+                [
+                    'form_field_id' => null,
+                    'field_label' => 'Catatan HR',
+                    'value' => $notes,
+                ]
+            );
+        }
+
+        ApprovalHistory::create([
+            'form_submission_id' => $submission->id,
+            'user_id' => $user->id,
+            'action' => 'HR_NOTE_FPI',
+            'step_order' => (int) ($hrApproval?->step_order ?? $submission->current_step_order ?? 1),
+            'step_name' => 'Catatan HR (Form Pengajuan Izin)',
+            'previous_status' => $submission->status,
+            'new_status' => $submission->status,
+            'comments' => $notes !== ''
+                ? "Catatan HR ditambahkan/diperbarui oleh {$user->name}: {$notes}"
+                : "Catatan HR dihapus oleh {$user->name}.",
+            'ip_address' => request()->ip(),
+            'action_at' => now(),
+        ]);
+
+        AuditLog::log(
+            action: 'HR_NOTE_FPI',
+            notes: "HR ({$user->name}) memperbarui catatan pada {$submission->document_number}.",
+            auditable: $submission,
+            oldValues: ['hr_notes' => $oldNote],
+            newValues: ['hr_notes' => $notes],
+            documentNumber: $submission->document_number
+        );
+
+        return back()->with('success', 'Catatan HR pada Form Pengajuan Izin berhasil disimpan.');
+    }
+
     public function approve(Request $request, FormSubmission $submission): RedirectResponse
     {
         $user = Auth::user();

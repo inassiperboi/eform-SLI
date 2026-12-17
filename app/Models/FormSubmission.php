@@ -253,10 +253,44 @@ class FormSubmission extends Model
         return false;
     }
 
+    public function isAtHrStage(): bool
+    {
+        if (!in_array($this->status, [self::STATUS_WAITING_APPROVAL, self::STATUS_IN_REVIEW, self::STATUS_SUBMITTED], true)) {
+            return false;
+        }
+
+        $current = $this->relationLoaded('approvals')
+            ? $this->approvals->firstWhere('step_order', $this->current_step_order)
+            : $this->approvals()->with('user')->where('step_order', $this->current_step_order)->first();
+
+        if (!$current || $current->status === FormApproval::STATUS_APPROVED) {
+            return false;
+        }
+
+        $stepText = strtolower((string) ($current->step_name . ' ' . $current->verifier_position));
+
+        return str_contains($stepText, 'hr')
+            || str_contains($stepText, 'human capital')
+            || str_contains($stepText, 'hcm')
+            || str_contains($stepText, 'hc manager')
+            || ($current->user?->isHr() ?? false);
+    }
+
+    public function canBeEditedByHrAtHrStage(User $user): bool
+    {
+        return $user->isHr() && $this->isAtHrStage();
+    }
+
     public function canBeEditedBy(User $user): bool
     {
-        return $this->status === self::STATUS_DRAFT
-            && ($this->user_id === $user->id || ($this->created_by_user_id !== null && $this->created_by_user_id === $user->id));
+        if (
+            $this->status === self::STATUS_DRAFT
+            && ($this->user_id === $user->id || ($this->created_by_user_id !== null && $this->created_by_user_id === $user->id))
+        ) {
+            return true;
+        }
+
+        return $this->canBeEditedByHrAtHrStage($user);
     }
 
     public function canBeVoidedBy(User $user): bool
@@ -976,6 +1010,22 @@ class FormSubmission extends Model
         return str_contains($stepText, 'hr')
             || str_contains($stepText, 'human capital')
             || (int) $current->user_id === (int) $user->id;
+    }
+
+    /**
+     * Determine whether HR is allowed to add or update HR notes on Form Pengajuan Izin (FPI).
+     */
+    public function canEditFpiHrNotes(User $user): bool
+    {
+        if (strtoupper((string) ($this->formType?->code ?? '')) !== 'FPI') {
+            return false;
+        }
+
+        if (in_array($this->status, [self::STATUS_DRAFT, self::STATUS_VOID, self::STATUS_REJECTED], true)) {
+            return false;
+        }
+
+        return $user->isHr() || $user->isAdmin();
     }
 
     /**

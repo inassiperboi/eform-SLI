@@ -515,6 +515,10 @@ class PdfService
                 $notes[] = "<b>{$appr->step_name} ({$appr->verifier_name}):</b> " . htmlspecialchars($appr->notes);
             }
         }
+        $catatanHrFallback = trim((string) ($submission->getValue('catatan_hr') ?? ''));
+        if ($catatanHrFallback !== '') {
+            $notes[] = '<b>Catatan HR:</b> ' . htmlspecialchars($catatanHrFallback);
+        }
         $approvalNotes = !empty($notes) ? implode('<br>', $notes) : '<span style="color:#94a3b8; font-style:italic;">Tidak ada catatan khusus dari verifier.</span>';
 
         // Watermark verifikasi resmi oleh Human Capital (jika sudah diverifikasi oleh HC)
