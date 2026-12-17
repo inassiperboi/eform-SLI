@@ -313,7 +313,24 @@ class PdfService
         if ($isBlankTemplate) {
             $autoDocNum = $submission->document_number ?: $this->resolveBlankDocumentNumber($submission->formType);
 
-            $replacements = [
+            $fsppdRecipientUser = null;
+        $rawPenerimaTugas = $submission->getValue('penerima_tugas_nama');
+        if ($rawPenerimaTugas !== null && is_numeric($rawPenerimaTugas)) {
+            $fsppdRecipientUser = User::with(['position', 'department', 'division'])->find((int) $rawPenerimaTugas);
+        }
+        $fsppdPenerimaJabatan = trim((string) ($submission->getValue('penerima_tugas_jabatan') ?? ''));
+        if ($fsppdPenerimaJabatan === '') {
+            $fsppdPenerimaJabatan = $fsppdRecipientUser?->position?->name ?? $submitterPosition;
+        }
+        $fsppdPenerimaNip = trim((string) ($submission->getValue('penerima_tugas_nip') ?? ''));
+        if ($fsppdPenerimaNip === '') {
+            $fsppdPenerimaNip = $fsppdRecipientUser?->employee_id ?? (string) $submission->submitter_employee_id;
+        }
+        $fsppdPenerimaDeptDiv = $fsppdRecipientUser
+            ? (($fsppdRecipientUser->department?->name ?? '-') . ' / ' . ($fsppdRecipientUser->division?->name ?? '-'))
+            : (($submission->submitter_department_name ?? '-') . ' / ' . ($submission->submitter_division_name ?? '-'));
+
+        $replacements = [
                 '{{company_logo}}' => $logoHtml,
                 '{{form_id}}' => $formIdValue,
                 '{{document_number}}' => htmlspecialchars((string)$autoDocNum),
@@ -373,6 +390,9 @@ class PdfService
                 '{{fprd_realisasi_signatures_box}}' => '<table style="width: 100%; border-collapse: collapse; font-size: 9px;"><tr><td style="width: 50%; border-right: 1px solid #000; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">&nbsp;</td><td style="width: 50%; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">&nbsp;</td></tr><tr><td style="width: 50%; border-top: 1px solid #000; border-right: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">HC Manager</td><td style="width: 50%; border-top: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">Finance Manager</td></tr></table>',
                 '{{fprd_bottom_signatures}}' => $this->buildFprdBottomSignaturesHtml(null, true),
                 '{{field.transportasi_lainnya_inline}}' => '(....................)',
+                '{{fsppd_penerima_jabatan}}' => '&nbsp;',
+                '{{fsppd_penerima_nip}}' => '&nbsp;',
+                '{{fsppd_penerima_dept_div}}' => '&nbsp;',
             ];
 
             if ($submission->formType) {
@@ -538,6 +558,23 @@ class PdfService
             ? '<strong>(' . htmlspecialchars($transLainRaw) . ')</strong>'
             : '';
 
+        $fsppdRecipientUser = null;
+        $rawPenerimaTugas = $submission->getValue('penerima_tugas_nama');
+        if ($rawPenerimaTugas !== null && is_numeric($rawPenerimaTugas)) {
+            $fsppdRecipientUser = User::with(['position', 'department', 'division'])->find((int) $rawPenerimaTugas);
+        }
+        $fsppdPenerimaJabatan = trim((string) ($submission->getValue('penerima_tugas_jabatan') ?? ''));
+        if ($fsppdPenerimaJabatan === '') {
+            $fsppdPenerimaJabatan = $fsppdRecipientUser?->position?->name ?? $submitterPosition;
+        }
+        $fsppdPenerimaNip = trim((string) ($submission->getValue('penerima_tugas_nip') ?? ''));
+        if ($fsppdPenerimaNip === '') {
+            $fsppdPenerimaNip = $fsppdRecipientUser?->employee_id ?? (string) $submission->submitter_employee_id;
+        }
+        $fsppdPenerimaDeptDiv = $fsppdRecipientUser
+            ? (($fsppdRecipientUser->department?->name ?? '-') . ' / ' . ($fsppdRecipientUser->division?->name ?? '-'))
+            : (($submission->submitter_department_name ?? '-') . ' / ' . ($submission->submitter_division_name ?? '-'));
+
         $replacements = [
             '{{company_logo}}' => $logoHtml,
             '{{form_id}}' => $formIdValue,
@@ -599,6 +636,9 @@ class PdfService
             '{{fprd_realisasi_signatures_box}}' => $fprdSigs['realisasi_signatures_box'],
             '{{fprd_bottom_signatures}}' => $this->buildFprdBottomSignaturesHtml($submission, false),
             '{{field.transportasi_lainnya_inline}}' => $transLainInline,
+            '{{fsppd_penerima_jabatan}}' => htmlspecialchars((string) $fsppdPenerimaJabatan),
+            '{{fsppd_penerima_nip}}' => htmlspecialchars((string) $fsppdPenerimaNip),
+            '{{fsppd_penerima_dept_div}}' => htmlspecialchars((string) $fsppdPenerimaDeptDiv),
         ];
 
         // Index form fields by name and pre-initialize placeholders to avoid raw {{field.x}}
@@ -779,6 +819,9 @@ class PdfService
                     if ($val->field_name === 'biaya_lain_lain') {
                         $replacements['{{field.biaya_lain_lain_subtotal}}'] = $formatted;
                     }
+                } elseif ($fieldDef && $fieldDef->type === 'employee_selector' && is_numeric($rawStr)) {
+                    $empUser = User::find((int) $rawStr);
+                    $formatted = htmlspecialchars($empUser ? $empUser->name : $rawStr);
                 } elseif ($fieldDef && $fieldDef->type === 'textarea') {
                     $formatted = nl2br(htmlspecialchars($rawStr));
                 } else {
@@ -1038,7 +1081,7 @@ class PdfService
                 if (in_array($val->field_name, ['moda_transportasi_lainnya', 'transportasi_lainnya'], true) && trim($rawStr) === '') {
                     continue;
                 }
-                if (in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi']) && is_numeric($rawStr)) {
+                if ((in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi'], true) || ($fieldDef && $fieldDef->type === 'employee_selector')) && is_numeric($rawStr)) {
                     $empUser = User::find($rawStr);
                     if ($empUser) {
                         $displayVal = htmlspecialchars($empUser->name . ' (' . $empUser->employee_id . ' - ' . ($empUser->position?->name ?? 'Staff') . ')');
@@ -3323,13 +3366,13 @@ class PdfService
             <td class="col-label" style="width: 20%;">Nama</td>
             <td class="col-value" style="width: 32%; font-weight: bold;">{{field.penerima_tugas_nama}}</td>
             <td class="col-label" style="width: 18%;">Jabatan</td>
-            <td class="col-value" style="width: 30%;">{{submitter_position}}</td>
+            <td class="col-value" style="width: 30%;">{{fsppd_penerima_jabatan}}</td>
         </tr>
         <tr>
             <td class="col-label">NIK / ID</td>
-            <td class="col-value" style="font-weight: bold;">{{submitter_nip}}</td>
+            <td class="col-value" style="font-weight: bold;">{{fsppd_penerima_nip}}</td>
             <td class="col-label">Dept / Divisi</td>
-            <td class="col-value">{{submitter_department}} / {{submitter_division}}</td>
+            <td class="col-value">{{fsppd_penerima_dept_div}}</td>
         </tr>
         <tr>
             <td class="col-label">Tujuan Kota</td>
@@ -3362,7 +3405,7 @@ class PdfService
         <div class="sig-date">Surabaya, {{tanggal_surat}}</div>
         <table class="sig-table">
             <tr>
-                <td style="width: 33.3%;">Penerima Tugas / Pemohon,</td>
+                <td style="width: 33.3%;">Pemohon / Pemberi Tugas,</td>
                 <td style="width: 33.3%;">Persetujuan Atasan,</td>
                 <td style="width: 33.3%;">HR & Regulatory</td>
             </tr>

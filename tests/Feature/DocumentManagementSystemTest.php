@@ -2530,4 +2530,55 @@ class DocumentManagementSystemTest extends TestCase
         $this->assertStringContainsString('Rp 1.500.000,00', $htmlFilled);
         $this->assertNotEmpty(\Barryvdh\DomPDF\Facade\Pdf::loadHTML($htmlFilled)->output());
     }
+
+    public function test_fsppd_uses_same_division_employee_dropdown_with_recipient_nip_and_position_in_pdf(): void
+    {
+        $fsppd = FormType::where('code', 'FSPPD')->firstOrFail();
+        $pemohon = User::where('username', 'inas.nz')->firstOrFail();
+        $sameDivRecipient = User::where('division_id', $pemohon->division_id)
+            ->where('id', '!=', $pemohon->id)
+            ->where('is_active', true)
+            ->firstOrFail();
+        $otherDivUser = User::where('division_id', '!=', $pemohon->division_id)
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        $createRes = $this->actingAs($pemohon)->get(route('forms.apply', $fsppd->id))->assertOk();
+        $createRes->assertSee('id="field_penerima_tugas_nama"', false)
+            ->assertSee('name="penerima_tugas_nip"', false)
+            ->assertSee('name="penerima_tugas_jabatan"', false)
+            ->assertSee($sameDivRecipient->name)
+            ->assertDontSee($otherDivUser->name);
+
+        $this->actingAs($pemohon)->post(route('forms.submit', $fsppd->id), [
+            'action' => 'submit',
+            'submission_title' => 'SPPD Penugasan Sedivisi',
+            'penerima_tugas_nama' => (string) $sameDivRecipient->id,
+            'penerima_tugas_nip' => $sameDivRecipient->employee_id,
+            'penerima_tugas_jabatan' => 'MARKETING RETAIL STAFF - CUSTOM',
+            'tujuan_kota' => 'Merauke',
+            'alasan_perjalanan' => 'tugas_lembaga',
+            'tanggal_berangkat' => '20/12/2026',
+            'tanggal_kembali' => '22/12/2026',
+            'rundown_perjalanan' => [
+                [
+                    'tanggal' => '20/12/2026',
+                    'jam' => '08:00',
+                    'kegiatan' => 'Kunjungan Klien',
+                    'lokasi' => 'Merauke',
+                    'penjelasan_tujuan' => 'Peningkatan penjualan',
+                ],
+            ],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $sppdSub = FormSubmission::where('title', 'SPPD Penugasan Sedivisi')->firstOrFail();
+        $html = app(\App\Services\PdfService::class)->renderHtml($sppdSub);
+
+        $this->assertStringContainsString($sameDivRecipient->name, $html);
+        $this->assertStringContainsString('MARKETING RETAIL STAFF - CUSTOM', $html);
+        $this->assertStringContainsString((string) $sameDivRecipient->employee_id, $html);
+        $this->assertStringContainsString('Pemohon / Pemberi Tugas,', $html);
+        $this->assertStringContainsString($pemohon->name, $html);
+        $this->assertNotEmpty(\Barryvdh\DomPDF\Facade\Pdf::loadHTML($html)->output());
+    }
 }

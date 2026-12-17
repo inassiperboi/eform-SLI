@@ -485,7 +485,12 @@
                                         class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007c36]">
                                     <option value="">-- Pilih Pegawai --</option>
                                     @foreach($divisionEmployees as $emp)
-                                        <option value="{{ $emp->id }}" {{ $fieldVal == $emp->id ? 'selected' : '' }}>
+                                        <option value="{{ $emp->id }}"
+                                                data-nip="{{ $emp->employee_id ?? '' }}"
+                                                data-position="{{ $emp->position?->name ?? '' }}"
+                                                data-department="{{ $emp->department?->name ?? '' }}"
+                                                data-division="{{ $emp->division?->name ?? '' }}"
+                                                {{ ((string) $fieldVal === (string) $emp->id || strcasecmp((string) $fieldVal, (string) $emp->name) === 0) ? 'selected' : '' }}>
                                             {{ $emp->name }} ({{ $emp->employee_id }}) - {{ $emp->position?->name }}
                                         </option>
                                     @endforeach
@@ -495,8 +500,29 @@
                                         <svg class="w-4 h-4 flex-shrink-0 text-amber-600 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
                                         <span><strong>Alur Persetujuan Handover:</strong> Pegawai pengganti yang dipilih wajib memeriksa dan menandatangani/menyetujui serah terima tugas (Tahap 1) terlebih dahulu sebelum diteruskan ke General Manager.</span>
                                     </div>
+                                @elseif($field->name === 'penerima_tugas_nama')
+                                    <span class="text-[10px] text-blue-600">Terbatas pada pegawai sedivisi ({{ $representedUser->division?->name ?? $user->division?->name }}). NIP &amp; Jabatan terisi otomatis dan dapat disesuaikan.</span>
+                                    <script>
+                                        document.addEventListener('DOMContentLoaded', function () {
+                                            const sel = document.getElementById('field_penerima_tugas_nama');
+                                            if (!sel) return;
+                                            const syncRecipientMeta = () => {
+                                                const opt = sel.options[sel.selectedIndex];
+                                                const nipInput = document.querySelector('input[name="penerima_tugas_nip"]');
+                                                const posInput = document.querySelector('input[name="penerima_tugas_jabatan"]');
+                                                if (!opt || !opt.value) {
+                                                    if (nipInput) nipInput.value = '';
+                                                    if (posInput) posInput.value = '';
+                                                    return;
+                                                }
+                                                if (nipInput) nipInput.value = opt.dataset.nip || '';
+                                                if (posInput) posInput.value = opt.dataset.position || '';
+                                            };
+                                            sel.addEventListener('change', syncRecipientMeta);
+                                        });
+                                    </script>
                                 @else
-                                    <span class="text-[10px] text-blue-600">Terbatas pada pegawai dalam divisi Anda: {{ $user->division?->name }}</span>
+                                    <span class="text-[10px] text-blue-600">Terbatas pada pegawai dalam divisi Anda: {{ $representedUser->division?->name ?? $user->division?->name }}</span>
                                 @endif
                                 @break
 

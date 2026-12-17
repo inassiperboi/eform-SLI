@@ -496,7 +496,7 @@
                                     @else
                                         @php
                                             $employeeUser = null;
-                                            if (in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi']) && is_numeric($val->value)) {
+                                            if ((in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi'], true) || ($fieldDef && $fieldDef->type === 'employee_selector')) && is_numeric($val->value)) {
                                                 $employeeUser = \App\Models\User::find($val->value);
                                             }
                                             $displayStr = $val->value;

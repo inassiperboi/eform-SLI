@@ -257,7 +257,8 @@ class SubmissionController extends Controller
         $fields = $formType->fields()->where('is_visible', true)->orderBy('order_index')->get();
 
         // Scope employee selector users to represented employee's division
-        $divisionEmployees = User::where('division_id', $representedUser->division_id)
+        $divisionEmployees = User::with(['position', 'division', 'department'])
+            ->where('division_id', $representedUser->division_id)
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
@@ -344,9 +345,14 @@ class SubmissionController extends Controller
             }
         }
 
-        // Prefill recipient name for SPPD if empty
-        if ($formType->code === 'FSPPD' && !isset($existingValues['penerima_tugas_nama'])) {
-            $existingValues['penerima_tugas_nama'] = $representedUser->name;
+        // For FSPPD, keep penerima_tugas_nama selectable from same-division employees (do not force-fill submitter)
+        if ($formType->code === 'FSPPD' && !empty($existingValues['penerima_tugas_nama']) && is_numeric($existingValues['penerima_tugas_nama'])) {
+            $selectedRecipient = $divisionEmployees->firstWhere('id', (int) $existingValues['penerima_tugas_nama'])
+                ?? User::with(['position', 'division', 'department'])->find((int) $existingValues['penerima_tugas_nama']);
+            if ($selectedRecipient) {
+                $existingValues['penerima_tugas_nip'] = $existingValues['penerima_tugas_nip'] ?? $selectedRecipient->employee_id;
+                $existingValues['penerima_tugas_jabatan'] = $existingValues['penerima_tugas_jabatan'] ?? ($selectedRecipient->position?->name ?? '');
+            }
         }
 
         // Prefill department radio for FPRD based on represented user's division/department
