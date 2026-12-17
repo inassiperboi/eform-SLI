@@ -319,7 +319,7 @@ class HppRevisionAndDeletePermissionTest extends TestCase
         $this->assertStringNotContainsString('alt-body-yellow', $html);
         $this->assertStringContainsString('Rincian Perhitungan HPP 1', $html);
         $this->assertStringContainsString('Manual/Campuran', $html);
-        $this->assertStringContainsString('Rekomendasi Biru', $html);
+        $this->assertStringNotContainsString('Rekomendasi Biru', $html);
         $this->assertStringContainsString('Rp 91.800 /SAK', $html);
         $this->assertStringContainsString('<b>Catatan Penting</b>', $html);
         $this->assertStringContainsString('background-color: #fef08a', $html);
@@ -336,7 +336,7 @@ class HppRevisionAndDeletePermissionTest extends TestCase
             ->assertSee('No Stabilo')
             ->assertSee('addManualAlternative()')
             ->assertSee('Download PDF (Draft)')
-            ->assertSee('Rekomendasi Biru')
+            ->assertDontSee('Rekomendasi Biru')
             ->assertDontSee('Alternatif Kondisi Pengiriman &amp; Perhitungan HPP 1', false)
             ->assertDontSee('TOTAL HPP1 (Round Up)');
 

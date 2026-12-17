@@ -458,11 +458,8 @@
                     <td style="width: 50%; padding: 0;">
                         <table style="width: 100%; border-collapse: collapse;">
                             <tr>
-                                <td style="width: {{ $alt->is_selected_for_final ? '48%' : '62%' }}; border: none; border-right: 1px solid #374151;" class="alt-cond-badge">{{ $alt->shipping_condition_name ?: '-' }}</td>
-                                <td style="width: {{ $alt->is_selected_for_final ? '34%' : '38%' }}; border: none;{{ $alt->is_selected_for_final ? ' border-right: 1px solid #374151;' : '' }}" class="alt-so-badge">{{ $alt->so_destination ?: '-' }}</td>
-                                @if($alt->is_selected_for_final)
-                                    <td style="width: 18%; border: none;" class="alt-rec-badge">Rekomendasi Biru</td>
-                                @endif
+                                <td style="width: 62%; border: none; border-right: 1px solid #374151;" class="alt-cond-badge">{{ $alt->shipping_condition_name ?: '-' }}</td>
+                                <td style="width: 38%; border: none;" class="alt-so-badge">{{ $alt->so_destination ?: '-' }}</td>
                             </tr>
                         </table>
                     </td>

@@ -878,11 +878,6 @@
                             </div>
 
                             <div class="flex items-center gap-2 shrink-0">
-                                <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-100 border border-sky-300 text-[10px] font-bold text-sky-900 cursor-pointer whitespace-nowrap"
-                                       title="Tandai sebagai Rekomendasi Marketing (Biru) di PDF">
-                                    <input type="checkbox" x-model="alt.is_selected_for_final" class="rounded text-[#0284c7]">
-                                    <span>Rekomendasi Biru</span>
-                                </label>
                                 <button type="button" @click="removeAlternative(aIdx)"
                                         class="px-1.5 py-0.5 rounded text-rose-700 hover:bg-rose-100 font-bold text-sm leading-none"
                                         title="Hapus alternatif">&times;</button>
