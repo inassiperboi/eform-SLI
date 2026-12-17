@@ -49,7 +49,10 @@ return new class extends Migration
                     'verifier_employee_id' => $step['verifier_employee_id'],
                     'verifier_position' => $step['verifier_position'],
                     'verifier_division' => $step['verifier_division'],
-                    'status' => FormApproval::STATUS_PENDING,
+                    'status' => ((int) $step['step_order'] === 1)
+                        ? FormApproval::STATUS_IN_REVIEW
+                        : FormApproval::STATUS_PENDING,
+                    'received_at' => ((int) $step['step_order'] === 1) ? now() : null,
                 ]);
             }
 
