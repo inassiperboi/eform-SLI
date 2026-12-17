@@ -30,6 +30,10 @@ class WorkflowResolutionService
             return $this->resolveFbapWorkflow($submission);
         }
 
+        if ($formType->code === 'FBPD') {
+            return $this->resolveFbpdWorkflow($submission);
+        }
+
         $workflow = ApprovalWorkflow::where('form_type_id', $formType->id)
             ->where('is_active', true)
             ->with(['steps.position', 'steps.division', 'steps.user'])
@@ -147,6 +151,117 @@ class WorkflowResolutionService
                     'status' => FormApproval::STATUS_PENDING,
                 ];
             }
+        }
+
+        return $steps;
+    }
+
+    /**
+     * Resolve dynamic approval workflow for Formulir Biaya Perjalanan Dinas (FBPD):
+     * - Staff/Karyawan -> Manager -> GM -> HR
+     * - Manager        -> GM -> HR (skips Manager stage)
+     * - GM             -> BOD -> HR (skips Manager & GM stages)
+     * - BOD            -> HR (skips Manager, GM & BOD stages)
+     *
+     * @return array<int, array<string, mixed>>
+     * @throws Exception
+     */
+    protected function resolveFbpdWorkflow(FormSubmission $submission): array
+    {
+        $submitter = $submission->user;
+        $submitter->loadMissing(['position', 'division', 'department']);
+        $steps = [];
+        $order = 1;
+
+        $posLower = strtolower((string) ($submitter->position?->name ?? ''));
+        $isBod = $submitter->isBod();
+        $isGm = !$isBod && $submitter->isGeneralManager();
+        $isManager = !$isBod && !$isGm && (
+            str_contains($posLower, 'manager')
+            || str_contains($posLower, 'head')
+        );
+
+        // 1. Manager (only when submitter is Staff/Karyawan)
+        if (!$isBod && !$isGm && !$isManager) {
+            $manager = $this->findDepartmentManagerForUser($submitter);
+            if (!$manager && $submitter->division_id) {
+                $manager = User::with(['position', 'division'])
+                    ->where('division_id', $submitter->division_id)
+                    ->where('is_active', true)
+                    ->where('id', '!=', $submitter->id)
+                    ->whereHas('position', function ($q) {
+                        $q->where('name', 'like', '%Manager%')
+                            ->where('name', 'not like', '%General Manager%')
+                            ->where('name', 'not like', '%Human Capital%')
+                            ->where('name', 'not like', '%HR Manager%')
+                            ->where('name', 'not like', '%FAT Manager%')
+                            ->where('name', 'not like', '%Finance Manager%');
+                    })
+                    ->orderBy('id')
+                    ->first();
+            }
+            if ($manager && (int) $manager->id !== (int) $submitter->id && !$manager->isGeneralManager() && !$manager->isBod()) {
+                $steps[] = $this->formatFprdStep(
+                    $order++,
+                    'Persetujuan Manager (' . ($manager->position?->name ?? 'Manager') . ')',
+                    $manager,
+                    $manager->position?->name ?? 'Manager',
+                    $manager->division?->name ?? 'Divisi Terkait'
+                );
+            }
+        }
+
+        // 2. General Manager (when submitter is Staff/Karyawan or Manager)
+        if (!$isBod && !$isGm) {
+            $gm = $this->findGeneralManagerForUser($submitter, !$submitter->skip_level2_approval);
+            if ($gm && (int) $gm->id !== (int) $submitter->id && !$gm->isBod()) {
+                $already = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $gm->id);
+                if (!$already) {
+                    $steps[] = $this->formatFprdStep(
+                        $order++,
+                        'Persetujuan General Manager (' . ($gm->position?->name ?? 'General Manager') . ')',
+                        $gm,
+                        $gm->position?->name ?? 'General Manager',
+                        $gm->division?->name ?? 'Divisi Terkait'
+                    );
+                }
+            }
+        }
+
+        // 3. BOD (when submitter is GM)
+        if ($isGm) {
+            $bod = $this->findBodApprover($submitter);
+            if ($bod && (int) $bod->id !== (int) $submitter->id) {
+                $already = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $bod->id);
+                if (!$already) {
+                    $steps[] = $this->formatFprdStep(
+                        $order++,
+                        'Persetujuan BOD (' . ($bod->position?->name ?? 'Direksi') . ')',
+                        $bod,
+                        $bod->position?->name ?? 'Direksi',
+                        $bod->division?->name ?? 'Direksi & Dewan Komisaris'
+                    );
+                }
+            }
+        }
+
+        // 4. HR (Human Capital Manager / HR) - final examination & approval
+        $hcm = $this->findHumanCapitalManager();
+        if ($hcm && (int) $hcm->id !== (int) $submitter->id) {
+            $already = collect($steps)->contains(fn (array $s): bool => (int) $s['user_id'] === (int) $hcm->id);
+            if (!$already) {
+                $steps[] = $this->formatFprdStep(
+                    $order++,
+                    'Pemeriksaan & Persetujuan HR',
+                    $hcm,
+                    $hcm->position?->name ?? 'Human Capital Manager',
+                    $hcm->division?->name ?? 'Human Capital & Umum'
+                );
+            }
+        }
+
+        if (empty($steps)) {
+            throw new Exception("Pejabat berwenang untuk alur persetujuan Formulir Biaya Perjalanan Dinas belum ditentukan atau tidak aktif.");
         }
 
         return $steps;

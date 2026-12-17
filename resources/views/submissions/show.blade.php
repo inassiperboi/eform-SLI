@@ -110,6 +110,10 @@
         @include('submissions._fprd_bank_editor')
     @endif
 
+    @if($submission->canEditFbpdByHr(auth()->user()))
+        @include('submissions._fbpd_hr_editor')
+    @endif
+
     <!-- Status Banner -->
     @php
         $statusConfig = match($submission->status) {
@@ -122,14 +126,14 @@
             ],
             'waiting_approval', 'submitted' => [
                 'bg' => 'bg-amber-50 border-amber-200',
-                'title' => 'Dokumen Sedang Menunggu Verifikasi (In Queue)',
+                'title' => $submission->getDetailedStatusLabel() . ' (In Queue)',
                 'desc' => 'Dokumen berada dalam antrean tahapan persetujuan dan sedang menunggu verifikasi dari pejabat berwenang.',
                 'textColor' => 'text-amber-800',
                 'iconColor' => 'text-amber-600',
             ],
             'in_review' => [
                 'bg' => 'bg-blue-50 border-blue-200',
-                'title' => 'Dokumen Sedang Ditinjau (In Review)',
+                'title' => $submission->getDetailedStatusLabel() . ' (In Review)',
                 'desc' => 'Dokumen sedang dipelajari oleh verifier pada tahapan aktif saat ini.',
                 'textColor' => 'text-blue-800',
                 'iconColor' => 'text-blue-600',
@@ -548,6 +552,19 @@
         @endif
     </div>
     </div> <!-- End viewMode data -->
+
+    @if(strtoupper((string) ($submission->formType?->code ?? '')) === 'FBPD')
+        <div class="bg-white rounded-2xl p-6 border border-amber-300 shadow-xs space-y-2.5">
+            <div class="bg-[#fef08a] text-slate-950 font-black uppercase tracking-wide text-xs px-3 py-1.5 rounded-lg">
+                KETENTUAN &amp; KEWAJIBAN KARYAWAN
+            </div>
+            <ol class="list-decimal pl-5 space-y-1.5 text-xs text-slate-800 leading-relaxed">
+                <li><strong>WAJIB melampirkan ITINERARY PERDIN</strong> (format dari HRD) yang telah di-approve oleh atasan.</li>
+                <li>Totalan perdin <strong>WAJIB dilampiri LAPORAN PERJALANAN DINAS</strong> yang ditandatangani oleh atasan, paling lambat 3 hari kerja dari tanggal kembali.</li>
+                <li>Tetap melakukan absensi sesuai ketentuan perusahaan. Apabila melakukan tugas di luar kantor, karyawan wajib melapor dan mengikuti prosedur absensi yang berlaku.</li>
+            </ol>
+        </div>
+    @endif
 
     <!-- Berkas Lampiran Pendukung Section -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">

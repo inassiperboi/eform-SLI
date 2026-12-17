@@ -594,6 +594,143 @@ class VerifierController extends Controller
         return back()->with('success', 'Data Realisasi Dana berhasil disimpan dan diperbarui di dokumen.');
     }
 
+    /**
+     * Allow HR to update FBPD (Formulir Biaya Perjalanan Dinas) data & cost breakdowns at the HR review stage.
+     */
+    public function updateFbpdDetails(Request $request, FormSubmission $submission): RedirectResponse
+    {
+        $user = Auth::user();
+        $submission->loadMissing(['formType.fields', 'values', 'approvals']);
+
+        abort_unless(
+            $submission->canEditFbpdByHr($user),
+            403,
+            'Hanya HR pada tahap pemeriksaan HR yang berwenang mengubah data Formulir Biaya Perjalanan Dinas.'
+        );
+
+        $validated = $request->validate([
+            'tempat_tujuan' => ['required', 'string', 'max:255'],
+            'uraian_tugas' => ['required', 'string', 'max:2000'],
+            'hari_uang_makan' => ['nullable', 'numeric', 'min:0'],
+            'tarif_uang_makan' => ['nullable', 'string', 'max:50'],
+            'hari_uang_transport' => ['nullable', 'numeric', 'min:0'],
+            'tarif_uang_transport' => ['nullable', 'string', 'max:50'],
+            'nominal_pembayaran_dimuka' => ['nullable', 'string', 'max:50'],
+            'keterangan_pembayaran_dimuka' => ['nullable', 'string', 'max:500'],
+            'biaya_lain_lain' => ['nullable', 'array'],
+            'biaya_lain_lain.*.nama_biaya' => ['nullable', 'string', 'max:255'],
+            'biaya_lain_lain.*.nominal' => ['nullable', 'string', 'max:50'],
+            'biaya_lain_lain.*.keterangan' => ['nullable', 'string', 'max:500'],
+            'nominal_reimbursement' => ['nullable', 'string', 'max:50'],
+            'keterangan_reimbursement' => ['nullable', 'string', 'max:2000'],
+            'hr_edit_notes' => ['nullable', 'string', 'max:1000'],
+            'action_mode' => ['nullable', 'in:save,save_and_approve'],
+        ]);
+
+        $hm = FormSubmission::parseNumericValue($validated['hari_uang_makan'] ?? 0);
+        $tm = FormSubmission::parseNumericValue($validated['tarif_uang_makan'] ?? 0);
+        $totalMakan = $hm * $tm;
+
+        $ht = FormSubmission::parseNumericValue($validated['hari_uang_transport'] ?? 0);
+        $tt = FormSubmission::parseNumericValue($validated['tarif_uang_transport'] ?? 0);
+        $totalTransport = $ht * $tt;
+
+        $dimukaExtra = FormSubmission::parseNumericValue($validated['nominal_pembayaran_dimuka'] ?? 0);
+        $reimburseExtra = FormSubmission::parseNumericValue($validated['nominal_reimbursement'] ?? 0);
+
+        $cleanedRows = [];
+        $biayaLainSum = 0.0;
+        foreach ((array) ($validated['biaya_lain_lain'] ?? []) as $row) {
+            $nama = trim((string) ($row['nama_biaya'] ?? ''));
+            $nom = FormSubmission::parseNumericValue($row['nominal'] ?? 0);
+            $ket = trim((string) ($row['keterangan'] ?? ''));
+            if ($nama === '' && $nom <= 0 && $ket === '') {
+                continue;
+            }
+            $biayaLainSum += $nom;
+            $cleanedRows[] = [
+                'nama_biaya' => $nama,
+                'nominal' => (string) $nom,
+                'keterangan' => $ket,
+            ];
+        }
+
+        $totalDinas = $totalMakan + $totalTransport + $dimukaExtra + $biayaLainSum + $reimburseExtra;
+
+        $updates = [
+            'tempat_tujuan' => trim((string) $validated['tempat_tujuan']),
+            'uraian_tugas' => trim((string) $validated['uraian_tugas']),
+            'hari_uang_makan' => (string) $hm,
+            'tarif_uang_makan' => (string) $tm,
+            'total_uang_makan' => (string) $totalMakan,
+            'hari_uang_transport' => (string) $ht,
+            'tarif_uang_transport' => (string) $tt,
+            'total_uang_transport' => (string) $totalTransport,
+            'nominal_pembayaran_dimuka' => (string) $dimukaExtra,
+            'keterangan_pembayaran_dimuka' => trim((string) ($validated['keterangan_pembayaran_dimuka'] ?? '')),
+            'biaya_lain_lain' => json_encode($cleanedRows),
+            'nominal_reimbursement' => (string) $reimburseExtra,
+            'keterangan_reimbursement' => trim((string) ($validated['keterangan_reimbursement'] ?? '')),
+            'total_biaya_dinas' => (string) $totalDinas,
+        ];
+
+        $fieldsByName = $submission->formType?->fields?->keyBy('name') ?? collect();
+        $oldValues = [];
+
+        foreach ($updates as $fieldName => $newVal) {
+            $oldValues[$fieldName] = $submission->getValue($fieldName);
+            $field = $fieldsByName->get($fieldName);
+            $submission->values()->updateOrCreate(
+                ['field_name' => $fieldName],
+                [
+                    'form_field_id' => $field?->id,
+                    'field_label' => $field?->label ?? ucwords(str_replace('_', ' ', $fieldName)),
+                    'value' => $newVal,
+                ]
+            );
+        }
+
+        $hrNote = trim((string) ($validated['hr_edit_notes'] ?? ''));
+        ApprovalHistory::create([
+            'form_submission_id' => $submission->id,
+            'user_id' => $user->id,
+            'action' => 'HR_EDIT_FBPD',
+            'step_order' => (int) ($submission->current_step_order ?? 1),
+            'step_name' => 'Pemeriksaan & Koreksi Biaya oleh HR',
+            'previous_status' => $submission->status,
+            'new_status' => $submission->status,
+            'comments' => "Data & rincian biaya perjalanan dinas diperbarui oleh HR ({$user->name})." . ($hrNote !== '' ? " Catatan: {$hrNote}" : ''),
+            'ip_address' => request()->ip(),
+            'action_at' => now(),
+        ]);
+
+        AuditLog::log(
+            action: 'HR_EDIT_FBPD',
+            notes: "HR ({$user->name}) mengubah data/nominal FBPD pada {$submission->document_number}.",
+            auditable: $submission,
+            oldValues: $oldValues,
+            newValues: $updates,
+            documentNumber: $submission->document_number
+        );
+
+        if (($validated['action_mode'] ?? 'save') === 'save_and_approve') {
+            try {
+                $this->approvalService->approve(
+                    $submission->fresh(),
+                    $user,
+                    $hrNote !== '' ? $hrNote : 'Pemeriksaan & penyesuaian biaya perjalanan dinas selesai oleh HR.'
+                );
+
+                return redirect()->route('verifier.index')
+                    ->with('success', "Perubahan HR pada dokumen #{$submission->document_number} berhasil disimpan dan dokumen diselesaikan.");
+            } catch (Exception $e) {
+                return back()->withInput()->with('error', $e->getMessage());
+            }
+        }
+
+        return back()->with('success', 'Perubahan data & rincian biaya perjalanan dinas oleh HR berhasil disimpan.');
+    }
+
     public function approve(Request $request, FormSubmission $submission): RedirectResponse
     {
         $user = Auth::user();

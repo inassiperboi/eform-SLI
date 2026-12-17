@@ -81,6 +81,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{submission}/review', [VerifierController::class, 'review'])->name('review');
         Route::post('/{submission}/fprd-bank', [VerifierController::class, 'updateFprdBank'])->name('fprd-bank.update');
         Route::post('/{submission}/fprd-realisasi', [VerifierController::class, 'updateFprdRealisasi'])->name('fprd-realisasi.update');
+        Route::post('/{submission}/fbpd-edit', [VerifierController::class, 'updateFbpdDetails'])->name('fbpd.update');
         Route::post('/{submission}/approve', [VerifierController::class, 'approve'])->name('approve');
         Route::post('/{submission}/reject', [VerifierController::class, 'reject'])->name('reject');
     });

@@ -389,7 +389,9 @@ class PdfService
                 '{{fprd_realisasi_fin_sig}}' => '&nbsp;',
                 '{{fprd_realisasi_signatures_box}}' => '<table style="width: 100%; border-collapse: collapse; font-size: 9px;"><tr><td style="width: 50%; border-right: 1px solid #000; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">&nbsp;</td><td style="width: 50%; height: 42px; text-align: center; vertical-align: middle; padding: 3px;">&nbsp;</td></tr><tr><td style="width: 50%; border-top: 1px solid #000; border-right: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">HC Manager</td><td style="width: 50%; border-top: 1px solid #000; text-align: center; font-weight: bold; padding: 2px 4px;">Finance Manager</td></tr></table>',
                 '{{fprd_bottom_signatures}}' => $this->buildFprdBottomSignaturesHtml(null, true),
+                '{{fbpd_bottom_signatures}}' => $this->buildFbpdBottomSignaturesHtml(null, true),
                 '{{field.transportasi_lainnya_inline}}' => '(....................)',
+                '{{field.penginapan_lainnya_inline}}' => '(....................)',
                 '{{fsppd_penerima_jabatan}}' => '&nbsp;',
                 '{{fsppd_penerima_nip}}' => '&nbsp;',
                 '{{fsppd_penerima_dept_div}}' => '&nbsp;',
@@ -558,6 +560,11 @@ class PdfService
             ? '<strong>(' . htmlspecialchars($transLainRaw) . ')</strong>'
             : '';
 
+        $penginapanLainRaw = trim((string) ($submission->getValue('penginapan_lainnya') ?? ''));
+        $penginapanLainInline = $penginapanLainRaw !== ''
+            ? '<strong>(' . htmlspecialchars($penginapanLainRaw) . ')</strong>'
+            : '';
+
         $fsppdRecipientUser = null;
         $rawPenerimaTugas = $submission->getValue('penerima_tugas_nama');
         if ($rawPenerimaTugas !== null && is_numeric($rawPenerimaTugas)) {
@@ -635,7 +642,9 @@ class PdfService
             '{{fprd_realisasi_fin_sig}}' => $fprdSigs['realisasi_fin'],
             '{{fprd_realisasi_signatures_box}}' => $fprdSigs['realisasi_signatures_box'],
             '{{fprd_bottom_signatures}}' => $this->buildFprdBottomSignaturesHtml($submission, false),
+            '{{fbpd_bottom_signatures}}' => $this->buildFbpdBottomSignaturesHtml($submission, false),
             '{{field.transportasi_lainnya_inline}}' => $transLainInline,
+            '{{field.penginapan_lainnya_inline}}' => $penginapanLainInline,
             '{{fsppd_penerima_jabatan}}' => htmlspecialchars((string) $fsppdPenerimaJabatan),
             '{{fsppd_penerima_nip}}' => htmlspecialchars((string) $fsppdPenerimaNip),
             '{{fsppd_penerima_dept_div}}' => htmlspecialchars((string) $fsppdPenerimaDeptDiv),
@@ -1078,7 +1087,7 @@ class PdfService
                 }
             } else {
                 $rawStr = (string) $val->value;
-                if (in_array($val->field_name, ['moda_transportasi_lainnya', 'transportasi_lainnya'], true) && trim($rawStr) === '') {
+                if (in_array($val->field_name, ['moda_transportasi_lainnya', 'transportasi_lainnya', 'penginapan_lainnya'], true) && trim($rawStr) === '') {
                     continue;
                 }
                 if ((in_array($val->field_name, ['pegawai_pengganti', 'rekan_koordinasi'], true) || ($fieldDef && $fieldDef->type === 'employee_selector')) && is_numeric($rawStr)) {
@@ -2426,6 +2435,106 @@ class PdfService
             . '</table>';
     }
 
+    protected function buildFbpdBottomSignaturesHtml(?FormSubmission $submission, bool $isBlankTemplate = false): string
+    {
+        $columns = [];
+
+        if ($isBlankTemplate || !$submission) {
+            $columns = [
+                [
+                    'title' => 'Karyawan',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'Pemohon',
+                ],
+                [
+                    'title' => 'Manager / Division Head',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'Manager / Atasan',
+                ],
+                [
+                    'title' => 'BoD',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'Direksi',
+                ],
+                [
+                    'title' => 'Human Capital Manager',
+                    'stamp' => '&nbsp;',
+                    'name' => '( ........................ )',
+                    'position' => 'HR Manager - SLI',
+                ],
+            ];
+        } else {
+            $submittedStamp = $submission->submitted_at
+                ? '<div style="color:#166534; font-weight:bold; font-family:\'Courier New\', monospace; font-size:8.5px; line-height:1.2;">[DIAJUKAN DIGITAL]<br><span style="color:#64748b; font-size:7.5px; font-family:Arial;">'
+                    . $submission->submitted_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') . ' WIB</span></div>'
+                : '<div style="color:#94a3b8; font-style:italic; font-size:8.5px;">[Draft]</div>';
+
+            $columns[] = [
+                'title' => 'Karyawan',
+                'stamp' => $submittedStamp,
+                'name' => $submission->submitter_name ?: '-',
+                'position' => $submission->submitter_position_name ?: 'Pemohon',
+            ];
+
+            $orderedApprovals = $submission->approvals
+                ->sortBy('step_order')
+                ->values();
+
+            foreach ($orderedApprovals as $approval) {
+                $stepLower = strtolower((string) $approval->step_name);
+                $posLower = strtolower((string) $approval->verifier_position);
+
+                if (str_contains($stepLower, 'human capital') || str_contains($posLower, 'human capital') || str_contains($posLower, 'hr manager') || str_contains($stepLower, 'hr')) {
+                    $title = 'Human Capital Manager';
+                } elseif ($this->isBodApproval($approval)) {
+                    $title = 'BoD';
+                } elseif (str_contains($stepLower, 'general manager') || str_contains($posLower, 'general manager')) {
+                    $title = 'General Manager';
+                } elseif (str_contains($stepLower, 'manager') || str_contains($posLower, 'manager') || str_contains($stepLower, 'division')) {
+                    $title = 'Manager';
+                } else {
+                    $title = (string) ($approval->step_name ?: 'Verifier');
+                }
+
+                $columns[] = [
+                    'title' => $title,
+                    'stamp' => $this->formatCompactApprovalStamp($approval, false),
+                    'name' => $approval->verifier_name ?: '-',
+                    'position' => $approval->verifier_position ?: '-',
+                ];
+            }
+        }
+
+        $colWidth = number_format(100 / max(1, count($columns)), 2, '.', '');
+        $headerCells = '';
+        $stampCells = '';
+        $footerCells = '';
+
+        foreach ($columns as $col) {
+            $headerCells .= '<td style="width:' . $colWidth . '%; border:1px solid #000; background-color:#f8fafc; font-weight:bold; padding:4px 3px; text-align:center;">'
+                . htmlspecialchars((string) $col['title'])
+                . '</td>';
+
+            $stampCells .= '<td style="width:' . $colWidth . '%; border:1px solid #000; height:52px; vertical-align:middle; padding:4px 3px; text-align:center;">'
+                . $col['stamp']
+                . '</td>';
+
+            $footerCells .= '<td style="width:' . $colWidth . '%; border:1px solid #000; padding:3px; text-align:center; vertical-align:top;">'
+                . '<div style="font-weight:bold; font-size:8.5px; color:#0f172a;">' . htmlspecialchars((string) $col['name']) . '</div>'
+                . '<div style="font-size:7.5px; color:#475569; margin-top:1px;">' . htmlspecialchars((string) $col['position']) . '</div>'
+                . '</td>';
+        }
+
+        return '<table style="width:100%; border-collapse:collapse; border:1.5px solid #000; font-size:9px; margin-top:4px; page-break-inside:avoid;">'
+            . '<tr>' . $headerCells . '</tr>'
+            . '<tr>' . $stampCells . '</tr>'
+            . '<tr>' . $footerCells . '</tr>'
+            . '</table>';
+    }
+
     public function getDefaultCustomHtmlForFpb(): string
     {
         return '
@@ -3240,7 +3349,7 @@ class PdfService
                 {{chk.penginapan.hotel}} Hotel &nbsp;&nbsp;&nbsp;
                 {{chk.penginapan.mes}} Mes / Asrama Perusahaan &nbsp;&nbsp;&nbsp;
                 {{chk.penginapan.rumah_saudara}} Rumah Saudara / Kenalan &nbsp;&nbsp;&nbsp;
-                {{chk.penginapan.lainnya}} Lain-lain
+                {{chk.penginapan.lainnya}} Lain-lain {{field.penginapan_lainnya_inline}}
             </td>
         </tr>
         <tr>
@@ -3253,11 +3362,11 @@ class PdfService
             </td>
         </tr>
         <tr>
-            <td class="col-label" style="vertical-align: top;">Pembayaran Dimuka</td>
+            <td class="col-label" style="vertical-align: top;">A. Pembayaran Dimuka</td>
             <td colspan="3" class="col-value" style="padding: 6px 8px;">
                 <table style="width:100%; border-collapse: collapse; font-size: 10px;">
                     <tr>
-                        <td style="border:none; padding: 2px 0; width: 26%;">Uang Makan</td>
+                        <td style="border:none; padding: 2px 0; width: 32%;">Uang Makan</td>
                         <td style="border:none; padding: 2px 0;">: {{field.hari_uang_makan}} Hari x {{field.tarif_uang_makan}}</td>
                         <td style="border:none; padding: 2px 0; text-align:right; font-weight:bold; white-space:nowrap;">= {{field.total_uang_makan}}</td>
                     </tr>
@@ -3267,67 +3376,61 @@ class PdfService
                         <td style="border:none; padding: 2px 0; text-align:right; font-weight:bold; white-space:nowrap;">= {{field.total_uang_transport}}</td>
                     </tr>
                     <tr>
-                        <td style="border:none; padding: 2px 0;">Biaya Tiket / Hotel / Lain-lain</td>
-                        <td style="border:none; padding: 2px 0;">: Subtotal rincian (lihat tabel di bawah)</td>
-                        <td style="border:none; padding: 2px 0; text-align:right; font-weight:bold; white-space:nowrap;">= {{field.biaya_lain_lain_subtotal}}</td>
+                        <td style="border:none; padding: 2px 0;">Pembayaran Dimuka Lainnya</td>
+                        <td style="border:none; padding: 2px 0;">: {{field.keterangan_pembayaran_dimuka}}</td>
+                        <td style="border:none; padding: 2px 0; text-align:right; font-weight:bold; white-space:nowrap;">= {{field.nominal_pembayaran_dimuka}}</td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+        <tr>
+            <td class="col-label" style="vertical-align: top;">B. Rincian Biaya Tiket / Hotel / Lain-lain</td>
+            <td colspan="3" class="col-value" style="padding: 6px 8px;">{{field.biaya_lain_lain}}</td>
+        </tr>
+        <tr>
+            <td class="col-label" style="vertical-align: top;">C. Lain-lain / Reimbursement</td>
+            <td colspan="3" class="col-value" style="padding: 6px 8px;">
+                <table style="width:100%; border-collapse: collapse; font-size: 10px;">
+                    <tr>
+                        <td style="border:none; padding: 2px 0; width: 70%;">{{field.keterangan_reimbursement}}</td>
+                        <td style="border:none; padding: 2px 0; text-align:right; font-weight:bold; white-space:nowrap;">{{field.nominal_reimbursement}}</td>
                     </tr>
                     <tr>
-                        <td colspan="2" style="border:none; border-top: 1px solid #000; padding: 4px 0; font-weight:bold;">TOTAL PENGAJUAN BIAYA</td>
-                        <td style="border:none; border-top: 1px solid #000; padding: 4px 0; text-align:right; font-weight:bold; font-size: 11px; white-space:nowrap;">{{field.total_biaya_dinas}}</td>
+                        <td style="border:none; border-top: 1px solid #000; padding: 5px 0 2px 0; font-weight:bold;">TOTAL PENGAJUAN BIAYA PERJALANAN DINAS</td>
+                        <td style="border:none; border-top: 1px solid #000; padding: 5px 0 2px 0; text-align:right; font-weight:bold; font-size: 11px; white-space:nowrap;">{{field.total_biaya_dinas}}</td>
                     </tr>
                     <tr>
-                        <td colspan="3" style="border:none; padding: 3px 0 0 0; text-align:right; font-size: 9.5px; font-style:italic;">
+                        <td colspan="2" style="border:none; padding: 2px 0 0 0; text-align:right; font-size: 9.5px; font-style:italic;">
                             <strong>Terbilang:</strong> {{terbilang.total_biaya_dinas}}
                         </td>
                     </tr>
                 </table>
             </td>
         </tr>
-        <tr>
-            <td class="col-label" style="vertical-align: top;">Rincian Biaya Tiket / Hotel / Lain-lain</td>
-            <td colspan="3" class="col-value" style="padding: 6px 8px;">{{field.biaya_lain_lain}}</td>
-        </tr>
-        <tr>
-            <td class="col-label" style="vertical-align: top;">Lain-lain / Reimbursement</td>
-            <td colspan="3" class="col-value" style="min-height: 28px;">{{field.keterangan_reimbursement}}</td>
-        </tr>
     </table>
 
-    <!-- Tanda Tangan 3 Kolom -->
-    <div class="sig-container">
-        <div class="sig-date">Surabaya, {{tanggal_surat}}</div>
-        <table class="sig-table">
-            <tr>
-                <td style="width: 33.3%;">Karyawan (Pemohon),</td>
-                <td style="width: 33.3%;">Persetujuan Atasan,</td>
-                <td style="width: 33.3%;">HR & Regulatory</td>
-            </tr>
-            <tr class="sig-area">
-                <td>{{pemohon_signature}}</td>
-                <td>{{atasan_signature}}</td>
-                <td>{{hcm_signature}}</td>
-            </tr>
-            <tr class="sig-names">
-                <td>
-                    <div class="sig-person">( {{submitter_name}} )</div>
-                    <div class="sig-position">{{submitter_position}}</div>
-                </td>
-                <td>
-                    <div class="sig-person">( {{atasan_name}} )</div>
-                    <div class="sig-position">{{atasan_position}}</div>
-                </td>
-                <td>
-                    <div class="sig-person">( {{hcm_name}} )</div>
-                    <div class="sig-position">{{hcm_position}}</div>
-                </td>
-            </tr>
-        </table>
+    <!-- Ketentuan & Kewajiban Karyawan -->
+    <div style="border: 1px solid #000; padding: 6px 8px; margin-top: 8px; font-size: 9px; line-height: 1.45;">
+        <div style="background-color: #fef08a; font-weight: bold; padding: 2px 5px; margin-bottom: 4px; text-transform: uppercase;">
+            KETENTUAN &amp; KEWAJIBAN KARYAWAN
+        </div>
+        <ol style="margin: 0; padding-left: 16px;">
+            <li><strong>WAJIB melampirkan ITINERARY PERDIN</strong> (format dari HRD) yang telah di-approve oleh atasan.</li>
+            <li>Totalan perdin <strong>WAJIB dilampiri LAPORAN PERJALANAN DINAS</strong> yang ditandatangani oleh atasan, paling lambat 3 hari kerja dari tanggal kembali.</li>
+            <li>Tetap melakukan absensi sesuai ketentuan perusahaan. Apabila melakukan tugas di luar kantor, karyawan wajib melapor dan mengikuti prosedur absensi yang berlaku.</li>
+        </ol>
     </div>
 
-    <!-- Catatan -->
-    <div class="catatan-section">
+    <!-- Catatan (Tepat di atas Tanda Tangan) -->
+    <div class="catatan-section" style="margin-top: 8px;">
         <div class="catatan-label">Catatan</div>
         <div class="catatan-content">{{approval_notes}}</div>
+    </div>
+
+    <!-- Tanda Tangan Dinamis Sesuai Urutan Approval -->
+    <div class="sig-container" style="margin-top: 8px;">
+        <div class="sig-date">Surabaya, {{tanggal_surat}}</div>
+        {{fbpd_bottom_signatures}}
     </div>
 </div>
         ';

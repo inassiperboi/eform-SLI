@@ -462,14 +462,26 @@
                                 @break
 
                             @case('multiple_checkbox')
+                                @if($field->name === 'persetujuan_ketentuan_fbpd')
+                                    <input type="hidden" name="persetujuan_ketentuan_fbpd_required" value="1">
+                                    <div class="mb-3 rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 text-xs text-slate-800 space-y-1.5">
+                                        <div class="bg-[#fef08a] text-slate-950 font-black uppercase tracking-wide text-[11px] px-2.5 py-1 rounded">KETENTUAN &amp; KEWAJIBAN KARYAWAN</div>
+                                        <ol class="list-decimal pl-4 space-y-1 text-[11.5px] leading-relaxed">
+                                            <li><strong>WAJIB melampirkan ITINERARY PERDIN</strong> (format dari HRD) yang telah di-approve oleh atasan.</li>
+                                            <li>Totalan perdin <strong>WAJIB dilampiri LAPORAN PERJALANAN DINAS</strong> yang ditandatangani oleh atasan, paling lambat 3 hari kerja dari tanggal kembali.</li>
+                                            <li>Tetap melakukan absensi sesuai ketentuan perusahaan. Apabila melakukan tugas di luar kantor, karyawan wajib melapor dan mengikuti prosedur absensi yang berlaku.</li>
+                                        </ol>
+                                    </div>
+                                @endif
                                 <div class="space-y-1.5 pt-1">
                                     @php $checkedVals = is_array($fieldVal) ? $fieldVal : []; @endphp
                                     @if(is_array($field->options))
                                         @foreach($field->options as $opt)
                                             @php $val = $opt['value'] ?? $opt['label']; @endphp
-                                            <label class="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
+                                            <label class="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer {{ $field->name === 'persetujuan_ketentuan_fbpd' ? 'font-semibold text-slate-900' : '' }}">
                                                 <input type="checkbox" name="{{ $field->name }}[]" value="{{ $val }}"
                                                        {{ in_array($val, $checkedVals) ? 'checked' : '' }}
+                                                       {{ $field->name === 'persetujuan_ketentuan_fbpd' ? 'data-fbpd-agree="1"' : '' }}
                                                        class="rounded border-slate-300 text-[#007c36] focus:ring-[#007c36]">
                                                 <span>{{ $opt['label'] ?? $val }}</span>
                                             </label>
@@ -1525,6 +1537,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const totalTransport = document.querySelector('input[name="total_uang_transport"]');
     const biayaLainScalar = document.querySelector('input[name="biaya_lain_lain"]');
     const biayaLainContainer = document.querySelector('[data-repeater-field="biaya_lain_lain"]');
+    const nominalDimukaInput = document.querySelector('input[name="nominal_pembayaran_dimuka"]');
+    const nominalReimburseInput = document.querySelector('input[name="nominal_reimbursement"]');
     const totalBiayaDinas = document.querySelector('input[name="total_biaya_dinas"]');
 
     function getBiayaLainTotal() {
@@ -1583,9 +1597,11 @@ document.addEventListener('DOMContentLoaded', function () {
             syncCurrencyDisplay(totalTransport);
         }
 
+        const dimukaExtra = nominalDimukaInput ? parseNum(nominalDimukaInput.value) : 0;
         const lain = getBiayaLainTotal();
+        const reimburseExtra = nominalReimburseInput ? parseNum(nominalReimburseInput.value) : 0;
         if (totalBiayaDinas) {
-            totalBiayaDinas.value = sm + st + lain;
+            totalBiayaDinas.value = sm + st + dimukaExtra + lain + reimburseExtra;
             syncCurrencyDisplay(totalBiayaDinas);
         }
     }
@@ -1602,7 +1618,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             });
         }
-        [hariMakan, tarifMakan, hariTransport, tarifTransport, biayaLainScalar].forEach(el => {
+        [hariMakan, tarifMakan, hariTransport, tarifTransport, nominalDimukaInput, nominalReimburseInput, biayaLainScalar].forEach(el => {
             if (el) {
                 el.addEventListener('input', updateTravelCosts);
                 el.addEventListener('change', updateTravelCosts);
@@ -1718,6 +1734,45 @@ document.addEventListener('DOMContentLoaded', function () {
     if (fbpdTransportChecks.length > 0 && fbpdTransportLainWrapper) {
         fbpdTransportChecks.forEach(c => c.addEventListener('change', syncFbpdOtherTransport));
         syncFbpdOtherTransport();
+    }
+
+    const fbpdPenginapanChecks = document.querySelectorAll('input[name="penginapan[]"]');
+    const fbpdPenginapanLainWrapper = document.querySelector('[data-field-name="penginapan_lainnya"]');
+    const fbpdPenginapanLainInput = document.querySelector('input[name="penginapan_lainnya"]');
+
+    function syncFbpdOtherPenginapan() {
+        if (fbpdPenginapanChecks.length === 0 || !fbpdPenginapanLainWrapper) return;
+        const otherChk = document.querySelector('input[name="penginapan[]"][value="lainnya"]');
+        const isOther = Boolean(otherChk && otherChk.checked);
+        fbpdPenginapanLainWrapper.classList.toggle('hidden', !isOther);
+        if (fbpdPenginapanLainInput) {
+            fbpdPenginapanLainInput.required = isOther;
+            if (!isOther) {
+                fbpdPenginapanLainInput.setCustomValidity('');
+            }
+        }
+    }
+
+    if (fbpdPenginapanChecks.length > 0 && fbpdPenginapanLainWrapper) {
+        fbpdPenginapanChecks.forEach(c => c.addEventListener('change', syncFbpdOtherPenginapan));
+        syncFbpdOtherPenginapan();
+    }
+
+    // Require Ketentuan & Kewajiban checkbox on FBPD submit (not draft)
+    const fbpdAgreeChk = document.querySelector('input[data-fbpd-agree="1"]');
+    if (fbpdAgreeChk) {
+        const mainForm = fbpdAgreeChk.closest('form');
+        if (mainForm) {
+            mainForm.addEventListener('submit', function (ev) {
+                const submitter = ev.submitter;
+                const actionVal = submitter && submitter.value ? submitter.value : 'submit';
+                if (actionVal !== 'draft' && !fbpdAgreeChk.checked) {
+                    ev.preventDefault();
+                    alert('Harap centang persetujuan Ketentuan dan Kewajiban Perjalanan Dinas sebelum mengajukan formulir.');
+                    fbpdAgreeChk.focus();
+                }
+            });
+        }
     }
 });
 </script>

@@ -1848,4 +1848,180 @@ class NewFormsFprdFbapFprTest extends TestCase
 
         return substr_count($bodTable, '[Menunggu]');
     }
+
+    public function test_fbpd_comprehensive_revision_rules_dynamic_workflow_and_hr_edit_stage(): void
+    {
+        $fbpd = FormType::where('code', 'FBPD')->firstOrFail();
+        $submissionService = app(SubmissionService::class);
+        $approvalService = app(ApprovalService::class);
+
+        // 1. Penginapan "Lainnya" & Ketentuan checkbox wajib diisi saat submit
+        try {
+            $submissionService->submit($this->employee, $fbpd, [
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Merauke',
+                'uraian_tugas' => 'Kunjungan Klien',
+                'tanggal_berangkat' => '20/12/2026',
+                'tanggal_kembali' => '22/12/2026',
+                'transportasi' => ['pesawat'],
+                'penginapan' => ['lainnya'],
+                'penginapan_lainnya' => '',
+                'persetujuan_ketentuan_fbpd_required' => '1',
+            ]);
+            $this->fail('Seharusnya gagal jika penginapan_lainnya kosong.');
+        } catch (\Exception $e) {
+            $this->assertStringContainsString('penginapan lain-lain', strtolower($e->getMessage()));
+        }
+
+        // 2. Submit lengkap oleh Staff/Employee (memiliki Manager -> GM -> HR)
+        $deptManager = User::where('division_id', $this->employee->division_id)
+            ->where('id', '!=', $this->employee->id)
+            ->where('is_active', true)
+            ->whereHas('position', fn ($q) => $q->where('name', 'like', '%Manager%')->where('name', 'not like', '%General Manager%'))
+            ->first();
+        if ($deptManager) {
+            $this->employee->update(['manager_id' => $deptManager->id]);
+        }
+
+        $subStaff = $submissionService->submit($this->employee->fresh(), $fbpd, [
+            'wilayah_dinas' => 'dalam_negeri',
+            'tempat_tujuan' => 'Merauke',
+            'uraian_tugas' => 'Inspeksi Gudang',
+            'tanggal_berangkat' => '20/12/2026',
+            'tanggal_kembali' => '21/12/2026',
+            'transportasi' => ['pesawat', 'lainnya'],
+            'transportasi_lainnya' => 'Kapal Cepat',
+            'penginapan' => ['lainnya'],
+            'penginapan_lainnya' => 'Guest House SLI',
+            'hari_uang_makan' => '2',
+            'tarif_uang_makan' => '100000',
+            'hari_uang_transport' => '2',
+            'tarif_uang_transport' => '50000',
+            'nominal_pembayaran_dimuka' => '500000',
+            'keterangan_pembayaran_dimuka' => 'Kas awal perdin',
+            'biaya_lain_lain' => [
+                ['nama_biaya' => 'Tiket Pesawat', 'nominal' => '2000000', 'keterangan' => 'PP Surabaya-Merauke'],
+            ],
+            'nominal_reimbursement' => '250000',
+            'keterangan_reimbursement' => 'Biaya taksi bandara',
+            'persetujuan_ketentuan_fbpd' => ['setuju'],
+            'persetujuan_ketentuan_fbpd_required' => '1',
+        ], null, 'FBPD Uji Lengkap');
+
+        // Total = (2*100k) + (2*50k) + 500k + 2000k + 250k = 3.050.000
+        $this->assertEquals('3050000', $subStaff->getValue('total_biaya_dinas'));
+
+        // Cek urutan approval Staff -> Manager -> GM -> HR (3 steps + Karyawan = 4 kolom TTD PDF)
+        $steps = $subStaff->approvals()->orderBy('step_order')->get();
+        $this->assertCount(3, $steps);
+        $this->assertStringContainsString('Manager', (string) $steps[0]->step_name);
+        $this->assertStringContainsString('General Manager', (string) $steps[1]->step_name);
+        $this->assertStringContainsString('HR', (string) $steps[2]->step_name);
+
+        $pendingPdfHtml = app(PdfService::class)->renderHtml($subStaff->fresh());
+        $this->assertStringContainsString('>Karyawan<', $pendingPdfHtml);
+        $this->assertStringContainsString('>Manager<', $pendingPdfHtml);
+        $this->assertStringContainsString('>General Manager<', $pendingPdfHtml);
+        $this->assertStringContainsString('>Human Capital Manager<', $pendingPdfHtml);
+        $this->assertStringContainsString('[Menunggu]', $pendingPdfHtml);
+
+        // HR belum boleh edit sebelum tahap HR
+        $this->assertFalse($subStaff->fresh()->canEditFbpdByHr($this->hcm));
+        $this->actingAs($this->hcm)
+            ->post(route('verifier.fbpd.update', $subStaff->id), [
+                'tempat_tujuan' => 'Bypass',
+                'uraian_tugas' => 'Bypass',
+            ])
+            ->assertForbidden();
+
+        // Approve semua tahap sebelum HR
+        foreach ($steps->slice(0, -1) as $st) {
+            $approver = User::findOrFail($st->user_id);
+            $approvalService->approve($subStaff->fresh(), $approver, 'OK ' . $st->step_name);
+        }
+
+        // Sekarang berada di tahap HR -> status detail = Menunggu Pemeriksaan HR, dan HR boleh edit
+        $subAtHr = $subStaff->fresh();
+        $this->assertEquals('Menunggu Pemeriksaan HR', $subAtHr->getDetailedStatusLabel());
+        $this->assertTrue($subAtHr->canEditFbpdByHr($this->hcm));
+
+        // HR mengedit nominal & menyelesaikan dokumen
+        $this->actingAs($this->hcm)->post(route('verifier.fbpd.update', $subAtHr->id), [
+            'tempat_tujuan' => 'Merauke (Koreksi HR)',
+            'uraian_tugas' => 'Inspeksi Gudang & Audit',
+            'hari_uang_makan' => '2',
+            'tarif_uang_makan' => '150000',
+            'hari_uang_transport' => '2',
+            'tarif_uang_transport' => '50000',
+            'nominal_pembayaran_dimuka' => '500000',
+            'keterangan_pembayaran_dimuka' => 'Kas awal perdin',
+            'biaya_lain_lain' => [
+                ['nama_biaya' => 'Tiket Pesawat', 'nominal' => '2200000', 'keterangan' => 'Tiket revisi'],
+            ],
+            'nominal_reimbursement' => '300000',
+            'keterangan_reimbursement' => 'Taksi bandara (disesuaikan HR)',
+            'hr_edit_notes' => 'Penyesuaian tarif makan & tiket oleh HR',
+            'action_mode' => 'save_and_approve',
+        ])->assertRedirect(route('verifier.index'));
+
+        $completedFbpd = $subStaff->fresh();
+        $this->assertEquals(FormSubmission::STATUS_COMPLETED, $completedFbpd->status);
+        // Total baru = 300k + 100k + 500k + 2200k + 300k = 3.400.000
+        $this->assertEquals('3400000', $completedFbpd->getValue('total_biaya_dinas'));
+        $this->assertDatabaseHas('approval_histories', [
+            'form_submission_id' => $completedFbpd->id,
+            'action' => 'HR_EDIT_FBPD',
+        ]);
+
+        // PDF berisi Ketentuan & Kewajiban Karyawan, penginapan lainnya, Catatan di atas Tanda Tangan
+        $pdfHtml = app(PdfService::class)->renderHtml($completedFbpd);
+        $this->assertStringContainsString('KETENTUAN &amp; KEWAJIBAN KARYAWAN', $pdfHtml);
+        $this->assertStringContainsString('WAJIB melampirkan ITINERARY PERDIN', $pdfHtml);
+        $this->assertStringContainsString('Guest House SLI', $pdfHtml);
+        $posCatatan = strpos($pdfHtml, 'Catatan');
+        $posTtd = strpos($pdfHtml, 'Surabaya,');
+        $this->assertNotFalse($posCatatan);
+        $this->assertNotFalse($posTtd);
+        $this->assertLessThan($posTtd, $posCatatan);
+
+        // 3. Alur dinamis: Manager -> GM -> HR; GM -> BOD -> HR
+        if ($deptManager) {
+            $subManager = $submissionService->submit($deptManager, $fbpd, [
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Jakarta',
+                'uraian_tugas' => 'Meeting Partner',
+                'tanggal_berangkat' => '22/12/2026',
+                'tanggal_kembali' => '23/12/2026',
+                'transportasi' => ['pesawat'],
+                'penginapan' => ['hotel'],
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+                'persetujuan_ketentuan_fbpd_required' => '1',
+            ], null, 'FBPD Manager');
+            $mgrSteps = $subManager->approvals()->orderBy('step_order')->pluck('step_name')->all();
+            $this->assertCount(2, $mgrSteps);
+            $this->assertStringContainsString('General Manager', $mgrSteps[0]);
+            $this->assertStringContainsString('HR', $mgrSteps[1]);
+        }
+
+        $gmUser = User::whereHas('position', fn ($q) => $q->where('name', 'like', '%General Manager%'))
+            ->where('is_active', true)
+            ->first();
+        if ($gmUser) {
+            $subGm = $submissionService->submit($gmUser, $fbpd, [
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Makassar',
+                'uraian_tugas' => 'Kunjungan Operasional GM',
+                'tanggal_berangkat' => '24/12/2026',
+                'tanggal_kembali' => '25/12/2026',
+                'transportasi' => ['pesawat'],
+                'penginapan' => ['hotel'],
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+                'persetujuan_ketentuan_fbpd_required' => '1',
+            ], null, 'FBPD GM');
+            $gmSteps = $subGm->approvals()->orderBy('step_order')->pluck('step_name')->all();
+            $this->assertCount(2, $gmSteps);
+            $this->assertStringContainsString('BOD', $gmSteps[0]);
+            $this->assertStringContainsString('HR', $gmSteps[1]);
+        }
+    }
 }

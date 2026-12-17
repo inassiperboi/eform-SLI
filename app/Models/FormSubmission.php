@@ -945,4 +945,72 @@ class FormSubmission extends Model
         return $current !== null
             && str_contains(strtolower((string) $current->step_name), 'pengisian realisasi');
     }
+
+    /**
+     * Determine whether HR is allowed to edit FBPD form data & cost breakdowns at the HR review stage.
+     */
+    public function canEditFbpdByHr(User $user): bool
+    {
+        if (strtoupper((string) ($this->formType?->code ?? '')) !== 'FBPD') {
+            return false;
+        }
+
+        if (!in_array($this->status, [self::STATUS_WAITING_APPROVAL, self::STATUS_IN_REVIEW], true)) {
+            return false;
+        }
+
+        if (!$user->isHr()) {
+            return false;
+        }
+
+        $current = $this->relationLoaded('approvals')
+            ? $this->approvals->firstWhere('step_order', $this->current_step_order)
+            : $this->approvals()->where('step_order', $this->current_step_order)->first();
+
+        if (!$current || $current->status === FormApproval::STATUS_APPROVED) {
+            return false;
+        }
+
+        $stepText = strtolower((string) ($current->step_name . ' ' . $current->verifier_position));
+
+        return str_contains($stepText, 'hr')
+            || str_contains($stepText, 'human capital')
+            || (int) $current->user_id === (int) $user->id;
+    }
+
+    /**
+     * Human-readable stage-aware status label.
+     */
+    public function getDetailedStatusLabel(): string
+    {
+        return match ($this->status) {
+            self::STATUS_DRAFT => 'Draft',
+            self::STATUS_COMPLETED, self::STATUS_APPROVED => 'Dokumen Selesai',
+            self::STATUS_REJECTED, self::STATUS_VOID => 'Ditolak / Dibatalkan',
+            self::STATUS_WAITING_APPROVAL, self::STATUS_IN_REVIEW, self::STATUS_SUBMITTED => (function (): string {
+                $current = $this->relationLoaded('approvals')
+                    ? $this->approvals->firstWhere('step_order', $this->current_step_order)
+                    : $this->approvals()->where('step_order', $this->current_step_order)->first();
+
+                if ($current) {
+                    $txt = strtolower((string) ($current->step_name . ' ' . $current->verifier_position));
+                    if (str_contains($txt, 'hr') || str_contains($txt, 'human capital')) {
+                        return 'Menunggu Pemeriksaan HR';
+                    }
+                    if (str_contains($txt, 'bod') || str_contains($txt, 'direktur') || str_contains($txt, 'direksi')) {
+                        return 'Menunggu Approval BOD';
+                    }
+                    if (str_contains($txt, 'general manager') || str_contains($txt, 'gm')) {
+                        return 'Menunggu Approval GM';
+                    }
+                    if (str_contains($txt, 'manager') || str_contains($txt, 'atasan') || str_contains($txt, 'division')) {
+                        return 'Menunggu Approval Manager';
+                    }
+                }
+
+                return 'Menunggu Persetujuan';
+            })(),
+            default => ucfirst(str_replace('_', ' ', (string) $this->status)),
+        };
+    }
 }

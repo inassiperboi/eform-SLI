@@ -213,6 +213,20 @@ class SubmissionService
                 if (in_array('lainnya', $selectedTrans, true) && trim((string) ($formData['transportasi_lainnya'] ?? '')) === '') {
                     throw new Exception('Harap sebutkan keterangan transportasi lain-lain.');
                 }
+
+                $selectedPenginapan = is_array($formData['penginapan'] ?? null) ? $formData['penginapan'] : [];
+                if (in_array('lainnya', $selectedPenginapan, true) && trim((string) ($formData['penginapan_lainnya'] ?? '')) === '') {
+                    throw new Exception('Harap sebutkan keterangan penginapan lain-lain.');
+                }
+
+                if (!empty($formData['persetujuan_ketentuan_fbpd_required'])) {
+                    $agreed = is_array($formData['persetujuan_ketentuan_fbpd'] ?? null)
+                        ? $formData['persetujuan_ketentuan_fbpd']
+                        : [];
+                    if (!in_array('setuju', $agreed, true)) {
+                        throw new Exception('Harap centang persetujuan Ketentuan dan Kewajiban Perjalanan Dinas sebelum mengajukan.');
+                    }
+                }
             }
 
             if ($formType->code === 'FPRD' && strtolower(trim((string) ($formData['fprd_use_bod'] ?? ''))) === 'ya') {
@@ -607,8 +621,10 @@ class SubmissionService
                 $tm = FormSubmission::parseNumericValue($formData['tarif_uang_makan'] ?? 0);
                 $ht = FormSubmission::parseNumericValue($formData['hari_uang_transport'] ?? 0);
                 $tt = FormSubmission::parseNumericValue($formData['tarif_uang_transport'] ?? 0);
+                $dimukaExtra = FormSubmission::parseNumericValue($formData['nominal_pembayaran_dimuka'] ?? 0);
                 $lain = FormSubmission::sumRepeaterNominal($formData['biaya_lain_lain'] ?? 0);
-                $rawVal = (string)(($hm * $tm) + ($ht * $tt) + $lain);
+                $reimburse = FormSubmission::parseNumericValue($formData['nominal_reimbursement'] ?? 0);
+                $rawVal = (string) (($hm * $tm) + ($ht * $tt) + $dimukaExtra + $lain + $reimburse);
             }
 
             // Auto-sum total_biaya from rincian_biaya repeater for FPP
