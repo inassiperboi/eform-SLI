@@ -728,7 +728,66 @@ class SubmissionController extends Controller
             $pdfPreviewHtml = '';
         }
 
-        return view('submissions.show', compact('submission', 'user', 'auditLogs', 'pdfPreviewHtml'));
+        $reassignmentContexts = [];
+        if ($user->isAdmin()) {
+            $approvalService = app(\App\Services\ApprovalService::class);
+            foreach ($submission->approvals as $appr) {
+                $ctx = $approvalService->getReassignmentContext($appr);
+                $reassignmentContexts[$appr->id] = [
+                    'can_reassign' => $ctx['can_reassign'],
+                    'reason_blocked' => $ctx['reason_blocked'],
+                    'target_role_label' => $ctx['target_role_label'],
+                    'candidates' => $ctx['candidates']->map(static fn (User $c): array => [
+                        'id' => $c->id,
+                        'name' => $c->name,
+                        'employee_id' => $c->employee_id ?? 'N/A',
+                        'position' => $c->position?->name ?? 'Pejabat Terkait',
+                        'division' => $c->division?->name ?? 'Kantor Pusat',
+                    ])->values()->all(),
+                ];
+            }
+        }
+
+        return view('submissions.show', compact('submission', 'user', 'auditLogs', 'pdfPreviewHtml', 'reassignmentContexts'));
+    }
+
+    /**
+     * Reassign a pending/in_review approval step to an eligible replacement official (Admin only).
+     */
+    public function reassignApproval(Request $request, \App\Models\FormApproval $approval): RedirectResponse
+    {
+        $user = Auth::user();
+        if (!$user || !$user->isAdmin()) {
+            abort(403, 'Hanya Administrator yang berwenang mengalihkan approval.');
+        }
+
+        $validated = $request->validate([
+            'new_verifier_id' => ['required', 'integer', 'exists:users,id'],
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
+        ], [
+            'new_verifier_id.required' => 'Pejabat pengganti wajib dipilih.',
+            'new_verifier_id.exists' => 'Pejabat pengganti tidak ditemukan.',
+            'reason.required' => 'Alasan pengalihan wajib diisi.',
+            'reason.min' => 'Alasan pengalihan minimal 3 karakter.',
+        ]);
+
+        $newVerifier = User::with(['position', 'division'])->findOrFail((int) $validated['new_verifier_id']);
+
+        try {
+            app(\App\Services\ApprovalService::class)->reassignVerifier(
+                $approval,
+                $newVerifier,
+                $user,
+                $validated['reason']
+            );
+
+            return redirect()->route('submissions.show', $approval->form_submission_id)
+                ->with('success', "Approval tahap '{$approval->step_name}' berhasil dialihkan kepada {$newVerifier->name}.");
+        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+            abort(403, $e->getMessage());
+        } catch (Exception $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        }
     }
 
     public function destroy(FormSubmission $submission): RedirectResponse

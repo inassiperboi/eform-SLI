@@ -191,6 +191,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/monitoring/submissions', [MonitoringController::class, 'allSubmissions'])->name('monitoring.submissions');
         Route::get('/monitoring/calendar', [\App\Http\Controllers\Admin\EmployeeMonitoringCalendarController::class, 'index'])->name('monitoring.calendar');
         Route::get('/monitoring/approvals', [MonitoringController::class, 'approvalMonitoring'])->name('monitoring.approvals');
+        Route::post('/approvals/{approval}/reassign', [SubmissionController::class, 'reassignApproval'])->name('approvals.reassign');
 
         // Audit Trail
         Route::get('/audit-trail', [AuditTrailController::class, 'index'])->name('audit.index');

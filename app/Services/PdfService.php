@@ -515,7 +515,7 @@ class PdfService
         $subDate = ($submission->submitted_at ?: now())->copy()->timezone('Asia/Jakarta');
         $tanggalSurat = $subDate->format('d/m/Y');
 
-        // Approval notes
+        // Approval notes (verifier notes + HR fallback + Admin approval reassignment notes)
         $notes = [];
         foreach ($approvals as $appr) {
             if ($appr->notes) {
@@ -526,7 +526,20 @@ class PdfService
         if ($catatanHrFallback !== '') {
             $notes[] = '<b>Catatan HR:</b> ' . htmlspecialchars($catatanHrFallback);
         }
-        $approvalNotes = !empty($notes) ? implode('<br>', $notes) : '<span style="color:#94a3b8; font-style:italic;">Tidak ada catatan khusus dari verifier.</span>';
+        $reassignHistories = $submission->relationLoaded('histories')
+            ? $submission->histories->where('action', 'REASSIGN')
+            : $submission->histories()->where('action', 'REASSIGN')->orderBy('id')->get();
+        foreach ($reassignHistories as $rh) {
+            $meta = is_array($rh->metadata) ? $rh->metadata : [];
+            $docNote = (string) ($meta['document_note'] ?? '');
+            if ($docNote === '' && !empty($meta['old_name']) && !empty($meta['new_name'])) {
+                $docNote = "Approval diganti dari {$meta['old_name']} (" . ($meta['old_position'] ?? '-') . ") menjadi {$meta['new_name']} (" . ($meta['new_position'] ?? '-') . ") dengan persetujuan atasan.\n\nAlasan Pengalihan: " . ($meta['reason'] ?? '-');
+            }
+            if ($docNote !== '') {
+                $notes[] = nl2br(htmlspecialchars($docNote));
+            }
+        }
+        $approvalNotes = !empty($notes) ? implode('<br><br>', $notes) : '<span style="color:#94a3b8; font-style:italic;">Tidak ada catatan khusus dari verifier.</span>';
 
         // Watermark verifikasi resmi oleh Human Capital (jika sudah diverifikasi oleh HC)
         $hcWatermarkHtml = '&nbsp;';

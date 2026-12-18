@@ -13,7 +13,14 @@
          previewUrl: '', 
          previewName: '', 
          previewType: '', 
-         previewDownloadUrl: '' 
+         previewDownloadUrl: '',
+         reassignModalOpen: false,
+         reassignData: null,
+         reassignSubmitting: false,
+         openReassignModal(payload) {
+             this.reassignData = payload;
+             this.reassignModalOpen = true;
+         }
      }">
 
     <!-- Top Action Toolbar -->
@@ -696,6 +703,25 @@
                                         {{ $isApproved ? 'bg-emerald-100 text-emerald-800' : ($isRejected ? 'bg-rose-100 text-rose-800' : ($isCurrent ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-600')) }}">
                                         Tahap {{ $approval->step_order }}: {{ $approval->step_name }}
                                     </span>
+                                    @if(auth()->user()?->isAdmin() && !empty($reassignmentContexts[$approval->id]['can_reassign']))
+                                        @php
+                                            $ctx = $reassignmentContexts[$approval->id];
+                                            $reassignPayload = [
+                                                'action_url' => route('admin.approvals.reassign', $approval->id),
+                                                'step_label' => 'Tahap ' . $approval->step_order . ': ' . $approval->step_name,
+                                                'old_name' => $approval->verifier_name,
+                                                'old_position' => $approval->verifier_position,
+                                                'old_division' => $approval->verifier_division,
+                                                'target_role_label' => $ctx['target_role_label'],
+                                                'candidates' => $ctx['candidates'],
+                                            ];
+                                        @endphp
+                                        <button type="button"
+                                                @click="openReassignModal(@js($reassignPayload))"
+                                                class="px-2.5 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold transition cursor-pointer">
+                                            Ubah Approver
+                                        </button>
+                                    @endif
                                 </div>
                                 
                                 <span class="text-[11px] font-mono text-slate-500">
@@ -754,12 +780,148 @@
                                     <span class="font-bold">Alasan Penolakan Wajib:</span> {{ $approval->rejection_reason }}
                                 </div>
                             @endif
+
+                            @php
+                                $stepReassigns = $submission->histories
+                                    ->where('action', 'REASSIGN')
+                                    ->where('form_approval_id', $approval->id);
+                            @endphp
+                            @if($stepReassigns->isNotEmpty())
+                                <div class="mt-3 space-y-2">
+                                    @foreach($stepReassigns as $rh)
+                                        @php $rmeta = is_array($rh->metadata) ? $rh->metadata : []; @endphp
+                                        <div class="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 space-y-1">
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <span class="font-bold text-amber-900">Riwayat Pengalihan Approval</span>
+                                                <span class="font-mono text-[10px] text-amber-700">{{ $rh->action_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') }} WIB</span>
+                                            </div>
+                                            <div>{{ $rh->comments }}</div>
+                                            @if(!empty($rmeta['new_division']) || !empty($rmeta['admin_name']))
+                                                <div class="text-[10px] text-amber-800">
+                                                    Divisi: <strong>{{ $rmeta['new_division'] ?? '-' }}</strong> &bull;
+                                                    Dialihkan oleh Admin: <strong>{{ $rmeta['admin_name'] ?? ($rh->user?->name ?? '-') }}</strong>
+                                                </div>
+                                            @endif
+                                            @if(!empty($rmeta['reason']))
+                                                <div class="text-[10px] text-amber-900">
+                                                    Alasan Pengalihan: <span class="italic">{{ $rmeta['reason'] }}</span>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    @endforeach
+                                </div>
+                            @endif
                         </div>
                     </div>
                 @endforeach
             </div>
         @endif
     </div>
+
+    @php
+        $documentReassignNotes = $submission->histories->where('action', 'REASSIGN')->values();
+    @endphp
+    @if($documentReassignNotes->isNotEmpty())
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-3">
+            <div class="flex items-center space-x-2 border-b border-slate-200 pb-3">
+                <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-800">Note / Catatan Dokumen</h3>
+            </div>
+            <div class="space-y-2.5">
+                @foreach($documentReassignNotes as $rh)
+                    @php
+                        $rmeta = is_array($rh->metadata) ? $rh->metadata : [];
+                        $docNote = (string) ($rmeta['document_note'] ?? '');
+                        if ($docNote === '' && !empty($rmeta['old_name']) && !empty($rmeta['new_name'])) {
+                            $docNote = "Approval diganti dari {$rmeta['old_name']} (" . ($rmeta['old_position'] ?? '-') . ") menjadi {$rmeta['new_name']} (" . ($rmeta['new_position'] ?? '-') . ") dengan persetujuan atasan.\n\nAlasan Pengalihan: " . ($rmeta['reason'] ?? '-');
+                        }
+                    @endphp
+                    @if($docNote !== '')
+                        <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-slate-800 leading-relaxed">
+                            {!! nl2br(e($docNote)) !!}
+                        </div>
+                    @endif
+                @endforeach
+            </div>
+        </div>
+    @endif
+
+    @if(auth()->user()?->isAdmin())
+        <!-- MODAL: Ubah Approver / Pengalihan Approval (Admin) -->
+        <div x-show="reassignModalOpen" x-cloak @keydown.escape.window="if (!reassignSubmitting) reassignModalOpen = false"
+             class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+            <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+                 @click.away="if (!reassignSubmitting) reassignModalOpen = false">
+                <template x-if="reassignData">
+                    <form :action="reassignData.action_url" method="POST" @submit="reassignSubmitting = true" class="space-y-4">
+                        @csrf
+                        <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+                            <div>
+                                <h4 class="text-base font-bold text-slate-900">Ubah Approver / Pengalihan Approval</h4>
+                                <p class="text-[11px] font-mono text-amber-700" x-text="reassignData.step_label"></p>
+                            </div>
+                            <button type="button" @click="if (!reassignSubmitting) reassignModalOpen = false"
+                                    class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg text-lg leading-none">&times;</button>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                            <div>
+                                <span class="text-[10px] font-bold uppercase text-slate-400 block">Approver Sebelumnya</span>
+                                <span class="font-bold text-slate-900" x-text="reassignData.old_name"></span>
+                            </div>
+                            <div>
+                                <span class="text-[10px] font-bold uppercase text-slate-400 block">Jabatan &amp; Divisi</span>
+                                <span class="font-semibold text-slate-700" x-text="reassignData.old_position + ' • ' + reassignData.old_division"></span>
+                            </div>
+                            <div class="sm:col-span-2 pt-1 border-t border-slate-200">
+                                <span class="text-[10px] font-bold uppercase text-slate-400 block">Jabatan Pengganti Sesuai Ketentuan</span>
+                                <span class="font-bold text-blue-700" x-text="reassignData.target_role_label"></span>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">
+                                Pilih Pejabat Pengganti <span class="text-rose-500">*</span>
+                            </label>
+                            <select name="new_verifier_id" required
+                                    class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                                <option value="">-- Pilih Pejabat Pengganti --</option>
+                                <template x-for="cand in reassignData.candidates" :key="cand.id">
+                                    <option :value="cand.id" x-text="cand.name + ' — ' + cand.position + ' (' + cand.division + ')'"></option>
+                                </template>
+                            </select>
+                            <p x-show="!reassignData.candidates || reassignData.candidates.length === 0"
+                               class="mt-1 text-[11px] font-semibold text-rose-600">
+                                Tidak ada pejabat pengganti aktif yang memenuhi ketentuan jabatan &amp; divisi pada sistem.
+                            </p>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">
+                                Alasan Pengalihan <span class="text-rose-500">*</span>
+                            </label>
+                            <textarea name="reason" rows="3" required minlength="3" maxlength="1000"
+                                      placeholder="Contoh: Approver sedang cuti / melakukan perjalanan dinas / berhalangan hadir..."
+                                      class="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+                        </div>
+
+                        <div class="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
+                            <button type="button" @click="if (!reassignSubmitting) reassignModalOpen = false"
+                                    :disabled="reassignSubmitting"
+                                    class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition">
+                                Batal
+                            </button>
+                            <button type="submit"
+                                    :disabled="reassignSubmitting || !reassignData.candidates || reassignData.candidates.length === 0"
+                                    class="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-50">
+                                <span x-text="reassignSubmitting ? 'Menyimpan...' : 'Simpan Perubahan'"></span>
+                            </button>
+                        </div>
+                    </form>
+                </template>
+            </div>
+        </div>
+    @endif
 
     <!-- MODAL: Hapus Dokumen -->
     <div x-show="deleteModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" x-cloak>

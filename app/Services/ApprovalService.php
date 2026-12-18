@@ -401,48 +401,249 @@ class ApprovalService
     }
 
     /**
-     * Reassign verifier (Super Administrator emergency feature)
+     * Resolve reassignment eligibility and allowed replacement candidates for a single FormApproval step.
+     *
+     * @return array{
+     *     can_reassign: bool,
+     *     reason_blocked: ?string,
+     *     target_role_label: string,
+     *     candidates: \Illuminate\Support\Collection<int, User>
+     * }
+     */
+    public function getReassignmentContext(FormApproval $approval): array
+    {
+        $approval->loadMissing(['user.position', 'user.division', 'submission']);
+        $submission = $approval->submission;
+
+        if (!$submission || in_array($submission->status, [
+            FormSubmission::STATUS_DRAFT,
+            FormSubmission::STATUS_COMPLETED,
+            FormSubmission::STATUS_REJECTED,
+            FormSubmission::STATUS_VOID,
+        ], true)) {
+            return [
+                'can_reassign' => false,
+                'reason_blocked' => 'Dokumen sudah selesai, ditolak, atau dibatalkan.',
+                'target_role_label' => '-',
+                'candidates' => collect(),
+            ];
+        }
+
+        if (in_array($approval->status, [
+            FormApproval::STATUS_APPROVED,
+            FormApproval::STATUS_REJECTED,
+            FormApproval::STATUS_SKIPPED,
+        ], true)) {
+            return [
+                'can_reassign' => false,
+                'reason_blocked' => 'Tahapan approval sudah selesai diproses.',
+                'target_role_label' => '-',
+                'candidates' => collect(),
+            ];
+        }
+
+        $currentUser = $approval->user;
+        $stepLower = strtolower((string) $approval->step_name);
+        $posLower = strtolower((string) ($approval->verifier_position ?: ($currentUser?->position?->name ?? '')));
+
+        // Pemohon, Pegawai Pengganti, and HR & Regulatory cannot be reassigned
+        $isBlockedRole = str_contains($stepLower, 'pemohon')
+            || str_contains($stepLower, 'pengganti')
+            || str_contains($stepLower, 'serah terima')
+            || str_contains($stepLower, 'hr')
+            || str_contains($stepLower, 'human capital')
+            || str_contains($stepLower, 'hcm')
+            || str_contains($posLower, 'hr')
+            || str_contains($posLower, 'human capital')
+            || ($currentUser?->isHr() ?? false);
+
+        if ($isBlockedRole) {
+            return [
+                'can_reassign' => false,
+                'reason_blocked' => 'Pemohon, Pegawai Pengganti, dan HR & Regulatory tidak dapat dialihkan.',
+                'target_role_label' => '-',
+                'candidates' => collect(),
+            ];
+        }
+
+        $isBod = ($currentUser?->isBod() ?? false)
+            || (!str_contains($posLower, 'sekretaris') && (
+                str_contains($posLower, 'direktur')
+                || str_contains($posLower, 'komisaris')
+                || str_contains($stepLower, 'bod')
+                || str_contains($stepLower, 'direksi')
+            ));
+
+        $isGm = !$isBod && (
+            ($currentUser?->isGeneralManager() ?? false)
+            || str_contains($posLower, 'general manager')
+            || preg_match('/\bgm\b/i', $stepLower) === 1
+        );
+
+        $isManager = !$isBod && !$isGm && (
+            str_contains($posLower, 'manager')
+            || str_contains($stepLower, 'manager')
+        );
+
+        if (!$isBod && !$isGm && !$isManager) {
+            return [
+                'can_reassign' => false,
+                'reason_blocked' => 'Jabatan pada tahapan ini tidak termasuk kategori pengalihan (BOD/GM/Manager).',
+                'target_role_label' => '-',
+                'candidates' => collect(),
+            ];
+        }
+
+        $divisionId = $currentUser?->division_id;
+        if (!$divisionId && !empty($approval->verifier_division)) {
+            $divisionId = \App\Models\Division::where('name', $approval->verifier_division)->value('id');
+        }
+
+        $activeUsers = User::with(['position', 'division'])
+            ->where('is_active', true)
+            ->where('id', '!=', (int) $approval->user_id)
+            ->where('id', '!=', (int) $submission->user_id)
+            ->orderBy('name')
+            ->get();
+
+        if ($isBod) {
+            $targetRoleLabel = 'BOD / Direksi';
+            $candidates = $activeUsers->filter(fn (User $u): bool => $u->isBod())->values();
+        } elseif ($isManager) {
+            $targetRoleLabel = 'General Manager (Divisi yang sama)';
+            $candidates = $activeUsers->filter(function (User $u) use ($divisionId): bool {
+                return $divisionId !== null
+                    && (int) $u->division_id === (int) $divisionId
+                    && $u->isGeneralManager();
+            })->values();
+        } else {
+            // Current approver is GM -> replaced by Manager from the same division
+            $targetRoleLabel = 'Manager (Divisi yang sama)';
+            $candidates = $activeUsers->filter(function (User $u) use ($divisionId): bool {
+                $pName = strtolower((string) ($u->position?->name ?? ''));
+                return $divisionId !== null
+                    && (int) $u->division_id === (int) $divisionId
+                    && str_contains($pName, 'manager')
+                    && !$u->isGeneralManager()
+                    && !$u->isHr()
+                    && !$u->isBod();
+            })->values();
+        }
+
+        return [
+            'can_reassign' => true,
+            'reason_blocked' => null,
+            'target_role_label' => $targetRoleLabel,
+            'candidates' => $candidates,
+        ];
+    }
+
+    /**
+     * Reassign verifier (Admin-only feature with strict role & division validation).
      */
     public function reassignVerifier(FormApproval $approval, User $newVerifier, User $admin, string $reason): void
     {
-        if (!$admin->hasRole('Super Administrator') && !$admin->can('workflows.reassign')) {
-            throw new Exception("Anda tidak memiliki izin untuk mengalihkan verifier.");
+        if (!$admin->isAdmin()) {
+            throw new \Illuminate\Auth\Access\AuthorizationException('Hanya Administrator yang berwenang mengalihkan approval.');
         }
 
-        if ($approval->status === FormApproval::STATUS_APPROVED) {
-            throw new Exception("Tahapan yang sudah disetujui tidak dapat dialihkan.");
+        $cleanReason = trim($reason);
+        if ($cleanReason === '') {
+            throw new Exception('Alasan pengalihan wajib diisi.');
         }
 
-        DB::transaction(function () use ($approval, $newVerifier, $admin, $reason) {
-            $oldVerifierName = $approval->verifier_name;
+        if (!$newVerifier->is_active) {
+            throw new Exception('Akun pejabat pengganti tidak aktif.');
+        }
 
-            $approval->user_id = $newVerifier->id;
-            $approval->verifier_name = $newVerifier->name;
-            $approval->verifier_employee_id = $newVerifier->employee_id ?? 'N/A';
-            $approval->verifier_position = $newVerifier->position?->name ?? 'Pejabat Terkait';
-            $approval->verifier_division = $newVerifier->division?->name ?? 'Kantor Pusat';
-            $approval->save();
+        DB::transaction(function () use ($approval, $newVerifier, $admin, $cleanReason) {
+            $lockedApproval = FormApproval::with(['submission', 'user.position', 'user.division'])
+                ->lockForUpdate()
+                ->findOrFail($approval->id);
+
+            $context = $this->getReassignmentContext($lockedApproval);
+            if (!$context['can_reassign']) {
+                throw new Exception($context['reason_blocked'] ?? 'Tahapan approval ini tidak dapat dialihkan.');
+            }
+
+            $isEligible = $context['candidates']->contains(
+                fn (User $candidate): bool => (int) $candidate->id === (int) $newVerifier->id
+            );
+            if (!$isEligible) {
+                throw new Exception("Pejabat pengganti tidak sesuai dengan ketentuan ({$context['target_role_label']}).");
+            }
+
+            $newVerifier->loadMissing(['position', 'division']);
+
+            $oldVerifierName = $lockedApproval->verifier_name;
+            $oldVerifierPosition = $lockedApproval->verifier_position ?: ($lockedApproval->user?->position?->name ?? 'Pejabat Terkait');
+            $oldVerifierDivision = $lockedApproval->verifier_division ?: ($lockedApproval->user?->division?->name ?? 'Kantor Pusat');
+
+            $newPosition = $newVerifier->position?->name ?? 'Pejabat Terkait';
+            $newDivision = $newVerifier->division?->name ?? 'Kantor Pusat';
+
+            $lockedApproval->user_id = $newVerifier->id;
+            $lockedApproval->verifier_name = $newVerifier->name;
+            $lockedApproval->verifier_employee_id = $newVerifier->employee_id ?? 'N/A';
+            $lockedApproval->verifier_position = $newPosition;
+            $lockedApproval->verifier_division = $newDivision;
+            $lockedApproval->save();
+
+            $timelineComment = "Approval dialihkan dari {$oldVerifierName} ({$oldVerifierPosition}) kepada {$newVerifier->name} ({$newPosition}).";
+            $documentNoteText = "Approval diganti dari {$oldVerifierName} ({$oldVerifierPosition}) menjadi {$newVerifier->name} ({$newPosition}) dengan persetujuan atasan.\n\nAlasan Pengalihan: {$cleanReason}";
 
             ApprovalHistory::create([
-                'form_submission_id' => $approval->form_submission_id,
-                'form_approval_id' => $approval->id,
+                'form_submission_id' => $lockedApproval->form_submission_id,
+                'form_approval_id' => $lockedApproval->id,
                 'user_id' => $admin->id,
                 'action' => 'REASSIGN',
-                'step_order' => $approval->step_order,
-                'step_name' => $approval->step_name,
-                'previous_status' => $approval->status,
-                'new_status' => $approval->status,
-                'comments' => "Pengalihan verifier dari {$oldVerifierName} kepada {$newVerifier->name} oleh Admin {$admin->name}. Alasan: {$reason}",
+                'step_order' => $lockedApproval->step_order,
+                'step_name' => $lockedApproval->step_name,
+                'previous_status' => $lockedApproval->status,
+                'new_status' => $lockedApproval->status,
+                'comments' => $timelineComment,
+                'metadata' => [
+                    'old_name' => $oldVerifierName,
+                    'old_position' => $oldVerifierPosition,
+                    'old_division' => $oldVerifierDivision,
+                    'new_name' => $newVerifier->name,
+                    'new_position' => $newPosition,
+                    'new_division' => $newDivision,
+                    'admin_name' => $admin->name,
+                    'reason' => $cleanReason,
+                    'document_note' => $documentNoteText,
+                ],
                 'ip_address' => request()->ip(),
                 'action_at' => now(),
             ]);
 
-            NotificationService::notifyVerifierAssigned($approval->submission, $newVerifier, $approval->step_name);
+            // Notify immediately only if this step is currently active waiting for approval;
+            // pending future steps will be notified automatically when their turn becomes active.
+            if (
+                $lockedApproval->status === FormApproval::STATUS_IN_REVIEW
+                || (int) $lockedApproval->step_order === (int) $lockedApproval->submission->current_step_order
+            ) {
+                NotificationService::notifyVerifierAssigned(
+                    $lockedApproval->submission,
+                    $newVerifier,
+                    $lockedApproval->step_name
+                );
+            }
 
             AuditLog::log(
                 action: 'REASSIGN_VERIFIER',
-                notes: "Pengalihan verifier dokumen #{$approval->submission->document_number} tahap {$approval->step_name} kepada {$newVerifier->name}.",
-                auditable: $approval->submission
+                notes: "Admin {$admin->name} mengalihkan approval dokumen #{$lockedApproval->submission->document_number} tahap {$lockedApproval->step_name} dari {$oldVerifierName} ({$oldVerifierPosition}) kepada {$newVerifier->name} ({$newPosition}). Alasan: {$cleanReason}",
+                auditable: $lockedApproval->submission,
+                oldValues: [
+                    'verifier_name' => $oldVerifierName,
+                    'verifier_position' => $oldVerifierPosition,
+                ],
+                newValues: [
+                    'verifier_name' => $newVerifier->name,
+                    'verifier_position' => $newPosition,
+                    'reason' => $cleanReason,
+                ],
+                documentNumber: $lockedApproval->submission->document_number
             );
         });
     }
