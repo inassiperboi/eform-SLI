@@ -46,13 +46,19 @@
                 </a>
             @endif
 
-            <!-- Edit button (Draft owner OR HR at HR review stage) -->
+            <!-- Edit button (Draft owner OR submitted owner before approval OR HR at HR review stage) -->
             @if($submission->canBeEditedBy(auth()->user()))
-                @php $isHrEditBtn = $submission->canBeEditedByHrAtHrStage(auth()->user()); @endphp
+                @php
+                    $isOwnerBeforeApproval = $submission->canBeEditedByOwnerBeforeApproval(auth()->user());
+                    $isHrEditBtn = $submission->canBeEditedByHrAtHrStage(auth()->user()) && !$isOwnerBeforeApproval;
+                    $editBtnLabel = $submission->isDraft()
+                        ? 'Lanjutkan Pengisian Draft'
+                        : ($isHrEditBtn ? 'Edit Formulir (HR)' : 'Edit Pengajuan');
+                @endphp
                 <a href="{{ route('submissions.edit', ['submission' => $submission->id, 'from' => $isHrEditBtn ? 'show' : null]) }}"
                    class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition"
                    style="background-color: #2563eb; color: #ffffff;">
-                    {{ $isHrEditBtn ? 'Edit Formulir (HR)' : 'Lanjutkan Pengisian Draft' }}
+                    {{ $editBtnLabel }}
                 </a>
             @endif
 

@@ -165,7 +165,7 @@
                                 @if($sub->canBeEditedBy(auth()->user()))
                                     <a href="{{ route('submissions.edit', $sub->id) }}" 
                                        class="inline-flex items-center px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-lg text-xs transition">
-                                        <span>Lanjutkan Draft</span>
+                                        <span>{{ $sub->isDraft() ? 'Lanjutkan Draft' : 'Edit' }}</span>
                                     </a>
                                 @endif
 

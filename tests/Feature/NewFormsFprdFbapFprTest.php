@@ -2328,4 +2328,142 @@ class NewFormsFprdFbapFprTest extends TestCase
         $this->assertEquals('Disetujui HR setelah penyesuaian tujuan.', $updated->fresh()->approvals()->where('step_order', $preStepOrder)->value('notes'));
         $this->assertEquals(FormSubmission::STATUS_COMPLETED, $updated->fresh()->status);
     }
+
+    public function test_employee_can_edit_submitted_form_and_attachments_before_any_approval_and_locked_after_first_approval(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+        $service = app(SubmissionService::class);
+        $approvalService = app(ApprovalService::class);
+        $fbpdForm = FormType::where('code', 'FBPD')->firstOrFail();
+
+        $deptManager = User::where('division_id', $this->employee->division_id)
+            ->where('id', '!=', $this->employee->id)
+            ->where('is_active', true)
+            ->whereHas('position', fn ($q) => $q->where('name', 'like', '%Manager%')->where('name', 'not like', '%General Manager%'))
+            ->firstOrFail();
+        $this->employee->update(['manager_id' => $deptManager->id]);
+
+        // 1-2. Staff creates and submits form
+        $sub = $service->submit($this->employee->fresh(), $fbpdForm, [
+            'wilayah_dinas' => 'dalam_negeri',
+            'tempat_tujuan' => 'Surabaya',
+            'uraian_tugas' => 'Kunjungan Awal',
+            'tanggal_berangkat' => '20/12/2026',
+            'tanggal_kembali' => '21/12/2026',
+            'transportasi' => ['kereta_api'],
+            'penginapan' => ['hotel'],
+            'persetujuan_ketentuan_fbpd' => ['setuju'],
+            'persetujuan_ketentuan_fbpd_required' => '1',
+        ], null, 'FBPD Owner Pre-Approval Edit Test');
+
+        $originalDocNumber = $sub->document_number;
+
+        // 3-4. Edit button available on index and show, edit page opens in owner edit mode
+        $this->actingAs($this->employee)
+            ->get(route('submissions.index'))
+            ->assertOk()
+            ->assertSee(route('submissions.edit', $sub->id), false);
+
+        $this->actingAs($this->employee)
+            ->get(route('submissions.show', $sub->id))
+            ->assertOk()
+            ->assertSee('Edit Pengajuan')
+            ->assertSee(route('submissions.edit', $sub->id), false);
+
+        $this->actingAs($this->employee)
+            ->get(route('submissions.edit', $sub->id))
+            ->assertOk()
+            ->assertSee('Mode Edit Pengajuan')
+            ->assertSee(route('submissions.owner-update', $sub->id), false);
+
+        // 5-6. Update fields and upload forgotten attachment
+        $file1 = \Illuminate\Http\UploadedFile::fake()->create('tiket_lupa.pdf', 100, 'application/pdf');
+        $this->actingAs($this->employee)
+            ->put(route('submissions.owner-update', $sub->id), [
+                'submission_title' => 'FBPD Owner Pre-Approval Edit Test (Revisi 1)',
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Malang',
+                'uraian_tugas' => 'Kunjungan Revisi 1',
+                'tanggal_berangkat' => '21/12/2026',
+                'tanggal_kembali' => '22/12/2026',
+                'transportasi' => ['kereta_api'],
+                'penginapan' => ['hotel'],
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+                'lampiran' => [$file1],
+            ])
+            ->assertRedirect(route('submissions.show', $sub->id))
+            ->assertSessionHas('success');
+
+        $sub->refresh();
+        $firstAtt = $sub->attachments()->firstOrFail();
+        $this->assertEquals('tiket_lupa.pdf', $firstAtt->file_name);
+
+        // 7-8. Replace attachment and verify document number, owner, and status remain unchanged
+        $file2 = \Illuminate\Http\UploadedFile::fake()->create('tiket_baru.pdf', 120, 'application/pdf');
+        $this->actingAs($this->employee)
+            ->put(route('submissions.owner-update', $sub->id), [
+                'submission_title' => 'FBPD Owner Pre-Approval Edit Test (Revisi 2)',
+                'wilayah_dinas' => 'dalam_negeri',
+                'tempat_tujuan' => 'Malang Kota',
+                'uraian_tugas' => 'Kunjungan Revisi 2',
+                'tanggal_berangkat' => '21/12/2026',
+                'tanggal_kembali' => '23/12/2026',
+                'transportasi' => ['kereta_api'],
+                'penginapan' => ['hotel'],
+                'persetujuan_ketentuan_fbpd' => ['setuju'],
+                'remove_attachments' => [$firstAtt->id],
+                'lampiran' => [$file2],
+            ])
+            ->assertRedirect(route('submissions.show', $sub->id))
+            ->assertSessionHas('success');
+
+        $sub->refresh();
+        $this->assertEquals($originalDocNumber, $sub->document_number);
+        $this->assertEquals($this->employee->id, $sub->user_id);
+        $this->assertEquals(FormSubmission::STATUS_WAITING_APPROVAL, $sub->status);
+        $this->assertEquals('Malang Kota', $sub->getValue('tempat_tujuan'));
+        $this->assertCount(1, $sub->attachments);
+        $this->assertEquals('tiket_baru.pdf', $sub->attachments()->firstOrFail()->file_name);
+        $this->assertTrue($sub->histories()->where('action', 'OWNER_EDIT_SUBMISSION')->exists());
+
+        // 14. Another employee cannot edit someone else's submission
+        $otherUser = User::where('id', '!=', $this->employee->id)
+            ->where('id', '!=', $this->hcm->id)
+            ->where('is_active', true)
+            ->firstOrFail();
+        $this->actingAs($otherUser)
+            ->put(route('submissions.owner-update', $sub->id), [
+                'submission_title' => 'Unauthorized',
+            ])
+            ->assertForbidden();
+
+        // 9. Manager sees the updated data
+        $this->actingAs($deptManager)
+            ->get(route('verifier.review', $sub->id))
+            ->assertOk()
+            ->assertSee('Malang Kota')
+            ->assertSee('tiket_baru.pdf');
+
+        // 10. Manager approves step 1
+        $approvalService->approve($sub->fresh(), $deptManager, 'Disetujui Manager');
+
+        // 11-13. Staff is now locked from editing (button hidden, direct edit & PUT rejected)
+        $this->assertFalse($sub->fresh()->canBeEditedBy($this->employee));
+        $this->actingAs($this->employee)
+            ->get(route('submissions.show', $sub->id))
+            ->assertOk()
+            ->assertDontSee('Edit Pengajuan')
+            ->assertDontSee(route('submissions.edit', $sub->id), false);
+
+        $this->actingAs($this->employee)
+            ->get(route('submissions.edit', $sub->id))
+            ->assertRedirect(route('submissions.show', $sub->id));
+
+        $this->actingAs($this->employee)
+            ->put(route('submissions.owner-update', $sub->id), [
+                'submission_title' => 'Should Be Locked',
+                'tempat_tujuan' => 'Locked',
+            ])
+            ->assertForbidden();
+    }
 }

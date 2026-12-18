@@ -215,10 +215,10 @@ class HppModuleTest extends TestCase
         $this->assertEquals(550.0, (float) $altGudang->additional_cost_amount);
         $this->assertEquals(44550.0, (float) $altGudang->total_hpp1);
 
-        // cond_pelabuhan: 1,250,000 / 500 = 2,500 per sak
+        // cond_pelabuhan: 1,250,000 / 500 = 2,500 per sak; ROUNDUP(40000*1.0125)=40500 + ROUNDUP(2500*1.0125)=2532 => 43032
         $altPelabuhan = $rev1->shippingAlternatives->firstWhere('shipping_condition_name', 'CY Pelabuhan / FOT Pelabuhan');
         $this->assertNotNull($altPelabuhan);
-        $this->assertEquals(43031.25, (float) $altPelabuhan->raw_total_hpp1);
+        $this->assertEquals(43032.0, (float) $altPelabuhan->raw_total_hpp1);
         $this->assertEquals(43032.0, (float) $altPelabuhan->total_hpp1);
 
         // Second doc on Project A -> 002/SLI/PRJA/VI/2026; First doc on Project B -> 001/SLI/PRJB/XII/2026
@@ -674,5 +674,33 @@ class HppModuleTest extends TestCase
         $this->assertStringContainsString('50.500', $pdfHtml);
         $this->assertStringContainsString('20.200', $pdfHtml);
         $this->assertStringContainsString('70.700', $pdfHtml);
+
+        // Simulation 45.721 + 53.470 @ 1.25% => ROUNDUP(46292.5125)=46293 + ROUNDUP(54138.375)=54139 => 100.432
+        $simPayload = $this->samplePayload(null, [
+            'additional_cost_percent' => 1.25,
+            'additional_cost_label' => 'Toleransi Susut',
+            'roundup_digits' => 0,
+            'logistics_items' => [
+                ['item_name' => 'Angkutan Merauke', 'supplier_name' => 'Vendor M', 'price' => 53470, 'qty_factor' => 1],
+            ],
+            'material_items' => [
+                ['option_number' => 1, 'item_name' => 'SEMEN TONASA PCC @50KG', 'supplier_name' => 'Tonasa', 'price' => 45721, 'unit' => 'sak', 'price_condition' => 'Franco', 'so_destination' => 'REGULER MERAUKE'],
+            ],
+            'shipping_conditions' => [
+                [
+                    'code_key' => 'franco_kota',
+                    'name' => 'Franco Gudang Kota (dari gudang SLI Merauke)',
+                    'selected_logistics_options' => [1],
+                    'extra_fee' => 0,
+                    'unit_divisor' => 1,
+                    'unit_label' => 'sak',
+                ],
+            ],
+            'alternatives' => [
+                ['material_option_number' => 1, 'condition_code_key' => 'franco_kota', 'is_selected_for_final' => true],
+            ],
+        ]);
+        $simRes = $calc->calculateFromPayload($simPayload);
+        $this->assertEquals(100432, (int) $simRes['alternatives'][0]['total_hpp1']);
     }
 }

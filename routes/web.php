@@ -66,6 +66,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/submissions/{submission}', [SubmissionController::class, 'show'])->name('submissions.show');
     Route::get('/submissions/{submission}/edit', [SubmissionController::class, 'edit'])->name('submissions.edit');
     Route::put('/submissions/{submission}/hr-update', [SubmissionController::class, 'hrUpdate'])->name('submissions.hr-update');
+    Route::put('/submissions/{submission}/owner-update', [SubmissionController::class, 'ownerUpdate'])->name('submissions.owner-update');
     Route::delete('/submissions/{submission}', [SubmissionController::class, 'destroy'])->name('submissions.destroy');
     Route::get('/submissions/{submission}/pdf', [SubmissionController::class, 'downloadPdf'])->name('submissions.pdf');
     Route::get('/submissions/{submission}/pdf-preview', [SubmissionController::class, 'streamPdf'])->name('submissions.pdf-stream');

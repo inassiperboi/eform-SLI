@@ -916,6 +916,90 @@ class SubmissionService
     }
 
     /**
+     * Allow the original owner/creator of a submitted form to edit all fields and attachments
+     * as long as no other approver has approved yet, preserving document number, owner, and workflow.
+     */
+    public function updateSubmittedByOwner(
+        User $actor,
+        FormSubmission $submission,
+        array $formData,
+        ?string $title = null,
+        array $uploadedFiles = [],
+        array $removeAttachmentIds = []
+    ): FormSubmission {
+        return DB::transaction(function () use ($actor, $submission, $formData, $title, $uploadedFiles, $removeAttachmentIds) {
+            $lockedSubmission = FormSubmission::with(['formType.fields', 'values', 'approvals.user', 'user'])
+                ->lockForUpdate()
+                ->findOrFail($submission->id);
+
+            if (
+                $lockedSubmission->status === FormSubmission::STATUS_DRAFT
+                || !$lockedSubmission->canBeEditedByOwnerBeforeApproval($actor)
+            ) {
+                throw new \Illuminate\Auth\Access\AuthorizationException(
+                    'Pengajuan tidak dapat diubah karena sudah mendapatkan persetujuan dari approver atau bukan milik Anda.'
+                );
+            }
+
+            $formType = $lockedSubmission->formType;
+            $representedUser = $lockedSubmission->user ?: User::findOrFail($lockedSubmission->user_id);
+
+            $this->validateFormTypeSpecificRules($formType, $formData, $representedUser);
+
+            $oldSnapshot = $lockedSubmission->values->pluck('value', 'field_name')->all();
+            $oldTitle = $lockedSubmission->title;
+
+            if ($title !== null && trim($title) !== '') {
+                $lockedSubmission->title = trim($title);
+            }
+            $lockedSubmission->updated_by_user_id = $actor->id;
+            $lockedSubmission->save();
+
+            $this->saveFieldValues($lockedSubmission, $formType, $formData);
+            $this->saveAttachments($lockedSubmission, $actor, $uploadedFiles, $removeAttachmentIds);
+
+            $newSnapshot = $lockedSubmission->values()->pluck('value', 'field_name')->all();
+
+            ApprovalHistory::create([
+                'form_submission_id' => $lockedSubmission->id,
+                'user_id' => $actor->id,
+                'action' => 'OWNER_EDIT_SUBMISSION',
+                'step_order' => (int) ($lockedSubmission->current_step_order ?? 1),
+                'step_name' => 'Perubahan Data Pengajuan oleh Pemohon',
+                'previous_status' => $lockedSubmission->status,
+                'new_status' => $lockedSubmission->status,
+                'comments' => "Data atau lampiran pengajuan diperbarui oleh pemohon ({$actor->name}) sebelum adanya persetujuan.",
+                'ip_address' => request()->ip(),
+                'action_at' => now(),
+            ]);
+
+            $currentApproval = $lockedSubmission->approvals
+                ->firstWhere('step_order', $lockedSubmission->current_step_order);
+            if ($currentApproval && $currentApproval->user && (int) $currentApproval->user->id !== (int) $actor->id) {
+                NotificationService::send(
+                    recipient: $currentApproval->user,
+                    title: "Pembaruan Data Pengajuan #{$lockedSubmission->document_number}",
+                    message: "{$actor->name} memperbarui data atau lampiran pengajuan yang sedang menunggu persetujuan Anda.",
+                    type: 'submission_updated',
+                    submission: $lockedSubmission,
+                    actionUrl: route('verifier.review', $lockedSubmission->id)
+                );
+            }
+
+            AuditLog::log(
+                action: 'OWNER_EDIT_SUBMISSION',
+                notes: "Pemohon ({$actor->name}) mengedit isi/lampiran formulir #{$lockedSubmission->document_number} ({$formType->code}) sebelum adanya persetujuan.",
+                auditable: $lockedSubmission,
+                oldValues: array_merge(['title' => $oldTitle], $oldSnapshot),
+                newValues: array_merge(['title' => $lockedSubmission->title], $newSnapshot),
+                documentNumber: $lockedSubmission->document_number
+            );
+
+            return $lockedSubmission->fresh(['formType.fields', 'values', 'attachments', 'approvals']);
+        });
+    }
+
+    /**
      * Validate form-type-specific field rules shared across submission and HR stage edits.
      */
     protected function validateFormTypeSpecificRules(FormType $formType, array $formData, User $representedUser): void

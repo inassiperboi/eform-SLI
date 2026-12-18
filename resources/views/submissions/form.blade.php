@@ -1,7 +1,8 @@
 @php
     $isHrEdit = !empty($isHrStageEdit) && $submission;
+    $isOwnerSubmittedEdit = !empty($isSubmittedOwnerEdit) && $submission && !$isHrEdit;
 @endphp
-@extends('layouts.app', ['breadcrumb' => ($isHrEdit ? 'Edit HR (' . $submission->document_number . '): ' : ($submission ? 'Edit Draft: ' : 'Pengisian Formulir: ')) . $formType->name])
+@extends('layouts.app', ['breadcrumb' => ($isHrEdit ? 'Edit HR (' . $submission->document_number . '): ' : ($isOwnerSubmittedEdit ? 'Edit Pengajuan (' . $submission->document_number . '): ' : ($submission ? 'Edit Draft: ' : 'Pengisian Formulir: '))) . $formType->name])
 
 @section('content')
 <div class="max-w-5xl mx-auto space-y-6">
@@ -20,6 +21,22 @@
             <a href="{{ request()->query('from') === 'show' ? route('submissions.show', $submission->id) : route('verifier.review', $submission->id) }}"
                class="px-3.5 py-2 bg-white border border-blue-300 hover:bg-blue-100 text-blue-800 text-xs font-bold rounded-xl shrink-0 transition">
                 &larr; Kembali ke Review
+            </a>
+        </div>
+    @elseif($isOwnerSubmittedEdit)
+        <div class="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div class="text-xs text-amber-950 space-y-1">
+                <div class="inline-flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-600 text-white">
+                        Mode Edit Pengajuan
+                    </span>
+                    <span class="font-bold text-[11px] text-amber-900 font-mono">{{ $submission->document_number }}</span>
+                </div>
+                <p class="mt-0.5 text-amber-900">Pengajuan Anda masih dapat diedit dan dilengkapi (termasuk lampiran) karena belum ada approver yang memberikan persetujuan. Perubahan akan langsung memperbarui dokumen tanpa mengubah nomor dokumen maupun antrean approval.</p>
+            </div>
+            <a href="{{ route('submissions.show', $submission->id) }}"
+               class="px-3.5 py-2 bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-bold rounded-xl shrink-0 transition">
+                &larr; Kembali ke Detail
             </a>
         </div>
     @endif
@@ -49,11 +66,13 @@
         </div>
     </div>
 
-    <form action="{{ $isHrEdit ? route('submissions.hr-update', $submission->id) : route('forms.submit', $formType->id) }}" method="POST" enctype="multipart/form-data" id="dynamicForm" class="space-y-6">
+    <form action="{{ $isHrEdit ? route('submissions.hr-update', $submission->id) : ($isOwnerSubmittedEdit ? route('submissions.owner-update', $submission->id) : route('forms.submit', $formType->id)) }}" method="POST" enctype="multipart/form-data" id="dynamicForm" class="space-y-6">
         @csrf
-        @if($isHrEdit)
+        @if($isHrEdit || $isOwnerSubmittedEdit)
             @method('PUT')
-            <input type="hidden" name="return_to" value="{{ request()->query('from', 'review') }}">
+            @if($isHrEdit)
+                <input type="hidden" name="return_to" value="{{ request()->query('from', 'review') }}">
+            @endif
         @endif
         @if($submission)
             <input type="hidden" name="submission_id" value="{{ $submission->id }}">
@@ -1201,6 +1220,25 @@
                             </button>
                         </div>
                     </div>
+                </div>
+            </div>
+        @elseif($isOwnerSubmittedEdit)
+            <div class="bg-amber-50/70 rounded-2xl p-5 sm:p-6 border border-amber-300 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 overflow-hidden">
+                <div class="text-xs text-amber-950 max-w-xl leading-relaxed">
+                    <span class="font-bold text-amber-900">Catatan Edit Pengajuan:</span> Perubahan data dan lampiran akan langsung memperbarui dokumen #{{ $submission->document_number }} tanpa membuat pengajuan baru maupun mengubah antrean persetujuan.
+                </div>
+
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full md:w-auto justify-end flex-shrink-0">
+                    <a href="{{ route('submissions.show', $submission->id) }}"
+                       class="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold rounded-xl text-xs shadow-xs transition text-center whitespace-nowrap">
+                        Batal
+                    </a>
+
+                    <button type="submit" name="action" value="owner_update"
+                            class="w-full sm:w-auto px-6 py-2.5 bg-[#007c36] hover:bg-[#00632b] text-white font-bold rounded-xl text-xs shadow-md transition flex items-center justify-center space-x-1.5 text-center whitespace-nowrap">
+                        <span>Simpan Perubahan</span>
+                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                    </button>
                 </div>
             </div>
         @else

@@ -855,12 +855,12 @@
                                 <div class="min-w-[155px] bg-[#86efac] border border-emerald-400/70 rounded-lg px-2 py-1 flex items-center gap-1">
                                     <template x-if="!alt._so_custom && isKnownSoDestination(alt.so_destination)">
                                         <select :value="alt.so_destination || ''"
-                                                x-effect="$el.value = alt.so_destination || ''"
+                                                x-effect="$nextTick(() => { $el.value = alt.so_destination || ''; })"
                                                 @change="onSelectAltSoDestination(alt, $event.target.value)"
                                                 class="w-full bg-transparent border-0 text-[10.5px] font-bold text-emerald-950 focus:outline-none">
                                             <option value="" x-text="selectedMaterialHasNoSo(alt) ? '-- Konfigurasi SO belum tersedia --' : '-- Pilih SO Tujuan --'"></option>
                                             <template x-for="so in distinctSoDestinations()" :key="'so_' + aIdx + '_' + so">
-                                                <option :value="so" x-text="so"></option>
+                                                <option :value="so" :selected="so === (alt.so_destination || '')" x-text="so"></option>
                                             </template>
                                             <option value="__custom__">Ketik Manual...</option>
                                         </select>
@@ -900,9 +900,9 @@
                                             <span x-text="alt.material_name || '-'"></span>
                                         </template>
                                         <div class="text-[9.5px] text-slate-700 font-normal mt-0.5" x-show="altMaterialPercent(alt) > 0">
-                                            + <span x-text="formatNum(altMaterialPercent(alt))"></span>%:
-                                            <span class="font-mono" x-text="formatNum(altMaterialAdditionalAmount(alt))"></span>
-                                            &rarr; Akhir: <strong class="font-mono text-[#0369a1]" x-text="formatNum(altMaterialFinalPrice(alt))"></strong>
+                                            Dasar: <span class="font-mono" x-text="formatNum(altMaterialPrice(alt))"></span>
+                                            + <span x-text="formatNum(altMaterialPercent(alt))"></span>%
+                                            (<span class="font-mono" x-text="formatNum(altMaterialAdditionalAmount(alt))"></span>)
                                         </div>
                                     </div>
                                     <div class="shrink-0 text-right font-mono font-semibold text-slate-900">
@@ -915,10 +915,11 @@
                                                        placeholder="0"
                                                        class="w-24 bg-white/90 border-b border-dashed border-slate-500 px-1.5 py-0.5 text-right font-mono font-semibold focus:outline-none">
                                                 <span>/<span x-text="altUnit(alt)"></span></span>
+                                                <span x-show="altMaterialPercent(alt) > 0" class="text-[10px] font-bold text-[#0369a1]" x-text="'→ ' + formatNum(altMaterialFinalPrice(alt))"></span>
                                             </div>
                                         </template>
                                         <template x-if="!alt.is_manual_composition && alt.material_option_number">
-                                            <span x-text="formatNum(altMaterialPrice(alt)) + ' /' + altUnit(alt)"></span>
+                                            <span x-text="formatNum(altMaterialFinalPrice(alt)) + ' /' + altUnit(alt)"></span>
                                         </template>
                                     </div>
                                 </div>
@@ -935,9 +936,9 @@
                                             <div class="text-[10px] text-slate-600 leading-snug" x-show="alt.shipping_condition_name" x-text="alt.shipping_condition_name"></div>
                                         </template>
                                         <div class="text-[9.5px] text-slate-700 font-normal mt-0.5" x-show="altLogisticsPercent(alt) > 0">
-                                            + <span x-text="formatNum(altLogisticsPercent(alt))"></span>%:
-                                            <span class="font-mono" x-text="formatNum(altLogisticsAdditionalAmount(alt))"></span>
-                                            &rarr; Akhir: <strong class="font-mono text-[#0369a1]" x-text="formatNum(altLogisticsFinalPrice(alt))"></strong>
+                                            Dasar: <span class="font-mono" x-text="formatNum(altLogisticsPrice(alt))"></span>
+                                            + <span x-text="formatNum(altLogisticsPercent(alt))"></span>%
+                                            (<span class="font-mono" x-text="formatNum(altLogisticsAdditionalAmount(alt))"></span>)
                                         </div>
                                     </div>
                                     <div class="shrink-0 text-right font-mono font-semibold text-slate-900">
@@ -950,23 +951,27 @@
                                                        placeholder="0"
                                                        class="w-24 bg-white/90 border-b border-dashed border-slate-500 px-1.5 py-0.5 text-right font-mono font-semibold focus:outline-none">
                                                 <span>/<span x-text="altUnit(alt)"></span></span>
+                                                <span x-show="altLogisticsPercent(alt) > 0" class="text-[10px] font-bold text-[#0369a1]" x-text="'→ ' + formatNum(altLogisticsFinalPrice(alt))"></span>
                                             </div>
                                         </template>
                                         <template x-if="!alt.is_manual_composition && alt.condition_code_key">
-                                            <span x-text="formatNum(altLogisticsPrice(alt)) + ' /' + altUnit(alt)"></span>
+                                            <span x-text="formatNum(altLogisticsFinalPrice(alt)) + ' /' + altUnit(alt)"></span>
                                         </template>
                                     </div>
                                 </div>
 
-                                <!-- Row 3: Subtotal HPP 1 -->
+                                <!-- Row 3: Subtotal HPP 1 (Penjumlahan Nominal Final Barang + Logistik) -->
                                 <div class="px-3 py-1.5 flex items-center justify-between gap-3 bg-sky-200/40">
                                     <span class="font-bold text-slate-900">Subtotal HPP 1</span>
-                                    <span class="font-mono font-bold text-slate-950" x-text="formatNum(altSubtotal(alt)) + ' /' + altUnit(alt)"></span>
+                                    <span class="font-mono font-bold text-slate-950" x-text="formatNum(altFinalSubtotal(alt)) + ' /' + altUnit(alt)"></span>
                                 </div>
 
-                                <!-- Row 4: Toleransi Susut (Read-Only %) -->
+                                <!-- Row 4: Toleransi Susut (Sudah termasuk di komponen) -->
                                 <div class="px-3 py-1.5 flex items-center justify-between gap-3">
-                                    <span class="text-slate-800" x-text="(form.additional_cost_label || 'Toleransi Susut') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></span>
+                                    <span class="text-slate-800">
+                                        <span x-text="(form.additional_cost_label || 'Toleransi Susut') + ' (' + formatNum(altEffectivePercent(alt)) + '%)'"></span>
+                                        <span x-show="altEffectivePercent(alt) > 0" class="text-[9.5px] text-slate-600 italic">(termasuk di atas)</span>
+                                    </span>
                                     <span class="font-mono text-slate-900" x-text="formatNum(altAdditionalAmount(alt)) + ' /' + altUnit(alt)"></span>
                                 </div>
 
@@ -987,7 +992,7 @@
                                 <div class="space-y-2">
                                     <div class="flex items-center justify-between gap-2 text-[11px]">
                                         <span class="text-slate-700 font-semibold">Subtotal HPP 1</span>
-                                        <strong class="font-mono text-slate-950" x-text="formatRp(altSubtotal(alt))"></strong>
+                                        <strong class="font-mono text-slate-950" x-text="formatRp(altFinalSubtotal(alt))"></strong>
                                     </div>
                                     <div class="flex items-start justify-between gap-2 text-[11px]">
                                         <div>
@@ -2139,11 +2144,15 @@ function hppStructuredForm() {
         },
 
         altMaterialFinalPrice(alt) {
-            return this.altMaterialPrice(alt) + this.altMaterialAdditionalAmount(alt);
+            return this.roundUpValue(this.altMaterialPrice(alt) + this.altMaterialAdditionalAmount(alt));
         },
 
         altLogisticsFinalPrice(alt) {
-            return this.altLogisticsPrice(alt) + this.altLogisticsAdditionalAmount(alt);
+            return this.roundUpValue(this.altLogisticsPrice(alt) + this.altLogisticsAdditionalAmount(alt));
+        },
+
+        altFinalSubtotal(alt) {
+            return this.altMaterialFinalPrice(alt) + this.altLogisticsFinalPrice(alt);
         },
 
         altAdditionalAmount(alt) {
@@ -2163,8 +2172,7 @@ function hppStructuredForm() {
         },
 
         altFinalTotal(alt) {
-            const raw = this.altMaterialFinalPrice(alt) + this.altLogisticsFinalPrice(alt);
-            return this.roundUpValue(raw);
+            return this.roundUpValue(this.altFinalSubtotal(alt));
         },
 
         signersInGroup(groupKey) {

@@ -34,7 +34,7 @@ class SubmissionController extends Controller
         $search = $request->query('search');
         $formTypeId = $request->query('form_type_id');
 
-        $query = FormSubmission::with(['formType', 'currentApproval', 'representedEmployee'])
+        $query = FormSubmission::with(['formType', 'currentApproval', 'representedEmployee', 'approvals'])
             ->where(function ($q) use ($user): void {
                 $q->where('user_id', $user->id)
                     ->orWhere('created_by_user_id', $user->id);
@@ -232,9 +232,14 @@ class SubmissionController extends Controller
         }
 
         $user = Auth::user();
-        $isHrStageEdit = $submission !== null && $submission->canBeEditedByHrAtHrStage($user);
+        $isSubmittedOwnerEdit = $submission !== null
+            && $submission->status !== FormSubmission::STATUS_DRAFT
+            && $submission->canBeEditedByOwnerBeforeApproval($user);
+        $isHrStageEdit = $submission !== null
+            && $submission->canBeEditedByHrAtHrStage($user)
+            && !$isSubmittedOwnerEdit;
 
-        if ($isHrStageEdit) {
+        if ($isHrStageEdit || $isSubmittedOwnerEdit) {
             $representedUser = $submission->user ?: User::with(['position', 'division', 'department'])->findOrFail($submission->user_id);
             $representedUser->loadMissing(['position', 'division', 'department']);
             $selectableEmployees = collect([$representedUser]);
@@ -408,7 +413,8 @@ class SubmissionController extends Controller
             'hasDelegationAccess',
             'representedUser',
             'user',
-            'isHrStageEdit'
+            'isHrStageEdit',
+            'isSubmittedOwnerEdit'
         ));
     }
 
@@ -595,6 +601,89 @@ class SubmissionController extends Controller
 
             return redirect($targetRoute)
                 ->with('success', "Perubahan data oleh HR pada dokumen #{$submission->document_number} berhasil disimpan.");
+        } catch (Exception $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
+    /**
+     * Save changes made by the original owner/creator on a submitted form
+     * while no other approver has approved yet.
+     */
+    public function ownerUpdate(Request $request, FormSubmission $submission): RedirectResponse
+    {
+        $user = Auth::user();
+        $submission->loadMissing(['formType.fields', 'approvals']);
+
+        if (
+            $submission->status === FormSubmission::STATUS_DRAFT
+            || !$submission->canBeEditedByOwnerBeforeApproval($user)
+        ) {
+            abort(403, 'Pengajuan tidak dapat diubah karena sudah mendapatkan persetujuan atau bukan milik Anda.');
+        }
+
+        $formType = $submission->formType;
+        $title = $request->input('submission_title');
+
+        if ($request->hasFile('lampiran') && !is_array($request->file('lampiran'))) {
+            $request->merge(['lampiran' => [$request->file('lampiran')]]);
+        }
+
+        $rules = [
+            'submission_title' => ['required', 'string', 'max:255'],
+            'lampiran' => ['nullable'],
+            'lampiran.*' => ['nullable', 'file', 'max:2048', 'mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png'],
+            'remove_attachments' => ['nullable', 'array'],
+            'remove_attachments.*' => ['integer'],
+        ];
+
+        $messages = [
+            'submission_title.required' => 'Judul / Perihal pengajuan wajib diisi.',
+            'lampiran.*.max' => 'Ukuran setiap berkas lampiran tidak boleh melebihi 2MB.',
+            'lampiran.*.mimes' => 'Format berkas lampiran harus berupa PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, atau PNG.',
+        ];
+
+        if ($formType->code === 'FPRD') {
+            $rules['fprd_use_bod'] = ['nullable', 'in:ya,tidak'];
+            $rules['fprd_bod_user_ids'] = ($request->input('fprd_use_bod') === 'ya')
+                ? ['required', 'array', 'min:1']
+                : ['nullable', 'array'];
+            $rules['fprd_bod_user_ids.*'] = ['integer', 'exists:users,id'];
+        }
+
+        $request->validate($rules, $messages);
+
+        $formData = $request->except([
+            '_token',
+            '_method',
+            'action',
+            'submission_id',
+            'submission_title',
+            'represented_employee_id',
+            'lampiran',
+            'remove_attachments',
+            'return_to',
+        ]);
+
+        $uploadedFiles = $request->file('lampiran');
+        if ($uploadedFiles && !is_array($uploadedFiles)) {
+            $uploadedFiles = [$uploadedFiles];
+        }
+        $uploadedFiles = $uploadedFiles ?: [];
+        $removeAttachmentIds = $request->input('remove_attachments', []);
+
+        try {
+            $this->submissionService->updateSubmittedByOwner(
+                actor: $user,
+                submission: $submission,
+                formData: $formData,
+                title: $title,
+                uploadedFiles: $uploadedFiles,
+                removeAttachmentIds: $removeAttachmentIds
+            );
+
+            return redirect()->route('submissions.show', $submission->id)
+                ->with('success', "Perubahan pada dokumen #{$submission->document_number} berhasil disimpan.");
         } catch (Exception $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }

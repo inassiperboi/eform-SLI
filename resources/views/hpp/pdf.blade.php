@@ -451,8 +451,20 @@
                 $logAddAmt = $alt->logistics_additional_cost_amount !== null
                     ? (float) $alt->logistics_additional_cost_amount
                     : round($logBasePrice * ($logAddPct / 100), 4);
-                $matFinalPrice = $matBasePrice + $matAddAmt;
-                $logFinalPrice = $logBasePrice + $logAddAmt;
+                $roundUpPdf = static function (float $val, int $digits): float|int {
+                    $clamped = max(-4, min(4, $digits));
+                    if ($clamped === 0) {
+                        return (int) ceil(round($val, 6));
+                    }
+                    $factor = 10 ** $clamped;
+                    $scaled = round($val * $factor, 6);
+                    $ceiled = ceil($scaled) / $factor;
+                    return $clamped < 0 ? (int) round($ceiled) : round($ceiled, $clamped);
+                };
+                $roundupDigits = (int) ($revision->roundup_digits ?? 0);
+                $matFinalPrice = $roundUpPdf(round($matBasePrice + $matAddAmt, 6), $roundupDigits);
+                $logFinalPrice = $roundUpPdf(round($logBasePrice + $logAddAmt, 6), $roundupDigits);
+                $finalSubtotal = $matFinalPrice + $logFinalPrice;
             @endphp
             <table class="alt-card">
                 <tr class="alt-head">
@@ -478,15 +490,15 @@
                     <td>
                         <div class="font-bold">{{ $alt->material_name }}</div>
                         @if($matAddPct > 0)
-                            <div style="font-size: 6.5px; color: #475569;">+ {{ $fmtHppNum($matAddPct, 2) }}%: {{ $fmtHppNum($matAddAmt, 2) }} &rarr; Akhir: <strong>{{ $fmtHppNum($matFinalPrice, 2) }}</strong></div>
+                            <div style="font-size: 6.5px; color: #475569;">Dasar: {{ $fmtHppNum($matBasePrice, 2) }} + {{ $fmtHppNum($matAddPct, 2) }}% ({{ $fmtHppNum($matAddAmt, 2) }})</div>
                         @endif
                     </td>
-                    <td class="text-right font-bold">{{ $fmtHppNum($matBasePrice, 2) }} /{{ $alt->unit }}</td>
+                    <td class="text-right font-bold">{{ $fmtHppNum($matFinalPrice, $totalDec) }} /{{ $alt->unit }}</td>
                     <td rowspan="5" class="alt-summary-blue" style="vertical-align: middle; font-size: 7.8px;">
                         <table style="width: 100%; border-collapse: collapse;">
                             <tr>
                                 <td style="border: none; padding: 1px 0; font-weight: bold;">Subtotal HPP 1</td>
-                                <td style="border: none; padding: 1px 0; text-align: right; font-weight: bold;">Rp {{ $fmtHppNum((float) $alt->subtotal_hpp1, 2) }}</td>
+                                <td style="border: none; padding: 1px 0; text-align: right; font-weight: bold;">Rp {{ $fmtHppNum($finalSubtotal, $totalDec) }}</td>
                             </tr>
                             <tr>
                                 <td style="border: none; padding: 2px 0 0 0; font-weight: bold;">
@@ -512,14 +524,14 @@
                             <div style="font-size: 6.8px; color: #4b5563;">{{ $alt->shipping_condition_name }}</div>
                         @endif
                         @if($logAddPct > 0)
-                            <div style="font-size: 6.5px; color: #475569;">+ {{ $fmtHppNum($logAddPct, 2) }}%: {{ $fmtHppNum($logAddAmt, 2) }} &rarr; Akhir: <strong>{{ $fmtHppNum($logFinalPrice, 2) }}</strong></div>
+                            <div style="font-size: 6.5px; color: #475569;">Dasar: {{ $fmtHppNum($logBasePrice, 2) }} + {{ $fmtHppNum($logAddPct, 2) }}% ({{ $fmtHppNum($logAddAmt, 2) }})</div>
                         @endif
                     </td>
-                    <td class="text-right font-bold">{{ $fmtHppNum($logBasePrice, 2) }} /{{ $alt->unit }}</td>
+                    <td class="text-right font-bold">{{ $fmtHppNum($logFinalPrice, $totalDec) }} /{{ $alt->unit }}</td>
                 </tr>
                 <tr class="alt-body-blue">
                     <td class="font-bold">Subtotal HPP 1</td>
-                    <td class="text-right font-bold">{{ $fmtHppNum((float) $alt->subtotal_hpp1, 2) }} /{{ $alt->unit }}</td>
+                    <td class="text-right font-bold">{{ $fmtHppNum($finalSubtotal, $totalDec) }} /{{ $alt->unit }}</td>
                 </tr>
                 <tr class="alt-body-blue">
                     <td>{{ $costLabel }} ({{ $fmtHppNum((float) $alt->additional_cost_percent, 2) }}%)</td>

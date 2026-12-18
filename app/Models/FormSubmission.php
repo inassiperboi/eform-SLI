@@ -276,6 +276,48 @@ class FormSubmission extends Model
             || ($current->user?->isHr() ?? false);
     }
 
+    public function hasOtherApproverApproval(): bool
+    {
+        $ownerIds = array_values(array_unique(array_filter([
+            $this->user_id !== null ? (int) $this->user_id : null,
+            $this->created_by_user_id !== null ? (int) $this->created_by_user_id : null,
+        ])));
+
+        if ($this->relationLoaded('approvals')) {
+            return $this->approvals->contains(function (FormApproval $approval) use ($ownerIds): bool {
+                return $approval->status === FormApproval::STATUS_APPROVED
+                    && !in_array((int) $approval->user_id, $ownerIds, true);
+            });
+        }
+
+        $query = $this->approvals()->where('status', FormApproval::STATUS_APPROVED);
+        if (!empty($ownerIds)) {
+            $query->whereNotIn('user_id', $ownerIds);
+        }
+
+        return $query->exists();
+    }
+
+    public function canBeEditedByOwnerBeforeApproval(User $user): bool
+    {
+        $isOwnerOrCreator = (int) $this->user_id === (int) $user->id
+            || ($this->created_by_user_id !== null && (int) $this->created_by_user_id === (int) $user->id);
+
+        if (!$isOwnerOrCreator) {
+            return false;
+        }
+
+        if ($this->status === self::STATUS_DRAFT) {
+            return true;
+        }
+
+        if (in_array($this->status, [self::STATUS_SUBMITTED, self::STATUS_WAITING_APPROVAL, self::STATUS_IN_REVIEW], true)) {
+            return !$this->hasOtherApproverApproval();
+        }
+
+        return false;
+    }
+
     public function canBeEditedByHrAtHrStage(User $user): bool
     {
         return $user->isHr() && $this->isAtHrStage();
@@ -283,10 +325,7 @@ class FormSubmission extends Model
 
     public function canBeEditedBy(User $user): bool
     {
-        if (
-            $this->status === self::STATUS_DRAFT
-            && ($this->user_id === $user->id || ($this->created_by_user_id !== null && $this->created_by_user_id === $user->id))
-        ) {
+        if ($this->canBeEditedByOwnerBeforeApproval($user)) {
             return true;
         }
 

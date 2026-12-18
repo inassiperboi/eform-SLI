@@ -294,10 +294,10 @@ class HppRevisionAndDeletePermissionTest extends TestCase
 
         $calculated = app(HppCalculationService::class)->calculateFromPayload($payload);
         $alt = $calculated['alternatives'][0];
-        // Subtotal = 40.428 + 50.220 = 90.648; + 1.25% (Barang + Logistik = 1.133,1) = 91.781,1 -> roundup -2 (ratusan) = 91.800
+        // Per-component round up (-2 ratusan): ROUNDUP(40428*1.0125)=41000 + ROUNDUP(50220*1.0125)=50900 => 91900
         $this->assertEquals(90648.0, (float) $alt['subtotal_hpp1']);
         $this->assertEquals(1133.1, (float) $alt['additional_cost_amount']);
-        $this->assertEquals(91800, (int) $alt['total_hpp1']);
+        $this->assertEquals(91900, (int) $alt['total_hpp1']);
 
         // Store draft and render PDF HTML
         $this->actingAs($this->membuatUser)->post(route('hpp.store'), [
@@ -320,7 +320,7 @@ class HppRevisionAndDeletePermissionTest extends TestCase
         $this->assertStringContainsString('Rincian Perhitungan HPP 1', $html);
         $this->assertStringContainsString('Manual/Campuran', $html);
         $this->assertStringNotContainsString('Rekomendasi Biru', $html);
-        $this->assertStringContainsString('Rp 91.800 /SAK', $html);
+        $this->assertStringContainsString('Rp 91.900 /SAK', $html);
         $this->assertStringContainsString('<b>Catatan Penting</b>', $html);
         $this->assertStringContainsString('background-color: #fef08a', $html);
         $this->assertStringNotContainsString('<script>', $html);
@@ -368,7 +368,8 @@ class HppRevisionAndDeletePermissionTest extends TestCase
         $this->assertEquals(53470.0, (float) $row['logistics_unit_price']);
         $this->assertEquals(99191.0, (float) $row['subtotal_hpp1']);
         $this->assertEquals(1239.8875, (float) $row['additional_cost_amount']);
-        $this->assertEquals(100431, (int) $row['total_hpp1']);
+        // Per-component round up: ROUNDUP(45721 + 571.5125) = 46293, ROUNDUP(53470 + 668.375) = 54139 => 46293 + 54139 = 100432
+        $this->assertEquals(100432, (int) $row['total_hpp1']);
     }
 
     public function test_edit_page_loads_cleanly_for_minimal_legacy_draft_with_contributors_and_admin(): void
