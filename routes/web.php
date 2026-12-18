@@ -189,6 +189,7 @@ Route::middleware('auth')->group(function () {
 
         // Monitoring
         Route::get('/monitoring/submissions', [MonitoringController::class, 'allSubmissions'])->name('monitoring.submissions');
+        Route::get('/monitoring/calendar', [\App\Http\Controllers\Admin\EmployeeMonitoringCalendarController::class, 'index'])->name('monitoring.calendar');
         Route::get('/monitoring/approvals', [MonitoringController::class, 'approvalMonitoring'])->name('monitoring.approvals');
 
         // Audit Trail

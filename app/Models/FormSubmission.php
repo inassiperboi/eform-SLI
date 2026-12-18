@@ -967,6 +967,97 @@ class FormSubmission extends Model
     }
 
     /**
+     * Resolve the actual execution/activity date range (YYYY-MM-DD) from form fields.
+     * Never falls back to created_at or submitted_at.
+     *
+     * @return array{start: string, end: string}|null
+     */
+    public function getExecutionDateRangeIso(): ?array
+    {
+        $values = $this->relationLoaded('values')
+            ? $this->values
+            : $this->values()->with('field')->get();
+
+        $byName = $values->keyBy('field_name');
+
+        $getIso = static function (string $key) use ($byName): ?string {
+            $item = $byName->get($key);
+            if (!$item) {
+                return null;
+            }
+            $raw = trim((string) $item->value);
+            if ($raw === '') {
+                return null;
+            }
+
+            return self::normalizeDateIso($raw);
+        };
+
+        $buildRange = static function (?string $start, ?string $end): ?array {
+            if ($start === null && $end === null) {
+                return null;
+            }
+            $s = $start ?? $end;
+            $e = $end ?? $start;
+            if ($e < $s) {
+                $e = $s;
+            }
+
+            return ['start' => $s, 'end' => $e];
+        };
+
+        // 1. Start/end date pairs (Cuti, Izin, Pelatihan, Perjalanan Dinas / SPPD)
+        if (($range = $buildRange($getIso('tanggal_mulai'), $getIso('tanggal_selesai'))) !== null) {
+            return $range;
+        }
+        if (($range = $buildRange($getIso('tanggal_berangkat'), $getIso('tanggal_kembali'))) !== null) {
+            return $range;
+        }
+
+        // 2. Known single execution date fields
+        foreach ([
+            'tanggal_izin',
+            'tanggal_lembur',
+            'tanggal_efektif_resign',
+            'tanggal_dibutuhkan',
+            'tanggal_berita_acara',
+        ] as $singleKey) {
+            $iso = $getIso($singleKey);
+            if ($iso !== null) {
+                return ['start' => $iso, 'end' => $iso];
+            }
+        }
+
+        if (($range = $buildRange($getIso('pengajuan_tanggal'), $getIso('realisasi_tanggal'))) !== null) {
+            return $range;
+        }
+
+        // 3. Generic fallback for any date_range or date field in the form (excluding timestamps)
+        foreach ($values as $v) {
+            $raw = trim((string) $v->value);
+            if ($raw === '') {
+                continue;
+            }
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded) && (isset($decoded['start']) || isset($decoded['end']))) {
+                $s = isset($decoded['start']) ? self::normalizeDateIso((string) $decoded['start']) : null;
+                $e = isset($decoded['end']) ? self::normalizeDateIso((string) $decoded['end']) : null;
+                if (($range = $buildRange($s, $e)) !== null) {
+                    return $range;
+                }
+            }
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) === 1 || self::isDateFieldOrName($v->field, (string) $v->field_name)) {
+                $iso = self::normalizeDateIso($raw);
+                if ($iso !== null) {
+                    return ['start' => $iso, 'end' => $iso];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Determine whether the user (HR / Admin) may fill or edit FPRD bank transfer details before completion.
      */
     public function canEditFprdBankDetails(User $user): bool
